@@ -23,6 +23,13 @@ here so they can be checked:
   ranking. Planned hours on a machine with zero available capacity are
   counted separately: the engine reports utilization 0 there.
 - **FTE**: Line 12 (the VBA FTE), summed per month, averaged over the horizon.
+- **Workbench**: the capacity & FTE workbench's own horizon summary, as the
+  scenario recorded it when it was saved (``fte_workbench``; see
+  ui/workbench_state.snapshot). Read, not recalculated: a saved scenario keeps
+  the staffing norms and labour rates it was saved with. A figure that the
+  workbench cannot stand behind is unknown, not 0: labour cost and the margin
+  built on it when part of the FTE has no labour rate, utilization without
+  available hours, tonnes per FTE without FTE.
 
 The horizon is the one a scenario recorded when it was saved; it is inferred
 from the rows only for scenarios saved before that was recorded. Deltas are
@@ -66,7 +73,8 @@ FINANCIAL_KPIS = [
 
 # What the comparison shows by default; the rest is behind 'meer cijfers'.
 HEADLINE_KPIS = ['ebit', 'operational_cashflow', 'inventory_value', 'ending_inventory',
-                 'stock_negative', 'overloaded_machine_months', 'no_capacity_months']
+                 'stock_negative', 'overloaded_machine_months', 'no_capacity_months',
+                 'wb_fte_avg', 'wb_labor_cost']
 
 OTHER_KPIS = [
     ('total_demand', 'Totale vraag', 't', 0),
@@ -81,10 +89,24 @@ OTHER_KPIS = [
     ('fte_avg', 'FTE (Line 12, gem. per maand)', 'FTE', 0),
 ]
 
+# (key, field of the workbench summary, label, unit, direction). Directions
+# follow the rest of this table: cost and FTE move with volume, so they are
+# neutral here; the workbench's own variant table compares one plan with
+# itself and can call less of them better.
+WORKBENCH_KPIS = [
+    ('wb_fte_avg', 'fte_avg', 'FTE werkbank (gem. per maand)', 'FTE', 0),
+    ('wb_labor_cost', 'labor_cost_total', 'Loonkosten werkbank', 'EUR', 0),
+    ('wb_utilization', 'utilization', 'Benutting werkbank', 'ratio', 0),
+    ('wb_gross_margin', 'gross_margin_total', 'Brutomarge met werkbank-loonkosten', 'EUR', 1),
+    ('wb_tons_per_fte', 'tons_per_fte', 'Ton per FTE (over de horizon)', 't/FTE', 1),
+]
+
 KPI_META = {key: {'label': label, 'unit': unit, 'direction': direction}
             for key, _row, label, unit, direction in FINANCIAL_KPIS}
 KPI_META.update({key: {'label': label, 'unit': unit, 'direction': direction}
                  for key, label, unit, direction in OTHER_KPIS})
+KPI_META.update({key: {'label': label, 'unit': unit, 'direction': direction}
+                 for key, _field, label, unit, direction in WORKBENCH_KPIS})
 KPI_ORDER = HEADLINE_KPIS + [k for k in KPI_META if k not in HEADLINE_KPIS]
 
 
@@ -135,10 +157,43 @@ def _consolidation(value_results: dict) -> Dict[str, dict]:
     return {str(r.get('material_number')): r for r in _rows(value_results, LT_CONSOLIDATION)}
 
 
-def compute_kpis(results: dict, value_results: dict, unlimited_machines=(), periods=None) -> dict:
+def workbench_kpis(block) -> dict:
+    """The workbench figures of one column and whether its labour cost is
+    complete. ``block`` is what a scenario recorded under ``fte_workbench``:
+    a dict with the workbench's ``summary``, or nothing."""
+    summary = block.get('summary') if isinstance(block, dict) else None
+    kpis: Dict[str, Optional[float]] = {key: None for key, *_rest in WORKBENCH_KPIS}
+    if not isinstance(summary, dict):
+        return {'kpis': kpis, 'cost_incomplete': False}
+
+    def read(field):
+        raw = summary.get(field)
+        return None if raw is None else _num(raw)
+
+    def positive(field):
+        value = read(field)
+        return value is not None and value > 0
+
+    # Exactly 0 FTE without a labour rate; a block that does not say (None)
+    # proves nothing about the cost.
+    cost_complete = read('uncosted_fte_avg') == 0
+    kpis['wb_fte_avg'] = read('fte_avg')
+    # Part of the FTE without a labour rate: the cost is a lower bound and
+    # the margin built on it is too high. Neither is shown as a figure.
+    kpis['wb_labor_cost'] = read('labor_cost_total') if cost_complete else None
+    kpis['wb_gross_margin'] = read('gross_margin_total') if cost_complete else None
+    # A ratio without a positive denominator is unknown; the summary writes 0 there.
+    kpis['wb_utilization'] = read('utilization') if positive('available_hours_total') else None
+    kpis['wb_tons_per_fte'] = read('tons_per_fte') if positive('fte_avg') else None
+    return {'kpis': kpis, 'cost_incomplete': not cost_complete}
+
+
+def compute_kpis(results: dict, value_results: dict, unlimited_machines=(), periods=None,
+                 workbench=None) -> dict:
     """Key figures, the EBIT series and exception lists of one snapshot.
     ``unlimited_machines``: machine codes with unlimited capacity.
-    ``periods``: the recorded horizon; inferred from the rows when absent."""
+    ``periods``: the recorded horizon; inferred from the rows when absent.
+    ``workbench``: the scenario's recorded workbench block, if any."""
     unlimited_codes = {str(m).strip().upper() for m in (unlimited_machines or ())}
     periods = _valid_periods(periods) or snapshot_periods(results)
     consol = _consolidation(value_results or {})
@@ -233,12 +288,16 @@ def compute_kpis(results: dict, value_results: dict, unlimited_machines=(), peri
     except _Unreadable:
         kpis['fte_avg'] = None
 
+    recorded = workbench_kpis(workbench)
+    kpis.update(recorded['kpis'])
+
     below.sort(key=lambda item: (-item['shortfall'], item['material'], item['period']))
     negative.sort(key=lambda item: (item['stock'], item['material'], item['period']))
     overloaded.sort(key=lambda item: (-item['utilization'], item['machine'], item['period']))
     return {
         'periods': periods,
         'kpis': kpis,
+        'workbench_cost_incomplete': recorded['cost_incomplete'],
         'series': series,
         'eligible_target_months': eligible,
         'exceptions': {
@@ -260,6 +319,28 @@ def _input_summary(scenario: dict) -> dict:
     }
 
 
+def _norm_overrides(scenario: dict) -> dict:
+    """The what-if staffing norms that count: operators and scope per code.
+    ``was`` is display metadata of the workbench panel."""
+    return {str(code): (_num((spec or {}).get('operators_per_hour')), (spec or {}).get('scope') or 'group')
+            for code, spec in (scenario.get('fte_norm_overrides') or {}).items()
+            if isinstance(spec, dict)}
+
+
+def _workbench_status(column: dict) -> str:
+    """Whether this column carries workbench figures (Dutch: shown in the UI)."""
+    if 'fte_workbench' not in column:
+        return 'niet vastgelegd'      # saved before the workbench was recorded
+    if not isinstance(column.get('fte_workbench'), dict):
+        return 'niet beschikbaar'     # the workbench could not run for this engine
+    return 'vastgelegd'
+
+
+def _workbench_version(column: dict):
+    block = column.get('fte_workbench')
+    return block.get('master_version') if isinstance(block, dict) else None
+
+
 def input_changes(scenario: dict, base: dict) -> List[str]:
     """Which saved inputs of this scenario differ from those of the base
     (Dutch: shown in the UI)."""
@@ -273,6 +354,10 @@ def input_changes(scenario: dict, base: dict) -> List[str]:
         changes.append('waarderingsparameters')
     if mine['purchased_and_produced'] != theirs['purchased_and_produced']:
         changes.append('verdeling eigen productie / inkoop')
+    if set(scenario.get('active_combinations') or []) != set(base.get('active_combinations') or []):
+        changes.append('machinecombinaties')
+    if _norm_overrides(scenario) != _norm_overrides(base):
+        changes.append('bemensingsnormen (wat-als)')
     return changes
 
 
@@ -282,7 +367,8 @@ def compare(columns: List[dict]) -> dict:
     computed = []
     for column in columns:
         data = compute_kpis(column.get('results') or {}, column.get('value_results') or {},
-                            column.get('unlimited_machines') or (), column.get('periods'))
+                            column.get('unlimited_machines') or (), column.get('periods'),
+                            column.get('fte_workbench'))
         computed.append((column, data))
     base_column, base = computed[0]
     out = []
@@ -307,6 +393,14 @@ def compare(columns: List[dict]) -> dict:
                                        and base_column.get('master_version') is not None
                                        and column.get('master_version') != base_column.get('master_version')),
             'unlimited_assumed': bool(column.get('unlimited_assumed')),
+            'workbench': _workbench_status(column),
+            # The workbench can re-read staffing norms and labour rates into a
+            # running engine, so its version is its own. A difference with the
+            # base means the workbench figures also differ by master data.
+            'workbench_master_version': _workbench_version(column),
+            'workbench_master_differs': (index > 0 and _workbench_version(column) is not None
+                                         and _workbench_version(base_column) is not None
+                                         and _workbench_version(column) != _workbench_version(base_column)),
             'horizon_recorded': _valid_periods(column.get('periods')) is not None,
             'input_changes': input_changes(column, base_column) if index > 0 else [],
             **data,

@@ -88,6 +88,42 @@ def test_compare_button_appears_with_one_saved_scenario_and_compares_with_the_cu
     assert page.js_errors == []
 
 
+def test_workbench_rows_show_the_tabs_fte_and_say_when_labour_cost_is_unknown(app_page):
+    """This store has no labour rates, as the client's has today. The
+    comparison shows the workbench FTE the tab shows, and does not present a
+    labour cost of € 0: the row stays out of the short view and the column
+    says why."""
+    page = app_page
+    base_url = page.server["base_url"]
+    totals = requests.get(base_url + "/api/fte", timeout=300).json()["fte"]["totals"]
+    fte_avg = sum(totals["fte"].values()) / len(totals["fte"])
+    assert fte_avg > 0 and not any(totals["cost"].values())
+
+    saved = requests.post(base_url + "/api/scenarios/save", json={"name": "Werkbank KPI"}, timeout=300).json()
+    assert saved.get("success"), saved
+    page.evaluate("() => refreshScenarioDrop()")
+    expect(page.locator("#scenarioCompareBtn")).to_be_visible(timeout=10000)
+    page.click("#scenarioCompareBtn")
+    assert page.evaluate("() => _kpiSelected()") == [saved["scenario_id"], "current"]
+    with page.expect_response(lambda r: "/api/scenarios/kpis" in r.url and r.ok):
+        page.click("#kpiRunBtn")
+    page.wait_for_selector('#kpiResult tr[data-kpi-row="wb_fte_avg"]', timeout=15000)
+
+    # Saved and live are the same plan here: both cells show the tab's figure.
+    shown = page.evaluate("v => _fmtNlNum(v, 1)", fte_avg)
+    cells = page.locator('#kpiResult tr[data-kpi-row="wb_fte_avg"] td').all_inner_texts()
+    assert len(cells) == 3
+    assert shown in cells[1]
+    assert shown in cells[2]
+    assert page.locator('#kpiResult tr[data-kpi-row="wb_labor_cost"]').count() == 0
+    assert "loontarief ontbreekt" in page.inner_text("#kpiResult thead")
+
+    page.click("#kpiResult >> text=Meer cijfers")
+    page.wait_for_selector('#kpiResult tr[data-kpi-row="wb_labor_cost"]', timeout=5000)
+    assert "€" not in page.inner_text('#kpiResult tr[data-kpi-row="wb_labor_cost"]')
+    assert page.js_errors == []
+
+
 def test_compare_needs_two_to_four_columns(app_page):
     page = app_page
     page.evaluate("() => refreshScenarioDrop()")
@@ -211,3 +247,31 @@ def test_whatif_builder_refuses_empty_or_impossible_input(app_page):
     page.dispatch_event("#sbPct", "input")
     expect(page.locator("#sbPreview")).to_contain_text("beginmaand ligt na de eindmaand")
     assert page.js_errors == []
+
+
+def test_a_planner_can_save_and_load_a_scenario_from_the_toolbar(app_page):
+    """Saving and loading were reachable through the API only: the button and
+    the list sat hidden in the toolbar and nothing ever showed them, so for a
+    planner the comparison could never appear. This drives the real controls."""
+    page = app_page
+    save = page.locator("#scenarioSaveBtn")
+    expect(save).to_be_visible(timeout=10000)
+    expect(page.locator("#scenarioDrop")).to_be_visible()
+
+    page.once("dialog", lambda dialog: dialog.accept("Via de knop"))
+    with page.expect_response(lambda r: "/api/scenarios/save" in r.url and r.ok) as saved:
+        save.click()
+    scenario_id = saved.value.json()["scenario_id"]
+
+    expect(page.locator("#scenarioCompareBtn")).to_be_visible(timeout=10000)
+    option = page.locator(f'#scenarioDrop option[value="{scenario_id}"]')
+    expect(option).to_have_count(1)
+    assert "Via de knop" in option.inner_text()
+
+    # Loading asks for confirmation: the current plan is replaced.
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response(lambda r: "/api/scenarios/load" in r.url and r.ok) as loaded:
+        page.select_option("#scenarioDrop", value=scenario_id)
+    assert loaded.value.json().get("name") == "Via de knop"
+    assert page.js_errors == []
+

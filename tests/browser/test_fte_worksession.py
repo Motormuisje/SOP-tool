@@ -270,6 +270,39 @@ def test_11_scenario_round_trip_keeps_the_combination(session):
     assert _avg(restored['fte']['totals']['hours']) == pytest.approx(with_combo, rel=1e-6)
 
 
+def test_11b_the_scenario_comparison_carries_the_workbench_figures(session):
+    """The workbench connects to the scenario comparison: a saved scenario
+    keeps the FTE and labour cost the workbench tab showed when it was saved,
+    and the live column shows today's. The expected figures are aggregated
+    here from the tab's own monthly totals, not taken from the comparison."""
+    with_duo = _workbench(session)
+    assert with_duo['active_combinations'] == ['DUO']          # as test 11 left it
+    response, saved = _post(session, '/api/scenarios/save', {'name': 'Vergelijking met DUO'})
+    assert response.ok, saved
+
+    _post(session, '/api/fte/combinations', {'active_combinations': []})
+    try:
+        without = _workbench(session)
+        response, body = _post(session, '/api/scenarios/kpis', {
+            'scenario_ids': [saved['scenario_id']], 'include_current': True})
+    finally:
+        # The steps after this one continue from the session with DUO on.
+        _post(session, '/api/fte/combinations', {'active_combinations': ['DUO']})
+    assert response.ok, body
+    base, live = body['columns']
+
+    assert base['workbench'] == live['workbench'] == 'vastgelegd'
+    assert base['kpis']['wb_fte_avg'] == pytest.approx(_avg(with_duo['fte']['totals']['fte']), rel=1e-9)
+    assert live['kpis']['wb_fte_avg'] == pytest.approx(_avg(without['fte']['totals']['fte']), rel=1e-9)
+    assert base['kpis']['wb_labor_cost'] == pytest.approx(
+        sum(with_duo['fte']['totals']['cost'].values()), rel=1e-9)
+    # Without the shared operator the same plan needs more people and money.
+    assert live['deltas']['wb_fte_avg'] > 0
+    assert live['deltas']['wb_labor_cost'] > 0
+    assert 'machinecombinaties' in live['input_changes']
+    assert not base['workbench_cost_incomplete']
+
+
 def test_12_a_duplicated_instance_computes_the_same_numbers(session):
     """Regressie: 'Opslaan als instantie' kopieerde active_combinations niet,
     dus het duplicaat toonde stil andere FTE en EBITDA."""

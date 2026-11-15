@@ -19,62 +19,11 @@ from typing import Callable
 from flask import Blueprint, jsonify, request
 
 from modules.fte_engine import FteEngine
+from modules.numeric import finite_float
 from ui import master_store
+from ui.workbench_state import SITE_MISMATCH, current_result, master_version, site_mismatch
 
 _NO_ENGINE = 'Nog geen berekening uitgevoerd.'
-
-_SITE_MISMATCH = ('De FTE-werkbank is uitgeschakeld voor deze sessie: het werkboek '
-                  'is van site {workbook_site}, maar de masterdata van deze '
-                  'installatie is van site {store_site}. Bemensingsnormen en '
-                  'machines van {store_site} op een {workbook_site}-planning '
-                  'loslaten zou stil verkeerde cijfers geven.')
-
-
-def _site_mismatch(engine):
-    """Werkbank alleen op de site van de eigen masterdata.
-
-    Twee controles, allebei nodig. De overlay-vlag dekt sessies die met de
-    sitepoort zijn herbouwd; de live vergelijking dekt sessies die uit een
-    OUDER snapshot zijn hersteld — die zijn vóór de poort gebouwd, dragen de
-    vlag niet, maar hun config.site komt van het werkboek en verraadt de
-    menging alsnog. Zonder store (of zonder site) is er geen site-identiteit
-    om tegen te toetsen en blijft de werkbank gewoon beschikbaar.
-    """
-    data = getattr(engine, 'data', None)
-    if data is None:
-        return None
-    skipped = getattr(data, 'master_overlay_skipped', None)
-    if skipped:
-        return skipped
-    record = master_store.get_current_master_record()
-    if record is None:
-        return None
-    store_site = str((((record.get('master') or {}).get('config') or {}).get('site')) or '').strip()
-    session_site = str(getattr(getattr(data, 'config', None), 'site', '') or '').strip()
-    if store_site and session_site and store_site != session_site:
-        return {'store_site': store_site, 'workbook_site': session_site}
-    return None
-
-
-def _master_version(engine):
-    """Storeversie waaruit de GETOONDE normen komen — niet de huidige.
-
-    De werkbank bewerkt bemensingsnormen via de gewone masterdata-PATCH, die
-    een schrijfactie op een oudere versie met 409 weigert. Meldden we hier de
-    huidige storeversie, dan zou juist het gevaarlijke geval erdoor glippen:
-    een draaiende engine toont nog de oude norm ("edits apply at the NEXT
-    calculation"), de gebruiker corrigeert wat hij ziet, en de tussentijdse
-    wijziging van een collega verdwijnt zonder conflict.
-
-    De engine draagt de versie waaruit hij gebouwd is; alleen als die er niet
-    is (werkboeksessie zonder store) valt hij terug op None, en dan stuurt de
-    frontend geen base_version mee.
-    """
-    version = getattr(getattr(engine, 'data', None), 'fte_master_version', None)
-    if version is not None:
-        return version
-    source = getattr(engine, '_resolved_master_source', None)
-    return getattr(source, 'version', None)
 
 
 def _combination_catalog(engine) -> list:
@@ -101,64 +50,21 @@ def _combination_catalog(engine) -> list:
     } for key, combo in sorted(combos.items())]
 
 
-def _summary(result) -> dict:
-    """The KPI line of one variant: FTE, occupancy, cost, margin, t/FTE."""
-    periods = result.periods
-    impact = result.value_impact
-
-    def _avg(values):
-        return sum(values.get(p, 0.0) for p in periods) / len(periods) if periods else 0.0
-
-    def _sum(values):
-        return sum(values.get(p, 0.0) for p in periods)
-
-    return {
-        'fte_avg': _avg(result.total_fte),
-        'direct_fte_avg': _avg(result.total_direct_fte),
-        'indirect_fte_avg': _avg(result.total_indirect_fte),
-        'staffed_fte_avg': (sum(result.staffed_fte(p) for p in periods) / len(periods)
-                            if periods else 0.0),
-        'hours_total': _sum(result.total_hours),
-        'available_hours_total': _sum(result.total_available_hours),
-        # Bezetting alleen over regels MET een venster (zie
-        # FteResult.total_capacity_hours): anders duwen indirecte activiteiten
-        # en de controlekamer het percentage boven de 100.
-        'capacity_hours_total': _sum(result.total_capacity_hours),
-        'utilization': (_sum(result.total_capacity_hours) / _sum(result.total_available_hours)
-                        if _sum(result.total_available_hours) > 0 else 0.0),
-        'labor_cost_total': _sum(result.total_cost),
-        'volume_total': _sum(result.total_volume),
-        'tons_per_fte': (_sum(result.total_volume) / _avg(result.total_fte)
-                         if _avg(result.total_fte) > 0 else 0.0),
-        'gross_margin_total': _sum(impact.gross_margin) if impact.available else None,
-        'ebitda_total': _sum(impact.ebitda) if impact.available else None,
-        'value_impact_available': impact.available,
-    }
-
-
 def create_fte_blueprint(
     get_active: Callable[[], tuple],
     save_sessions_to_disk: Callable[[], None],
 ) -> Blueprint:
     bp = Blueprint('fte', __name__)
 
-    def _result(engine):
-        """The current workbench result, computed on demand if never built."""
-        result = getattr(engine, 'fte_results', None)
-        if result is None and hasattr(engine, 'recalculate_fte'):
-            engine.recalculate_fte()
-            result = engine.fte_results
-        return result
-
     @bp.route('/api/fte', methods=['GET'])
     def get_fte():
         sess, engine = get_active()
         if engine is None:
             return jsonify({'error': _NO_ENGINE}), 400
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return jsonify({'error': _SITE_MISMATCH.format(**mismatch), **mismatch}), 409
-        result = _result(engine)
+            return jsonify({'error': SITE_MISMATCH.format(**mismatch), **mismatch}), 409
+        result = current_result(engine)
         if result is None:
             return jsonify({'error': 'De FTE-werkbank is niet beschikbaar voor deze sessie.'}), 400
         return jsonify({
@@ -167,7 +73,7 @@ def create_fte_blueprint(
             'combinations': _combination_catalog(engine),
             'active_combinations': list((sess or {}).get('active_combinations') or []),
             'norm_overrides': dict((sess or {}).get('fte_norm_overrides') or {}),
-            'master_version': _master_version(engine),
+            'master_version': master_version(engine),
         })
 
     @bp.route('/api/fte/norm_overrides', methods=['POST'])
@@ -185,9 +91,9 @@ def create_fte_blueprint(
         sess, engine = get_active()
         if engine is None:
             return jsonify({'error': _NO_ENGINE}), 400
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return jsonify({'error': _SITE_MISMATCH.format(**mismatch), **mismatch}), 409
+            return jsonify({'error': SITE_MISMATCH.format(**mismatch), **mismatch}), 409
         body = request.get_json(silent=True) or {}
         raw = body.get('overrides')
         if not isinstance(raw, dict):
@@ -196,9 +102,8 @@ def create_fte_blueprint(
         for code, spec in raw.items():
             if not isinstance(spec, dict):
                 return jsonify({'error': f'Override "{code}" is geen object.'}), 400
-            try:
-                operators = float(spec.get('operators_per_hour'))
-            except (TypeError, ValueError):
+            operators = finite_float(spec.get('operators_per_hour'))
+            if operators is None:
                 return jsonify({'error': f'Override "{code}": operators per uur moet een getal zijn.'}), 400
             if operators < 0:
                 return jsonify({'error': f'Override "{code}": operators per uur kan niet negatief zijn.'}), 400
@@ -209,11 +114,9 @@ def create_fte_blueprint(
             # 'was' is weergave-metadata (oud -> nieuw in het paneel, en het
             # terugzetten-door-oude-waarde-typen na een paginaherlaad). De
             # motor negeert het; ongeldig = gewoon weglaten, geen 400.
-            try:
-                if spec.get('was') is not None:
-                    entry['was'] = float(spec.get('was'))
-            except (TypeError, ValueError):
-                pass
+            was = finite_float(spec.get('was'))
+            if was is not None:
+                entry['was'] = was
             overrides[str(code)] = entry
 
         engine.recalculate_fte(norm_overrides=overrides)
@@ -225,7 +128,7 @@ def create_fte_blueprint(
             'norm_overrides': dict(overrides),
             'active_combinations': list((sess or {}).get('active_combinations') or []),
             'warnings': engine.fte_results.warnings,
-            'master_version': _master_version(engine),
+            'master_version': master_version(engine),
         })
 
     @bp.route('/api/fte/combinations', methods=['POST'])
@@ -238,9 +141,9 @@ def create_fte_blueprint(
         sess, engine = get_active()
         if engine is None:
             return jsonify({'error': _NO_ENGINE}), 400
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return jsonify({'error': _SITE_MISMATCH.format(**mismatch), **mismatch}), 409
+            return jsonify({'error': SITE_MISMATCH.format(**mismatch), **mismatch}), 409
         body = request.get_json(silent=True) or {}
         requested = body.get('active_combinations')
         if not isinstance(requested, list):
@@ -264,7 +167,7 @@ def create_fte_blueprint(
             'fte': engine.fte_results.to_dict(),
             'active_combinations': applied,
             'warnings': engine.fte_results.warnings,
-            'master_version': _master_version(engine),
+            'master_version': master_version(engine),
         })
 
     @bp.route('/api/fte/refresh', methods=['POST'])
@@ -283,9 +186,9 @@ def create_fte_blueprint(
         sess, engine = get_active()
         if engine is None or getattr(engine, 'data', None) is None:
             return jsonify({'error': _NO_ENGINE}), 400
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return jsonify({'error': _SITE_MISMATCH.format(**mismatch), **mismatch}), 409
+            return jsonify({'error': SITE_MISMATCH.format(**mismatch), **mismatch}), 409
         record = master_store.get_current_master_record()
         if record is None:
             return jsonify({'error': 'Geen masterdata in de app.'}), 400
@@ -311,9 +214,9 @@ def create_fte_blueprint(
         sess, engine = get_active()
         if engine is None:
             return jsonify({'error': _NO_ENGINE}), 400
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return jsonify({'error': _SITE_MISMATCH.format(**mismatch), **mismatch}), 409
+            return jsonify({'error': SITE_MISMATCH.format(**mismatch), **mismatch}), 409
         body = request.get_json(silent=True) or {}
         variants = body.get('variants')
         if not isinstance(variants, list) or not variants:
@@ -352,7 +255,7 @@ def create_fte_blueprint(
             rows.append({
                 'label': variant['label'],
                 'active_combinations': variant['active_combinations'],
-                'summary': _summary(result),
+                'summary': result.summary(),
                 'warnings': result.warnings,
             })
         baseline = rows[0]['summary']

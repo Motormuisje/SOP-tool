@@ -14,7 +14,7 @@ import pytest
 from modules.models import LineType
 from tests.test_routes_scenarios import scenarios_route_app  # noqa: F401
 from ui.routes.scenarios import snapshot_engine_results
-from ui.scenario_kpis import compare, compute_kpis, input_changes
+from ui.scenario_kpis import compare, compute_kpis, input_changes, workbench_kpis
 
 
 def _row(lt, values, material='MAT-1', aux=None, aux2=None, name='', family=''):
@@ -180,6 +180,106 @@ def test_comparing_a_scenario_with_itself_gives_zero_deltas(planning_engine_resu
 # ---------------------------------------------------------------------------
 # Route
 # ---------------------------------------------------------------------------
+
+def _workbench(**overrides):
+    """A recorded workbench block: 10 FTE, fully costed, with a window."""
+    summary = {'fte_avg': 10.0, 'uncosted_fte_avg': 0.0, 'labor_cost_total': 600000.0,
+               'gross_margin_total': 250000.0, 'utilization': 0.5, 'available_hours_total': 1000.0,
+               'tons_per_fte': 300.0}
+    summary.update(overrides)
+    return {'summary': summary, 'master_version': 4}
+
+
+class TestWorkbench:
+    def test_figures_come_from_the_recorded_block_and_get_deltas(self):
+        res, val = _synthetic()
+        out = compare([
+            {'name': 'A', 'results': res, 'value_results': val, 'fte_workbench': _workbench()},
+            {'name': 'B', 'results': res, 'value_results': val,
+             'fte_workbench': _workbench(fte_avg=8.0, labor_cost_total=480000.0)},
+        ])
+        base, other = out['columns']
+        assert base['kpis']['wb_fte_avg'] == 10.0
+        assert base['kpis']['wb_labor_cost'] == 600000.0
+        assert other['deltas']['wb_fte_avg'] == pytest.approx(-2.0)
+        assert other['deltas']['wb_labor_cost'] == pytest.approx(-120000.0)
+        # The VBA FTE (Line 12) is a different figure and stays its own row.
+        assert base['kpis']['fte_avg'] == pytest.approx(3.0)
+        assert {'wb_fte_avg', 'wb_labor_cost'} <= set(out['headline'])
+
+    @pytest.mark.parametrize('overrides, expected', [
+        # Part of the FTE has no labour rate: the cost is a lower bound and
+        # the margin built on it too high. Neither is a figure to compare.
+        ({'uncosted_fte_avg': 2.5, 'labor_cost_total': 450000.0},
+         {'wb_labor_cost': None, 'wb_gross_margin': None, 'wb_fte_avg': 10.0}),
+        # No rates at all: 0 is what the engine wrote, not what labour costs.
+        ({'uncosted_fte_avg': 10.0, 'labor_cost_total': 0.0, 'gross_margin_total': None},
+         {'wb_labor_cost': None, 'wb_gross_margin': None}),
+        # No workload: zero cost is a real zero; productivity has no FTE to divide by.
+        ({'fte_avg': 0.0, 'labor_cost_total': 0.0, 'tons_per_fte': 0.0},
+         {'wb_labor_cost': 0.0, 'wb_tons_per_fte': None, 'wb_fte_avg': 0.0}),
+        # No shift window: the summary writes utilization 0, which is not 0 %.
+        ({'available_hours_total': 0.0, 'utilization': 0.0}, {'wb_utilization': None}),
+        # A block that does not say how much FTE is costed proves nothing about cost.
+        ({'uncosted_fte_avg': None}, {'wb_labor_cost': None, 'wb_gross_margin': None}),
+        # Any FTE without a rate counts, however little: no tolerance to hide behind.
+        ({'uncosted_fte_avg': 1e-12}, {'wb_labor_cost': None, 'wb_gross_margin': None}),
+        # A negative denominator is as undefined as a zero one.
+        ({'available_hours_total': -5.0, 'utilization': 0.0}, {'wb_utilization': None}),
+        ({'fte_avg': -1.0, 'tons_per_fte': 0.0}, {'wb_tons_per_fte': None}),
+        ({'fte_avg': 'veel'}, {'wb_fte_avg': None, 'wb_tons_per_fte': None}),
+    ])
+    def test_a_figure_the_workbench_cannot_stand_behind_is_unknown_not_zero(self, overrides, expected):
+        kpis = workbench_kpis(_workbench(**overrides))['kpis']
+        for key, value in expected.items():
+            assert kpis[key] == value, key
+
+    @pytest.mark.parametrize('uncosted, incomplete', [(0.0, False), (2.5, True), (1e-12, True), (None, True)])
+    def test_hidden_labour_cost_always_comes_with_its_warning(self, uncosted, incomplete):
+        out = workbench_kpis(_workbench(uncosted_fte_avg=uncosted))
+        assert out['cost_incomplete'] is incomplete
+        assert (out['kpis']['wb_labor_cost'] is None) is incomplete
+
+    def test_incomplete_labour_cost_is_flagged_on_the_column(self):
+        res, val = _synthetic()
+        out = compare([{'name': 'A', 'results': res, 'value_results': val,
+                        'fte_workbench': _workbench(uncosted_fte_avg=10.0, labor_cost_total=0.0)},
+                       {'name': 'B', 'results': res, 'value_results': val, 'fte_workbench': _workbench()}])
+        assert out['columns'][0]['workbench_cost_incomplete'] is True
+        assert out['columns'][1]['workbench_cost_incomplete'] is False
+        # Unknown on one side: no delta, rather than 600000 "more".
+        assert out['columns'][1]['deltas']['wb_labor_cost'] is None
+
+    def test_a_column_says_whether_the_workbench_was_recorded(self):
+        res, val = _synthetic()
+        old = {'name': 'Oud', 'results': res, 'value_results': val}            # saved before
+        off = {'name': 'Uit', 'results': res, 'value_results': val, 'fte_workbench': None}
+        new = {'name': 'Nieuw', 'results': res, 'value_results': val, 'fte_workbench': _workbench()}
+        out = compare([new, old, off])
+        assert [c['workbench'] for c in out['columns']] == ['vastgelegd', 'niet vastgelegd', 'niet beschikbaar']
+        assert out['columns'][1]['kpis']['wb_fte_avg'] is None
+        assert out['columns'][1]['deltas']['wb_fte_avg'] is None
+
+    def test_a_different_workbench_master_version_is_flagged_only_when_both_are_known(self):
+        res, val = _synthetic()
+        column = lambda block: {'name': 'x', 'results': res, 'value_results': val, 'fte_workbench': block}
+        newer = dict(_workbench(), master_version=6)
+        unknown = dict(_workbench(), master_version=None)
+        out = compare([column(_workbench()), column(newer), column(unknown), column(_workbench())])
+        assert [c['workbench_master_differs'] for c in out['columns']] == [False, True, False, False]
+        assert out['columns'][1]['workbench_master_version'] == 6
+
+    def test_input_changes_name_combinations_and_what_if_norms(self):
+        base = {'active_combinations': ['A', 'B'],
+                'fte_norm_overrides': {'G1': {'operators_per_hour': 2.0, 'scope': 'group', 'was': 1.0}}}
+        # Same set in another order, same norm with other display metadata: no change.
+        same = {'active_combinations': ['B', 'A'],
+                'fte_norm_overrides': {'G1': {'operators_per_hour': 2, 'scope': 'group', 'was': 1.5}}}
+        other = {'active_combinations': ['A'],
+                 'fte_norm_overrides': {'G1': {'operators_per_hour': 3.0, 'scope': 'group'}}}
+        assert input_changes(same, base) == []
+        assert input_changes(other, base) == ['machinecombinaties', 'bemensingsnormen (wat-als)']
+
 
 @pytest.mark.no_fixture
 def test_route_compares_saved_scenarios_and_the_current_plan(scenarios_route_app):  # noqa: F811

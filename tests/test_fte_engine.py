@@ -599,6 +599,46 @@ class TestCostAndKpis:
 
         assert group.cost['2025-01'] == pytest.approx(group.fte['2025-01'] * 1000.0)
 
+    def test_summary_reports_fte_without_a_labour_rate(self):
+        """Without labour rates the cost is 0, but not because labour is free:
+        the summary says how much FTE carries no cost. Machine rows are detail
+        behind their group and must not be counted a second time."""
+        data, plan = _mill_setup(hours_per_period=100.0)  # no labor_rates
+        summary = _run(data, plan).summary()
+
+        assert summary['fte_avg'] > 0
+        assert summary['labor_cost_total'] == 0.0
+        assert summary['uncosted_fte_avg'] == pytest.approx(summary['fte_avg'])
+
+    def test_summary_reports_nothing_uncosted_once_every_line_has_a_rate(self):
+        rates = {'default': LaborRate(function_group='default',
+                                      cost_per_fte_per_year=12000.0)}
+        data, plan = _mill_setup(hours_per_period=100.0, labor_rates=rates)
+        summary = _run(data, plan).summary()
+
+        assert summary['uncosted_fte_avg'] == 0.0
+        assert summary['labor_cost_total'] == pytest.approx(summary['fte_avg'] * 1000.0 * len(PERIODS))
+
+    def test_summary_counts_only_the_lines_without_a_rate_as_uncosted(self):
+        """Mixed: the group has a labour rate, the indirect activity has none
+        and there is no default rate. Exactly the indirect FTE is uncosted."""
+        norms = {'ZZ_MILL': StaffingNorm(code='ZZ_MILL', operators_per_hour=1.0,
+                                         scope='group', function_group='operators')}
+        rates = {'operators': LaborRate(function_group='operators',
+                                        cost_per_fte_per_year=60000.0)}
+        activities = {'M': IndirectActivity(activity_id='M', name='Onderhoud',
+                                            driver='fixed', fte_per_period=6.0,
+                                            function_group='maintenance')}
+        data, plan = _mill_setup(hours_per_period=100.0, staffing_norms=norms,
+                                 labor_rates=rates, indirect_activities=activities)
+        result = _run(data, plan)
+        summary = result.summary()
+        group = _line(result, 'ZZ_MILL', CATEGORY_GROUP)
+
+        assert summary['uncosted_fte_avg'] == pytest.approx(6.0)
+        assert summary['labor_cost_total'] == pytest.approx(sum(group.cost.values()))
+        assert summary['labor_cost_total'] > 0
+
     def test_staffed_fte_grosses_up_to_the_occupancy_target(self):
         data, plan = _mill_setup(hours_per_period=100.0)
         result = _run(data, plan)

@@ -452,6 +452,25 @@ class TestNormOverrides:
             assert fragment in resp.get_json()['error'], resp.get_json()
         assert sess.get('fte_norm_overrides') in (None, {}), 'geweigerde POST muteerde de sessie'
 
+    def test_a_norm_must_be_a_finite_number(self):
+        """NaN and Infinity are valid JSON literals for Python's parser and
+        pass float(); NaN is not even negative. A NaN norm made every FTE of
+        that group NaN, and the stored session no longer parsed in a browser."""
+        client, sess, _, _ = _env()
+        for value in (float('nan'), float('inf')):
+            resp = client.post('/api/fte/norm_overrides', json={
+                'overrides': {'ZZ_MILL': {'operators_per_hour': value}}})
+            assert resp.status_code == 400, value
+        assert sess.get('fte_norm_overrides') in (None, {})
+
+    def test_an_unreadable_was_is_dropped_not_stored(self):
+        client, sess, _, _ = _env()
+        body = client.post('/api/fte/norm_overrides', json={'overrides': {
+            'ZZ_MILL': {'operators_per_hour': 2.0, 'was': float('nan')}}}).get_json()
+
+        assert body['norm_overrides']['ZZ_MILL'] == {'operators_per_hour': 2.0, 'scope': 'group'}
+        assert sess['fte_norm_overrides'] == body['norm_overrides']
+
     def test_compare_rekent_met_de_wat_als_normen(self):
         """Alle varianten van de vergelijking dragen de sessie-wat-als: alleen
         de combinatieset mag verschillen, anders is de tabel appels-en-peren."""

@@ -629,7 +629,7 @@ def test_08_scenario_van_een_andere_instantie_wordt_geweigerd(app_page, ctx):
     assert response.status == 403, response.status
     assert "different session" in response.json().get("error", "")
     alerts = page.evaluate("() => window.__alerts")
-    assert any("Load failed" in alert for alert in alerts), alerts
+    assert any("Laden mislukt" in alert for alert in alerts), alerts
 
     after = _rows(_results(server), DEMAND)
     assert _differing_cells(before, after, tol=1e-6) == [], (

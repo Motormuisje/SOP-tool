@@ -1181,9 +1181,9 @@
                         <button type="button" id="editBadge" onclick="toggleEditedOnlyFilter()" class="edit-filter-toggle bg-yellow-600 text-white text-xs px-2 py-0.5 rounded-full" style="display:none;border:none" title="Klik om alle ge-edite rijen te tonen">0</button>
                         <button onclick="saveEditsJSON()" class="px-3 py-1 rounded text-sm bg-slate-600 text-slate-300 hover:bg-slate-500" style="display:none">Save Edits JSON</button>
                         <label class="cursor-pointer px-3 py-1 rounded text-sm bg-slate-600 text-slate-300 hover:bg-slate-500" for="editsFileInput" style="display:none">Load Edits JSON</label>
-                        <button onclick="promptSaveScenario()" class="px-3 py-1 rounded text-sm bg-indigo-700 hover:bg-indigo-600 text-white" style="display:none">&#128190; Save Scenario</button>
-                        <select id="scenarioDrop" onchange="loadScenarioFromDrop(this)" class="bg-slate-700 rounded px-2 py-1 text-sm" title="Load a saved scenario" style="display:none">
-                            <option value="">&#8617; Load scenario...</option>
+                        <button id="scenarioSaveBtn" onclick="promptSaveScenario()" class="px-3 py-1 rounded text-sm bg-indigo-700 hover:bg-indigo-600 text-white" title="Bewaar de huidige stand als scenario: volumes, aanpassingen, machine-instellingen, combinaties en wat-als-normen">&#128190; Scenario opslaan</button>
+                        <select id="scenarioDrop" onchange="loadScenarioFromDrop(this)" class="bg-slate-700 rounded px-2 py-1 text-sm" title="Laad een opgeslagen scenario: de huidige stand wordt erdoor vervangen">
+                            <option value="">&#8617; Scenario laden...</option>
                         </select>
                         <button id="scenarioBuildBtn" onclick="openScenarioBuilder()" class="px-3 py-1 rounded text-sm bg-sky-700 hover:bg-sky-600 text-white" title="Pas vraag of machinebeschikbaarheid aan voor een groep producten of een machine over een periode — als één bewerking">&#10010; Wat-als</button>
                         <button id="scenarioCompareBtn" onclick="openCompareModal()" class="px-3 py-1 rounded text-sm bg-teal-700 hover:bg-teal-600 text-white" title="Vergelijk scenario's en de huidige stand op kerncijfers" style="display:none">&#9654;&#9654; Vergelijk</button>
@@ -10363,7 +10363,7 @@ async function refreshScenarioDrop() {
         const data = await res.json();
         const drop = document.getElementById('scenarioDrop');
         if (!drop) return;
-        drop.innerHTML = '<option value="">\u21b7 Load scenario\u2026</option>';
+        drop.innerHTML = '<option value="">\u21b7 Scenario laden\u2026</option>';
         (data.scenarios || []).forEach(sc => {
             const opt = document.createElement('option');
             opt.value = sc.id;
@@ -10380,8 +10380,8 @@ async function refreshScenarioDrop() {
 }
 
 async function promptSaveScenario() {
-    if (!current_engine_loaded()) { alert('Run calculations first.'); return; }
-    const name = prompt('Enter a name for this scenario:');
+    if (!current_engine_loaded()) { alert('Reken eerst de planning door.'); return; }
+    const name = prompt('Naam voor dit scenario:');
     if (!name || !name.trim()) return;
     try {
         const res = await fetch('/api/scenarios/save', {
@@ -10390,8 +10390,9 @@ async function promptSaveScenario() {
             body: JSON.stringify({ name: name.trim() })
         });
         const data = await res.json();
-        if (data.error) { alert('Save failed: ' + data.error); return; }
+        if (data.error) { alert('Opslaan mislukt: ' + data.error); return; }
         log(`Scenario "${data.name}" saved (${data.edit_count} edits).`);
+        notify(`Scenario "${data.name}" opgeslagen.`, 'success', 2500);
         _markAutoSaved();
         await refreshScenarioDrop();
     } catch (err) { log('Save scenario error: ' + err); }
@@ -10401,7 +10402,7 @@ async function loadScenarioFromDrop(selectEl) {
     const scenario_id = selectEl.value;
     if (!scenario_id) return;
     selectEl.value = '';
-    if (!confirm('Load this scenario? Current unsaved changes will be overwritten.')) return;
+    if (!confirm('Dit scenario laden? De huidige stand wordt erdoor vervangen: aanpassingen die niet in een scenario of instantie zijn bewaard gaan verloren, en Undo kan dit niet terugdraaien.')) return;
     try {
         const res = await fetch('/api/scenarios/load', {
             method: 'POST',
@@ -10409,7 +10410,7 @@ async function loadScenarioFromDrop(selectEl) {
             body: JSON.stringify({ scenario_id })
         });
         const data = await res.json();
-        if (data.error) { alert('Load failed: ' + data.error); return; }
+        if (data.error) { alert('Laden mislukt: ' + data.error); return; }
         // Fase 3: het scenario kan met andere dynamische producten zijn
         // opgeslagen — meld dat expliciet in plaats van stil te laden.
         if (data.warnings && data.warnings.length) alert(data.warnings.join('\n'));
@@ -11074,7 +11075,11 @@ function _renderKpiCompare() {
     const cols = data.columns || [];
     const meta = data.kpi_meta || {};
     const showAll = !!host.dataset.showAll;
-    const keys = showAll ? data.kpi_order : data.headline;
+    const known = key => cols.some(c => (c.kpis || {})[key] !== null && (c.kpis || {})[key] !== undefined);
+    const keys = showAll ? data.kpi_order : data.headline.filter(known);
+    // Workbench notes only when at least one column has workbench figures:
+    // otherwise every column says the same and it is noise.
+    const anyWorkbench = cols.some(c => c.workbench === 'vastgelegd');
     const th = cols.map((c, i) => {
         const note = c.compatibility !== 'gelijk' && i > 0
             ? `<div style="font-size:11px;color:#fbbf24" title="Een horizongetal (ROCE, een som) is alleen te vergelijken over dezelfde periodes">andere horizon: geen verschillen</div>` : '';
@@ -11084,11 +11089,18 @@ function _renderKpiCompare() {
                 ? `<div style="font-size:11px;color:#94a3b8" title="Opgeslagen voordat de masterdataversie werd vastgelegd, of berekend zonder app-masterdata">masterdataversie onbekend</div>` : '');
         const changes = (c.input_changes || []).length
             ? `<div style="font-size:11px;color:#94a3b8">anders: ${escapeHtml(c.input_changes.join(', '))}</div>` : '';
+        const wbNotes = [];
+        if (anyWorkbench && c.workbench === 'niet vastgelegd') wbNotes.push(['#94a3b8', 'werkbank niet vastgelegd', 'Opgeslagen voordat de werkbankcijfers in een scenario werden bewaard. Laad het scenario en sla het opnieuw op om ze vast te leggen.']);
+        if (anyWorkbench && c.workbench === 'niet beschikbaar') wbNotes.push(['#94a3b8', 'werkbank niet beschikbaar', 'De werkbank kon voor deze berekening niet draaien (masterdata van een andere site).']);
+        if (c.workbench_cost_incomplete) wbNotes.push(['#fbbf24', 'loontarief ontbreekt: loonkosten onbekend', 'Een deel van de FTE heeft geen loontarief. De loonkosten en de marge daarop zijn daarom niet als getal getoond.']);
+        if (c.workbench_master_differs) wbNotes.push(['#fbbf24', `werkbank-masterdata v${escapeHtml(c.workbench_master_version)} (basis anders)`, 'Bemensingsnormen of loontarieven kunnen sinds de basis zijn gewijzigd: verschillen in de werkbankcijfers komen dan niet alleen uit het scenario.']);
+        const workbench = wbNotes.map(([color, text, title]) =>
+            `<div style="font-size:11px;color:${color}" title="${escapeHtml(title)}">${text}</div>`).join('');
         const when = (c.is_current ? 'vastgelegd ' : '') + escapeHtml(String(c.timestamp || '').slice(0, 16).replace('T', ' '));
         const horizon = (c.periods || []).length ? `${escapeHtml(c.periods[0])} – ${escapeHtml(c.periods[c.periods.length - 1])}` : '';
         return `<th style="text-align:right;padding:6px 10px;vertical-align:bottom;min-width:150px">
             <div>${i === 0 ? '<span style="color:#5eead4">basis</span> · ' : ''}${escapeHtml(c.name || '')}</div>
-            <div style="font-size:11px;color:#64748b;font-weight:400">${when} · ${horizon}</div>${note}${unknown}${changes}</th>`;
+            <div style="font-size:11px;color:#64748b;font-weight:400">${when} · ${horizon}</div>${note}${unknown}${changes}${workbench}</th>`;
     }).join('');
     const rows = keys.map(key => {
         const m = meta[key] || { label: key, unit: '', direction: 0 };
@@ -11109,7 +11121,7 @@ function _renderKpiCompare() {
           <tbody>${rows}</tbody></table></div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
           <button onclick="_kpiToggleAll()" style="background:#334155;color:#e2e8f0;border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px">${showAll ? 'Minder cijfers' : 'Meer cijfers'}</button>
-          <span style="font-size:11px;color:#64748b">Financiële stromen: totaal over de horizon. Voorraadwaarde en werkkapitaal: gemiddelde. Groen/rood alleen waar hoger eenduidig beter of slechter is.</span>
+          <span style="font-size:11px;color:#64748b">Financiële stromen: totaal over de horizon. Voorraadwaarde en werkkapitaal: gemiddelde. Werkbankcijfers: zoals vastgelegd bij het opslaan, met de normen en tarieven van dat moment. Groen/rood alleen waar hoger eenduidig beter of slechter is.</span>
         </div>
         <div id="kpiDrill" style="margin-top:10px"></div>
         <div style="height:220px;margin-top:12px"><canvas id="kpiChart"></canvas></div>`;

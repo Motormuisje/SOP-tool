@@ -57,7 +57,7 @@ from modules.placeholder_data import (
     placeholder_status,
     remove_placeholders,
 )
-from ui.routes.fte import _SITE_MISMATCH, _site_mismatch
+from ui.workbench_state import SITE_MISMATCH, site_mismatch
 
 _NO_ENGINE = 'Nog geen berekening uitgevoerd.'
 
@@ -382,9 +382,9 @@ def create_machine_inzet_blueprint(
         sess, engine = get_active()
         if engine is None or getattr(engine, 'data', None) is None:
             return None, None, (jsonify({'error': _NO_ENGINE}), 400)
-        mismatch = _site_mismatch(engine)
+        mismatch = site_mismatch(engine)
         if mismatch:
-            return None, None, (jsonify({'error': _SITE_MISMATCH.format(**mismatch),
+            return None, None, (jsonify({'error': SITE_MISMATCH.format(**mismatch),
                                          **mismatch}), 409)
         return sess, engine, None
 

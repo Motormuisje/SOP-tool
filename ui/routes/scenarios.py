@@ -12,6 +12,7 @@ from ui.serializers import row_payload
 from modules.models import LineType
 from ui.replay import recalculate_fte_results
 from ui.state_snapshot import apply_machine_overrides, restore_machines_from_snapshot
+from ui.workbench_state import snapshot as workbench_snapshot
 
 # Line types whose pending edits live in sess['capacity_overrides'] —
 # must match the branches in ui.volume_change.apply_volume_change.
@@ -191,7 +192,12 @@ def create_scenarios_blueprint(
     @bp.route('/api/scenarios/save', methods=['POST'])
     def save_scenario():
         """Deep-copy current volumes + cascaded values into a named scenario."""
-        _, current_engine = get_active()
+        # One session for the whole request: asking "which session is active?"
+        # a second time could pair this engine's rows with the edits and
+        # workbench inputs of a session switched to in between.
+        active_session_id = get_active_session_id()
+        active_session = sessions.get(active_session_id) if active_session_id else None
+        current_engine = (active_session or {}).get('engine')
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
 
@@ -202,8 +208,6 @@ def create_scenarios_blueprint(
 
         results_snapshot, value_snapshot, total_edits = snapshot_engine_results(current_engine)
 
-        active_session_id = get_active_session_id()
-        active_session = sessions.get(active_session_id, {})
         pending_snapshot = json.loads(json.dumps(active_session.get('pending_edits', {})))
         if not pending_snapshot:
             pending_snapshot = build_pending_edits_from_results_snapshot(results_snapshot)
@@ -241,6 +245,10 @@ def create_scenarios_blueprint(
                 active_session.get('machine_overrides') or {})),
             'active_combinations': list(active_session.get('active_combinations') or []),
             'fte_norm_overrides': dict(active_session.get('fte_norm_overrides') or {}),
+            # What the workbench shows for these rows, with the staffing norms
+            # and labour rates of this moment: the comparison reads it and
+            # recalculates nothing. None when the workbench cannot run here.
+            'fte_workbench': workbench_snapshot(current_engine),
             'changeover_overrides': dict(active_session.get('changeover_overrides') or {}),
             'changeover_sequences': {k: list(v) for k, v in (active_session.get('changeover_sequences') or {}).items()},
             # Dynamic products active at save time (Fase 3). Loading does NOT
@@ -508,6 +516,9 @@ def create_scenarios_blueprint(
                     'results': results, 'value_results': values,
                     'pending_edits': json.loads(json.dumps((sess or {}).get('pending_edits') or {})),
                     'machine_overrides': json.loads(json.dumps((sess or {}).get('machine_overrides') or {})),
+                    'active_combinations': list((sess or {}).get('active_combinations') or []),
+                    'fte_norm_overrides': dict((sess or {}).get('fte_norm_overrides') or {}),
+                    'fte_workbench': workbench_snapshot(current_engine),
                     'valuation_params': _scenario_valuation_params(current_engine, global_config),
                     'purchased_and_produced': _scenario_pap(
                         current_engine, global_config, format_purchased_and_produced),

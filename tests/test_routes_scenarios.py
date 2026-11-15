@@ -647,3 +647,97 @@ def test_scenario_van_voor_fase_1b_zet_de_omstel_wat_als_leeg(scenarios_route_ap
     loaded = scenarios_route_app.client.post("/api/scenarios/load", json={"scenario_id": "legacy"})
     assert loaded.status_code == 200, loaded.get_json(silent=True)
     assert sess["changeover_overrides"] == {} and sess["changeover_sequences"] == {}
+
+
+# ── The workbench block a scenario records ───────────────────────────────────
+
+
+def _attach_workbench(app, hours_per_period=100.0, master_version=3):
+    """Give the route's stand-in engine a real workbench result (one mill
+    group, one machine, a labour rate), on the horizon of that result."""
+    from modules.models import LaborRate
+    from tests.test_fte_engine import PERIODS, _mill_setup, _run
+
+    rates = {'default': LaborRate(function_group='default', cost_per_fte_per_year=60000.0)}
+    data, plan = _mill_setup(hours_per_period=hours_per_period, labor_rates=rates)
+    app.engine.fte_results = _run(data, plan)
+    app.engine.data.periods = list(PERIODS)
+    app.engine.data.fte_master_version = master_version
+    return app.engine.fte_results
+
+
+def test_save_records_what_the_workbench_shows_and_the_scenario_store_keeps_it(scenarios_route_app, tmp_path):
+    from ui.scenario_kpis import compare
+    from ui.session_store import load_scenarios_from_disk, save_scenarios_to_disk
+
+    app = scenarios_route_app
+    shown = _attach_workbench(app).summary()
+    assert shown['fte_avg'] > 0 and shown['labor_cost_total'] > 0
+
+    sid = app.client.post("/api/scenarios/save", json={"name": "Met werkbank"}).get_json()["scenario_id"]
+    assert app.scenarios[sid]["fte_workbench"] == {"summary": shown, "master_version": 3}
+
+    # The scenario store on disk is what the app reads back at startup.
+    save_scenarios_to_disk(app.scenarios, tmp_path / "scenarios_store.json")
+    restored = load_scenarios_from_disk(tmp_path / "scenarios_store.json")[sid]
+    column = compare([restored])["columns"][0]
+    assert column["workbench"] == "vastgelegd"
+    assert column["kpis"]["wb_fte_avg"] == pytest.approx(shown["fte_avg"])
+    assert column["kpis"]["wb_labor_cost"] == pytest.approx(shown["labor_cost_total"])
+
+
+def test_a_saved_scenario_keeps_its_workbench_figures_when_the_live_plan_moves_on(scenarios_route_app):
+    """The comparison reads the saved figures; it does not recalculate them
+    with today's norms. The live column shows today's, and says its master
+    data differs."""
+    app = scenarios_route_app
+    saved_fte = _attach_workbench(app, hours_per_period=100.0, master_version=3).summary()["fte_avg"]
+    sid = app.client.post("/api/scenarios/save", json={"name": "Toen"}).get_json()["scenario_id"]
+    live_fte = _attach_workbench(app, hours_per_period=200.0, master_version=5).summary()["fte_avg"]
+    assert live_fte == pytest.approx(2 * saved_fte)
+
+    body = app.client.post("/api/scenarios/kpis", json={"scenario_ids": [sid], "include_current": True}).get_json()
+
+    base, live = body["columns"]
+    assert base["kpis"]["wb_fte_avg"] == pytest.approx(saved_fte)
+    assert live["kpis"]["wb_fte_avg"] == pytest.approx(live_fte)
+    assert live["deltas"]["wb_fte_avg"] == pytest.approx(saved_fte)
+    assert (base["workbench_master_version"], live["workbench_master_version"]) == (3, 5)
+    assert live["workbench_master_differs"] is True
+
+
+@pytest.mark.parametrize("break_it", ["other_horizon", "other_site"])
+def test_no_workbench_figures_are_recorded_when_they_would_not_match_the_plan(scenarios_route_app, break_it):
+    app = scenarios_route_app
+    _attach_workbench(app)
+    if break_it == "other_horizon":
+        # Totals over other months than the planning rows are not comparable.
+        app.engine.data.periods = ["2030-01"]
+    else:
+        # The workbench is switched off on another site's master data.
+        app.engine.data.master_overlay_skipped = {"store_site": "NLX1", "workbook_site": "NLK1"}
+
+    sid = app.client.post("/api/scenarios/save", json={"name": "Zonder"}).get_json()["scenario_id"]
+
+    assert app.scenarios[sid]["fte_workbench"] is None
+
+
+def test_save_takes_rows_and_inputs_from_one_session(scenarios_route_app):
+    """A session switch while the scenario is being saved must not pair this
+    session's rows with the other session's edits and workbench inputs."""
+    app = scenarios_route_app
+    app.sessions["session-a"]["active_combinations"] = ["DUO"]
+    app.sessions["session-b"]["active_combinations"] = ["OTHER"]
+
+    class _SwitchesSessionWhenRead(dict):
+        def items(self):
+            app.active["session_id"] = "session-b"
+            return super().items()
+
+    app.engine.results = _SwitchesSessionWhenRead(app.engine.results)
+
+    sid = app.client.post("/api/scenarios/save", json={"name": "Tijdens een wissel"}).get_json()["scenario_id"]
+
+    assert app.scenarios[sid]["session_id"] == "session-a"
+    assert app.scenarios[sid]["active_combinations"] == ["DUO"]
+

@@ -219,6 +219,51 @@ class FteResult:
         fte = self.total_fte.get(period, 0.0)
         return self.total_volume.get(period, 0.0) / fte if fte > 0 else 0.0
 
+    def summary(self) -> dict:
+        """The KPI line of this result over its whole horizon: FTE, occupancy,
+        cost, margin, t/FTE. One aggregation for the workbench's variant
+        comparison and for the scenario comparison."""
+        periods = self.periods
+        impact = self.value_impact
+
+        def _avg(values):
+            return sum(values.get(p, 0.0) for p in periods) / len(periods) if periods else 0.0
+
+        def _sum(values):
+            return sum(values.get(p, 0.0) for p in periods)
+
+        # FTE that carries no cost: a line with FTE whose labour rate is 0 or
+        # missing. Above zero, labor_cost_total is not the whole labour cost.
+        uncosted = sum(
+            line.fte.get(p, 0.0)
+            for line in self.lines if line.counts_in_total
+            for p in periods
+            if line.fte.get(p, 0.0) > 0 and not line.cost.get(p, 0.0))
+
+        return {
+            'fte_avg': _avg(self.total_fte),
+            'direct_fte_avg': _avg(self.total_direct_fte),
+            'indirect_fte_avg': _avg(self.total_indirect_fte),
+            'staffed_fte_avg': (sum(self.staffed_fte(p) for p in periods) / len(periods)
+                                if periods else 0.0),
+            'hours_total': _sum(self.total_hours),
+            'available_hours_total': _sum(self.total_available_hours),
+            # Occupancy only over lines WITH a window (see total_capacity_hours):
+            # otherwise indirect activities and the control room push the
+            # percentage above 100.
+            'capacity_hours_total': _sum(self.total_capacity_hours),
+            'utilization': (_sum(self.total_capacity_hours) / _sum(self.total_available_hours)
+                            if _sum(self.total_available_hours) > 0 else 0.0),
+            'labor_cost_total': _sum(self.total_cost),
+            'uncosted_fte_avg': uncosted / len(periods) if periods else 0.0,
+            'volume_total': _sum(self.total_volume),
+            'tons_per_fte': (_sum(self.total_volume) / _avg(self.total_fte)
+                             if _avg(self.total_fte) > 0 else 0.0),
+            'gross_margin_total': _sum(impact.gross_margin) if impact.available else None,
+            'ebitda_total': _sum(impact.ebitda) if impact.available else None,
+            'value_impact_available': impact.available,
+        }
+
     def to_dict(self) -> dict:
         return {
             'periods': self.periods,
