@@ -189,6 +189,15 @@ class PlanningEngine:
         forecast_months = self.months_forecast if (self.months_forecast or 0) > 0 else self.data.config.forecast_months
         print(f"  >> USING: actuals_months={actuals_months}, forecast_months={forecast_months}")
         forecast_engine = ForecastEngine(self.data, actuals_months, forecast_months)
+        _uncovered = forecast_engine.uncovered_periods()
+        if _uncovered and hasattr(self.data, '_warn_load'):
+            _columns = self.data.forecast_periods
+            _shown = ', '.join(_uncovered[:6]) + (' ...' if len(_uncovered) > 6 else '')
+            self.data._warn_load('Forecast', (
+                f"Het forecastbestand heeft geen kolom voor {len(_uncovered)} van de "
+                f"{len(self.data.periods)} planningsmaanden ({_shown}); het bestand loopt van "
+                f"{min(_columns)} t/m {max(_columns)}. Voor die maanden rekent het plan met "
+                f"forecast 0."))
         forecast_rows = forecast_engine.calculate()
         self.results[LineType.DEMAND_FORECAST.value] = forecast_rows
         forecasts = forecast_engine.get_all_forecasts()

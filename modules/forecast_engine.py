@@ -193,6 +193,26 @@ class ForecastEngine:
         # FIX 7: return exact float values; #,##0 formatting applied in Excel writer
         return aux_1, aux_2, ordered_vals
 
+    def uncovered_periods(self) -> List[str]:
+        """Planning periods whose forecast month has no column in the loaded file.
+
+        Such a period reads 0 for every material (see _calculate_aux_columns):
+        the file is too short or belongs to another month. Empty when the
+        loader recorded no month columns.
+        """
+        columns = set(getattr(self.data, 'forecast_periods', None) or [])
+        if not columns or not self.periods:
+            return []
+        if getattr(self.data.config, 'forecast_align_to_month', True):
+            sources = list(self.periods)
+        else:
+            first = getattr(self.data, 'forecast_first_period', None)
+            if not first:
+                return []
+            anchor = self._offset_period(first, self.months_actuals + 1)
+            sources = [self._offset_period(anchor, i) for i in range(len(self.periods))]
+        return [period for period, source in zip(self.periods, sources) if source not in columns]
+
     def get_forecast(self, material: str, period: str) -> float:
         return self.results.get(material, {}).get(period, 0.0)
 
