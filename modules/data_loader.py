@@ -64,6 +64,12 @@ class DataLoader:
         self.machine_groups: Dict[str, MachineGroup] = {}
         self.forecasts: Dict[str, Dict[str, float]] = {}
         self.forecast_first_period: Optional[str] = None  # earliest period key in Forecast sheet
+        # What the forecast reader found: the months that have a column, a
+        # summary for the planner, and input that contradicts itself (read the
+        # way it always was, but no basis for a new upload).
+        self.forecast_periods: List[str] = []
+        self.forecast_summary: Optional[dict] = None
+        self.forecast_blocking: List[str] = []
         self.stock_levels: Dict[str, float] = {}
         self.stock: Dict[str, Dict[str, float]] = {}  # NEW: includes both qty and value
         self.safety_stock: Dict[str, SafetyStockConfig] = {}
@@ -841,6 +847,7 @@ class DataLoader:
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
         unmatched = []
+        read_rows = []
         for _, row in df.iterrows():
             mn = self._norm_material(row.get('Material number', ''))
             if not mn or mn == 'nan':
@@ -855,6 +862,7 @@ class DataLoader:
                     except (ValueError, TypeError):
                         # Non-numeric (e.g. stray header row mistakenly in data) — skip
                         pass
+            read_rows.append((mn, fd))
             # Include material if it's in material master (even if all zeros for active ones)
             mat = self.materials.get(mn)
             if mat and not mat.is_active:
@@ -871,6 +879,17 @@ class DataLoader:
         if unmatched:
             print(f"  WARNING: {len(unmatched)} forecast row(s) match no material in the material "
                   f"master — that demand is NOT planned: {unmatched[:5]}")
+        # Reported, not refused: this reader's parsing is deliberately left as it is.
+        if not period_columns:
+            self._warn_load('Forecast', (
+                "Blad 'Forecast sheet' heeft geen maandkolommen (koppen zoals 2025/M10); "
+                "het plan heeft daardoor geen vraag."))
+        elif not read_rows:
+            self._warn_load('Forecast', (
+                "Blad 'Forecast sheet' heeft geen materiaalregels onder de kolom "
+                "'Material number'; het plan heeft daardoor geen vraag."))
+        self._record_forecast_summary('Forecast sheet', None, 'Material number',
+                                      [ps for _col, ps in period_columns], read_rows)
 
     def _load_stock_levels(self):
         df = pd.read_excel(self.excel_file, sheet_name='Stock level sheet')
@@ -1007,63 +1026,24 @@ class DataLoader:
         self._report_sap_number_warnings("SAPUI5 Export")
 
     def _load_forecast_from_extract(self):
-        """Load forecast data from extract file (S_OP_MST_Ankersmit_Forecast_extract), sheet 'Blad1'.
+        """Load the forecast from the monthly extract workbook.
 
-        Header is on row 5 (index 4). Column 'Product Number Name' contains
-        '<code> - <name>'; the material number is extracted as everything before
-        the first ' - '. Month columns follow the same 'YYYY/MM' + 'M' pattern
-        used by _load_forecasts().
+        The table is found by its content (modules/forecast_table.py): the
+        sheet, the header row and the material column may move or be renamed.
+        A workbook without a readable table raises ForecastLayoutError instead
+        of yielding an empty forecast. The rows are applied exactly as before:
+        an inactive material is skipped and a later row for the same material
+        replaces the earlier one.
         """
-        df_raw = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=None)
-        anchor = self._find_anchor(df_raw)
-        if anchor:
-            r, c = anchor
-            # @ is een markering: de rij erna bevat de echte headers, twee rijen erna de data
-            headers = [str(h).strip() for h in df_raw.iloc[r + 1, c:].tolist()]
-            df = df_raw.iloc[r + 2:, c:].copy()
-            df.columns = headers
-            df = df.reset_index(drop=True)
-        else:
-            header_row = self._find_header_row(df_raw, 'Plant Name')
-            if header_row is None:
-                header_row = self._find_header_row(df_raw, 'Product Number Name')
-            if header_row is not None:
-                headers = [str(h).strip() for h in df_raw.iloc[header_row].tolist()]
-                df = df_raw.iloc[header_row + 1:].copy()
-                df.columns = headers
-                df = df.reset_index(drop=True)
-            else:
-                df = pd.read_excel(self.extract_files['forecast'], sheet_name='Blad1', header=4)
-        df.columns = [str(c).strip() for c in df.columns]
-        period_columns = []
-        for col in df.columns:
-            cs = str(col).strip()
-            if '/' in cs and 'M' in cs:
-                try:
-                    parts = cs.replace(' ', '').split('/')
-                    ps = f"{parts[0]}-{parts[1].replace('M', '').zfill(2)}"
-                    period_columns.append((col, ps))
-                except Exception:
-                    pass
+        from modules.forecast_table import read_forecast_workbook
+        table = read_forecast_workbook(self.extract_files['forecast'])
+        period_columns = table.period_columns
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
         if not hasattr(self, 'forecast_actuals_months'):
             self.forecast_actuals_months = len(period_columns)
-        for _, row in df.iterrows():
-            raw_name = str(row.get('Product Number Name', '')).strip()
-            if not raw_name or raw_name == 'nan':
-                continue
-            mn = raw_name.split(' - ')[0].strip()
-            if not mn:
-                continue
-            fd = {}
-            for col, ps in period_columns:
-                val = row.get(col)
-                if pd.notna(val):
-                    try:
-                        fd[ps] = float(val)
-                    except (ValueError, TypeError):
-                        pass
+        for row in table.rows:
+            mn, fd = row.code, row.values
             mat = self.materials.get(mn)
             if mat and not mat.is_active:
                 continue
@@ -1072,6 +1052,71 @@ class DataLoader:
             elif fd:
                 self.forecasts[mn] = fd
         print(f"  Forecasts (extract): {len(self.forecasts)} materials")
+
+        for message in table.warnings:
+            self._warn_load('Forecast', message)
+        # The reader does not know the master; a row it left out as a total
+        # may be a material here.
+        for label in table.totals_labels:
+            if label in self.materials:
+                self._warn_load('Forecast', (
+                    f"De regel '{label}' is als totaalregel overgeslagen, maar {label} is ook "
+                    f"een materiaalnummer in de masterdata. Schrijf een materiaal als "
+                    f"'<materiaalnummer> - <naam>'."))
+        blocking = [(item.as_refusal(), item.as_warning()) for item in table.blocking]
+        summary = self._record_forecast_summary(
+            table.sheet, table.header_row, table.material_header, table.periods,
+            [(row.code, row.values) for row in table.rows],
+            totals_skipped=table.totals_skipped, unreadable_cells=table.unreadable_cells)
+        if self.materials and not summary['with_volume']:
+            examples = ', '.join(f"'{row.code}'" for row in table.rows[:3])
+            problem = (f"Geen enkel materiaal uit het forecastbestand is bekend en actief in de "
+                       f"masterdata én heeft een volume ({summary['materials']} materialen in het "
+                       f"bestand, bijvoorbeeld {examples}).")
+            fix = "Controleer of dit het forecastbestand van deze site is."
+            blocking.append((f"{problem} {fix}",
+                             f"{problem} Het plan heeft daardoor geen vraag. {fix}"))
+        self.forecast_blocking = [refusal for refusal, _warning in blocking]
+        for _refusal, warning in blocking:
+            self._warn_load('Forecast', warning)
+
+    def _record_forecast_summary(self, sheet, header_row, material_column, periods, read_rows,
+                                 totals_skipped=0, unreadable_cells=0) -> dict:
+        """Summarise what the forecast reader took in, for the planner.
+
+        `read_rows` are the (material, values) pairs in file order, before the
+        master decided what is planned. Counts are per distinct material; a
+        material that occurs twice counts with its last row, as it is loaded.
+        """
+        last = {}
+        for code, values in read_rows:
+            last[code] = values
+        unknown = [c for c in last if c not in self.materials]
+        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
+        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
+        volume = {c: sum(values.values()) for c, values in last.items()}
+        distinct = list(dict.fromkeys(periods))
+        self.forecast_periods = distinct
+        self.forecast_summary = {
+            'sheet': sheet,
+            'header_row': header_row,
+            'material_column': material_column,
+            'months': len(distinct),
+            'first_period': min(distinct) if distinct else None,
+            'last_period': max(distinct) if distinct else None,
+            'materials': len(last),
+            'planned': len(planned),
+            'with_volume': sum(1 for c in planned if last[c]),
+            'unknown': len(unknown),
+            'inactive': len(inactive),
+            'volume_total': sum(volume.values()),
+            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
+            'totals_skipped': totals_skipped,
+            'unreadable_cells': unreadable_cells,
+        }
+        from modules.forecast_table import summary_text
+        self.forecast_summary['text'] = summary_text(self.forecast_summary)
+        return self.forecast_summary
 
     def _load_safety_stock(self):
         df = pd.read_excel(self.excel_file, sheet_name='Safety stock')

@@ -2,6 +2,8 @@
 
 import contextlib
 import io
+import os
+import shutil
 import uuid
 from datetime import datetime
 from typing import Callable
@@ -275,6 +277,42 @@ def _upload_multi_file(
         'stock_file': 'stock',
         'forecast_file': 'forecast',
     }
+    # The four files are read from a staging folder first and only moved into
+    # the upload folder once the set is accepted. A refused upload used to
+    # stay behind there, over the same-named file an existing session still
+    # reads on its next rebuild.
+    staging = out_upload_dir / f'_staging_{uuid.uuid4().hex}'
+    try:
+        return _stage_and_accept_multi_file(
+            staging, out_upload_dir, key_map, filename_keywords, field_labels,
+            src, requested_name, requested_planning_month, requested_actuals,
+            requested_forecast, sessions, set_active_session_id,
+            classify_upload_exception, get_config_overrides, save_sessions_to_disk,
+        )
+    finally:
+        # Kept only when it holds earlier files that could not be put back.
+        if not (staging / _NOT_RESTORED).exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def _stage_and_accept_multi_file(
+    staging,
+    out_upload_dir,
+    key_map,
+    filename_keywords,
+    field_labels,
+    src,
+    requested_name,
+    requested_planning_month,
+    requested_actuals,
+    requested_forecast,
+    sessions,
+    set_active_session_id,
+    classify_upload_exception,
+    get_config_overrides,
+    save_sessions_to_disk,
+):
+    staged_paths = {}
     saved_paths = {}
     upload_warnings = []
     for form_key, dict_key in key_map.items():
@@ -296,12 +334,19 @@ def _upload_multi_file(
         safe_name = secure_filename(upload.filename)
         if not safe_name:
             return jsonify({'error': f'Invalid filename for {form_key}: "{upload.filename}"'}), 400
-        file_path = out_upload_dir / safe_name
+        if safe_name.casefold() in {os.path.basename(p).casefold() for p in staged_paths.values()}:
+            # Two fields with one file name would be stored as one file (the
+            # file system does not tell upper from lower case).
+            return jsonify({'error': (
+                f'Het bestand "{upload.filename}" is voor meer dan één veld gekozen. '
+                f'Kies voor BOM, Routing, Stock en Forecast vier verschillende bestanden.')}), 400
         try:
-            upload.save(str(file_path))
+            staging.mkdir(parents=True, exist_ok=True)
+            upload.save(str(staging / safe_name))
         except Exception as exc:
             return jsonify(classify_upload_exception(exc, f'opslaan {form_key}')), 400
-        saved_paths[dict_key] = str(file_path)
+        staged_paths[dict_key] = str(staging / safe_name)
+        saved_paths[dict_key] = str(out_upload_dir / safe_name)
 
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -312,7 +357,7 @@ def _upload_multi_file(
             # toonde dan de berekening erna.
             loader = DataLoader(
                 excel_file=src.file_path,
-                extract_files=saved_paths,
+                extract_files=staged_paths,
                 config_overrides=get_config_overrides(),
                 master_data=src.master_data,
             )
@@ -322,6 +367,15 @@ def _upload_multi_file(
         print(f'[upload-multi] load error: {traceback.format_exc()}')
         return jsonify(classify_upload_exception(exc, 'inlezen extract-bestanden')), 400
 
+    # A forecast that contradicts itself is still read the way it always was
+    # (an existing session keeps restoring), but it is no basis for a new one.
+    blocking = getattr(loader, 'forecast_blocking', None) or []
+    if blocking:
+        return jsonify({
+            'error': 'Forecast niet ingelezen. ' + ' '.join(blocking),
+            'error_kind': 'forecast_layout',
+        }), 400
+
     try:
         missing = _missing_required_loader_data(loader)
         if missing:
@@ -329,6 +383,11 @@ def _upload_multi_file(
                 'error': 'The uploaded file is missing required data. Please check that all expected sheets and columns are present.',
                 'missing': missing,
             }), 400
+
+        _promote_staged_files(staged_paths, saved_paths, staging)
+        upload_warnings.extend(
+            w['message'] for w in (getattr(loader, 'load_warnings', None) or [])
+            if w.get('source') == 'Forecast')
 
         planning_month, months_actuals, months_forecast = _upload_planning_params(
             loader,
@@ -366,6 +425,50 @@ def _upload_multi_file(
         import traceback
         print(f'[upload-multi] session error: {traceback.format_exc()}')
         return jsonify(classify_upload_exception(exc, 'sessie aanmaken (multi)')), 400
+
+
+# Marks a staging folder that still holds the only copy of an earlier file.
+_NOT_RESTORED = '_niet_teruggezet.txt'
+
+
+def _promote_staged_files(staged_paths, saved_paths, staging):
+    """Move the accepted files into the upload folder: all four, or none.
+
+    A file that is already there under the same name (an earlier upload) is
+    moved aside first. When any move fails, for instance because a file is
+    open in Excel, everything is put back as it was before the error is
+    raised. An earlier file that cannot be put back either stays in the
+    staging folder, which is then kept and named in the error.
+    """
+    set_aside = {}   # destination -> where its previous content went
+    written = []
+    try:
+        for index, (dict_key, staged) in enumerate(staged_paths.items()):
+            destination = saved_paths[dict_key]
+            if os.path.exists(destination):
+                previous = str(staging / f'_previous_{index}')
+                os.replace(destination, previous)
+                set_aside[destination] = previous
+            os.replace(staged, destination)
+            written.append(destination)
+    except Exception as failure:
+        for destination in written:
+            with contextlib.suppress(OSError):
+                os.remove(destination)
+        stranded = []
+        for destination, previous in set_aside.items():
+            try:
+                os.replace(previous, destination)
+            except OSError:
+                stranded.append(f'{os.path.basename(destination)} (nu {os.path.basename(previous)})')
+        if stranded:
+            message = (f"De upload is mislukt ({failure}) en de vorige versie van "
+                       f"{', '.join(stranded)} kon niet worden teruggezet. Die staat nog in de "
+                       f"map {staging}.")
+            with contextlib.suppress(OSError):
+                (staging / _NOT_RESTORED).write_text(message, encoding='utf-8')
+            raise OSError(message) from failure
+        raise
 
 
 def _upload_single_file(
@@ -480,4 +583,6 @@ def _upload_summary(loader):
         'bom_items': len(loader.bom),
         'machines': len(loader.machines),
         'periods': len(loader.periods),
+        # What the forecast reader took in; None when no forecast was read.
+        'forecast': getattr(loader, 'forecast_summary', None),
     }

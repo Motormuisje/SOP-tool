@@ -222,6 +222,9 @@ def test_planning_engine_run_uses_orchestrators_in_order(monkeypatch):
         def __init__(self, data, actuals_months, forecast_months):
             events.append(("ForecastEngine", actuals_months, forecast_months))
 
+        def uncovered_periods(self):
+            return []
+
         def calculate(self):
             events.append(("forecast.calculate",))
             return [_row("MAT-1", LineType.DEMAND_FORECAST.value)]

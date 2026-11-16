@@ -55,7 +55,7 @@ multi-user isolation); export files accumulate; `redirect_stdout` is process-glo
 | M4 | `modules/bom_engine.py:44-50,105-109` | Duplicate (parent,component) BOM rows: values last-row-wins, aux display first-row-wins, never summed across production versions. | open, needs a decision (sum versus production-version selection) |
 | M5 | `modules/planning_engine.py:330-334` + `capacity_engine.py:640` | `all_line_data` keeps one row per material; truck SUMIFS over multi-row line types (L02/L08) only sees the last row → truck hours understated. | open, needs a decision (only when a truck row points at a multi-row line type) |
 | M6 | `modules/data_loader.py:789-806` | BOM cycles neither detected nor reported — cascade silently drops demand; dense diamond BOMs cause exponential re-traversal. | partial: the cycle warning now reaches the UI (load warnings, fixed 2026-11); exponential re-traversal on dense diamond BOMs is still open |
-| M7 | `modules/data_loader.py:650-671,458-479` | Forecast rows keyed by material with plain overwrite, no plant/site filter — multi-row extracts keep an arbitrary last row. | open, needs a decision (sum versus site filter) |
+| M7 | `modules/data_loader.py:650-671,458-479` | Forecast rows keyed by material with plain overwrite, no plant/site filter — multi-row extracts keep an arbitrary last row. | detected 2026-11, decision still open (sum versus site filter). The extract reader now names the material and its rows in a load warning, and refuses a NEW upload in which one material has rows with different volumes (N22). A session that already holds such a file keeps the last row: no number changed. Rows of more than one plant raise a load warning. |
 | M8 | `modules/data_loader.py:268-270` | NaN material name / product family becomes literal `'nan'` string → grouping/MoM-join identifier pollution. | open (`'nan'` strings for blank name / product family; consumers work around it) |
 | M9 | `modules/capacity_engine.py:205-241` | Group-level L7 override redistribution assumes SUM semantics: wrong for mill groups (MAX) and double-counts compound production-line rows (confirmed empirically: 3x group edit leaves machine rows unchanged). | open, needs a decision (edit path only) |
 | M10 | `modules/capacity_engine.py:841-887` | L7 overrides on truck/control-room rows don't flow into their L12 FTE (regenerated from caches/lookups, not overridden L7). | open, needs a decision (edit path only) |
@@ -117,6 +117,21 @@ multi-user isolation); export files accumulate; `redirect_stdout` is process-glo
 | Q7 | `forecast_engine.py:106` | `months_actuals + 1` anchor leaves one month in neither AUX1 nor planning values — documented as verified VBA math; noted for completeness. |
 | Q8 | `capacity_engine.py` `_calculate_utilization_rate` | At 0 % availability Line 10 reports utilization 0 (`used / available if available > 0 else 0.0`), so a machine with planned hours but no capacity looks idle. Since 2026-11 the scenario comparison counts these months separately ("Geplande uren zonder capaciteit"). VBA parity? Should it show the planned hours as overload instead? |
 
+## Forecast import — findings from the client incident of 2026-11-16
+
+A monthly forecast workbook could not be loaded. Cause: the material column was titled
+'Material name' instead of 'Product Number Name'. The workbook is assembled by hand every
+month, so its layout drifts; the reader looked everything up by literal name.
+
+| ID | Where | Defect | Status |
+|---|---|---|---|
+| N22 | `modules/data_loader.py` `_load_forecast_from_extract` | The forecast extract was read through literal names: sheet 'Blad1', column 'Product Number Name', month headers that merely contain '/' and 'M'. A workbook that deviated loaded as an empty forecast. The upload answered only 'missing required data'; a recalculation or a rebuild after a restart computed an empty plan without any message. | fixed 2026-11: `modules/forecast_table.py` finds the table by its content (sheet, header row, material column) and refuses with a diagnosis (`ForecastLayoutError`) when it cannot read it with certainty; it never chooses between two candidate sheets, tables or columns. Everything suspicious that is still read is a load warning. The upload shows a summary (materials, months, volume, what is not planned). Workbooks in the old layout load identically: reference test against the previous reader, plus the February and April 2026 client files. |
+| N23 | `modules/data_loader.py` `_load_forecast_from_extract` | Through pandas an Excel error value ('#REF!', '#N/A') and a formula without a stored result were blank cells, so the month silently got no demand. Text that is no number ('1.234,5') was dropped the same way; 'inf' became infinite demand and TRUE became 1. | fixed 2026-11: read with openpyxl directly; each of these is a load warning with row, month and value. 'inf' and booleans are no longer read as numbers (a deliberate change; no client file holds them). 'NA', 'n/a' and the other texts pandas treats as empty stay silent blanks. |
+| N24 | `modules/forecast_engine.py`, `modules/planning_engine.py` | A planning month for which the forecast file has no column reads 0 for every material (too short or outdated file), without a message. | fixed 2026-11: load warning naming the months and the range of the file. The numbers are unchanged. |
+| N25 | `ui/routes/workflow.py` | Every upload is stored in one folder under its file name. A refused multi-file upload therefore stayed behind over the same-named file of an earlier session, which reads that file again when it is rebuilt after a restart. | fixed 2026-11 for refused uploads (the four files are read from a staging folder and moved only when the set is accepted). Open for accepted uploads, see N26. |
+| N26 | `ui/routes/workflow.py`, `ui/engine_rebuild.py` | An ACCEPTED upload with the same file name as an earlier one replaces the file that earlier session points to. After a restart the earlier session is rebuilt from the newer file: its numbers change without any edit. Holds for the four extracts and for the single workbook. Reproduced 2026-11-16. | open, needs a decision (one upload folder per session, removed with the session) |
+| N27 | `modules/data_loader.py` `_load_forecasts` | The single-workbook reader has the same literal names ('Forecast sheet', 'Material number') and the same loose month test. Its parsing was left as it is on purpose: it feeds the golden baseline. | partly fixed 2026-11: a read without month columns or without material rows is a load warning instead of a silent empty plan. Hardening it like N22 is open until differential tests against the client workbooks exist. |
+
 ## New findings from the 2026-11-12 re-verification
 
 | ID | Where | Defect | Status |
@@ -159,7 +174,8 @@ Rule 4 applies: describe, decide with the client where the VBA is the reference,
 | H4 | NLI1/PML18: apply the exception before group aggregation so group L7, L12 and FTE cost follow. |
 | M4 | Duplicate (parent, component) BOM rows: sum across production versions, or select one. |
 | M5 | Truck hours over multi-row line types: sum per material. |
-| M7 | Several forecast rows for one material: sum, or filter by plant. |
+| M7 | Several forecast rows for one material: sum, or filter by plant. Until then a new upload with conflicting rows is refused (N22). |
+| N26 | Uploads share one folder per file name: give every session its own upload folder, removed with the session. |
 | M9 | Group-level L7 override on mill (MAX) and compound groups: scale by the pre-override aggregate. |
 | M10 | L7 overrides on truck and control-room rows should flow into their L12 FTE. |
 | L2 | Forecast-only materials: give them L03-07 in the baseline, or stop the edit path creating them. |

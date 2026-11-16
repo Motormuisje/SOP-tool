@@ -3145,6 +3145,35 @@ function _renderMasterConsistencyBanner() {
     banner.style.display = '';
 }
 
+// Forecast summary: what the forecast reader took in (materials, months,
+// volume, sheet and column). It sits in the file banner so the planner can
+// hold it against the workbook; the full sentence is the tooltip.
+function _showForecastSummary(summary) {
+    const el = document.getElementById('fileStats');
+    if (!el) return;
+    const base = (el.textContent || '').split(' | forecast: ')[0];
+    if (!summary || !summary.materials) { el.textContent = base; el.title = ''; return; }
+    el.textContent = `${base} | forecast: ${summary.materials} materialen, ${summary.first_period} t/m ${summary.last_period}`;
+    el.title = summary.text || '';
+}
+
+// One notice after an upload. The notice area shows a single message, so the
+// forecast summary and any warnings go into it together instead of being
+// replaced by the "active instance" line.
+function _announceUpload(data) {
+    const forecast = data.summary && data.summary.forecast;
+    const warnings = data.warnings || [];
+    const name = `Actieve instantie: ${data.custom_name || data.filename}`;
+    if (forecast && forecast.text) log(forecast.text);
+    if (warnings.length) {
+        notify(`${name}. Let op: ${warnings.join(' · ')}`, 'warning', 15000);
+    } else if (forecast && forecast.text) {
+        notify(`${name}. ${forecast.text}`, 'success', 12000);
+    } else {
+        notify(name, 'success');
+    }
+}
+
 // Banner: waar de loader op een standaardwaarde terugviel (sheet niet
 // leesbaar, lege OEE, onleesbaar getal). De cijfers zijn daardoor niet fout
 // maar rusten op een aanname die de planner moet kennen.
@@ -3411,6 +3440,7 @@ async function loadResults() {
     // gedeactiveerde materialen verwijst (de juni-2026-fout-klasse).
     state.masterConsistency = data.master_consistency || [];
     state.loadWarnings = data.load_warnings || [];
+    _showForecastSummary(data.forecast_summary || null);
     _syncCellEditsFromResults(state.results);
     // Pre-populate previousValues with pre-edit baseline so cascade highlights
     // are visible immediately after a session/instance (re)load.
@@ -16590,6 +16620,7 @@ async function _doUpload(file) {
         document.getElementById('fileBanner').classList.remove('hidden');
         document.getElementById('fileName').textContent = data.custom_name || data.filename;
         document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
+        _showForecastSummary(data.summary.forecast);
         document.getElementById('kpi-mat').textContent = data.summary.materials;
         document.getElementById('kpi-bom').textContent = data.summary.bom_items;
         document.getElementById('calcBtn').disabled = false;
@@ -16617,7 +16648,7 @@ async function _doUpload(file) {
         });
         _markAutoSaved();
         status('Click Calculate');
-        notify(`Actieve instantie: ${data.custom_name || data.filename}`, 'success');
+        _announceUpload(data);
         await loadSessions();
     } catch (err) {
         const msg = 'Onverwachte UI-fout na upload: ' + ((err && err.message) || err);
@@ -16870,6 +16901,7 @@ async function uploadMultiFiles() {
         document.getElementById('fileBanner').classList.remove('hidden');
         document.getElementById('fileName').textContent = data.custom_name || data.filename;
         document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
+        _showForecastSummary(data.summary.forecast);
         document.getElementById('kpi-mat').textContent = data.summary.materials;
         document.getElementById('kpi-bom').textContent = data.summary.bom_items;
         document.getElementById('calcBtn').disabled = false;
@@ -16902,7 +16934,7 @@ async function uploadMultiFiles() {
         const compactText = document.getElementById('multiDropCompactText');
         if (compactText) compactText.textContent = 'Controleer hieronder of alles goed staat.';
         setMultiDropCompact(false);
-        notify(`Actieve instantie: ${data.custom_name || data.filename}`, 'success');
+        _announceUpload(data);
     } catch (err) {
         const msg = 'Onverwachte UI-fout na multi-upload: ' + ((err && err.message) || err);
         _showUploadError(msg);

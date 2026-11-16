@@ -66,6 +66,8 @@ def create_read_blueprint(
         # default. These used to reach the console only.
         response['load_warnings'] = list(
             getattr(current_engine.data, 'load_warnings', None) or [])
+        # What the forecast reader took in (sheet, column, months, volumes).
+        response['forecast_summary'] = getattr(current_engine.data, 'forecast_summary', None)
         return jsonify(response)
 
     @bp.route('/api/value_results')

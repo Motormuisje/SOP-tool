@@ -641,6 +641,7 @@ def test_upload_summary_returns_correct_counts():
         "bom_items": 1,
         "machines": 3,
         "periods": 2,
+        "forecast": None,  # this loader read no forecast
     }
 
 
