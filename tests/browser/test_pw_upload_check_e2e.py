@@ -9,6 +9,7 @@ here and nowhere else.
 """
 
 import json
+import re
 
 import openpyxl
 import pytest
@@ -100,7 +101,7 @@ def prepared(own_server, golden_fixture_path, tmp_path_factory):
     }
     return {"base": base, "data_dir": own_server["app_data_dir"], "files": files,
             "start": start, "horizon": int(config["forecast_months"]),
-            "product": product["material_number"]}
+            "product": product["material_number"], "product_name": product["name"].strip()}
 
 
 @pytest.fixture
@@ -553,3 +554,38 @@ def test_a_sheet_chosen_in_the_pop_up_is_read_and_stored_with_the_instance(check
     demand = next(row for row in results["results"][line]
                   if str(row["material_number"]) == prepared["product"])
     assert demand["values"][prepared["start"]] == 1000.0
+
+
+def test_the_pop_up_shows_the_forecast_file_with_how_the_server_read_it(check_page, prepared):
+    """The real reader and the real master data, drawn over the real workbook:
+    the header row, the material, the columns the plan reads and what becomes
+    of the material row."""
+    page = check_page
+    wanted = add_months(prepared["start"], 1)
+    choose(page, prepared)
+    page.fill("#planningMonth", wanted)
+
+    page.evaluate("uploadMultiFiles()")
+
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-sheet", "Blad1")
+    rows = page.locator("#uploadCheckGrid tbody tr")
+    expect(rows.nth(0).locator("td.uc-g-role")).to_have_text("kopregel")
+    expect(rows.nth(1).locator("td.uc-g-role")).to_have_text("gepland")
+    meaning = page.locator("#uploadCheckGrid thead tr.uc-g-meaning th[data-c]")
+    expect(meaning.nth(0)).to_have_text("materiaal")
+    # The file starts in the master data's month; the plan one month later.
+    expect(meaning.nth(1)).not_to_contain_text("▸")
+    expect(meaning.nth(2)).to_contain_text("▸")
+    expect(rows.nth(1).locator("td[data-c='2']")).to_have_class(re.compile("uc-c-plan"))
+    horizon = prepared["horizon"]
+    last = add_months(wanted, horizon - 1)
+    expect(page.locator("#uploadCheckPlanColumns")).to_contain_text(
+        f"Het plan ({month_name(wanted)} t/m {month_name(last)}) leest kolom C t/m ")
+
+    rows.nth(1).locator("td[data-c='2']").hover()
+
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text(
+        f"Cel C2: “20”. Materiaal {prepared['product']} {prepared['product_name']}. "
+        f"Kolom C: {month_name(wanted)} → planningsmaand {month_name(wanted)}. Gaat het plan in.")
+    page.locator("#uploadCheckCancel").click()
+    assert page.js_errors == []

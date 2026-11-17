@@ -137,6 +137,13 @@ class ForecastTable:
     totals_skipped: int = 0
     totals_labels: List[str] = field(default_factory=list)   # material cells skipped as totals
     unreadable_cells: int = 0
+    # What the reader took every row and cell for, recorded by the pass that
+    # reads, so that a view of the sheet can show the reading as it was.
+    # Rows: 'header', 'material', 'total', 'orphan' (volumes without a
+    # material), 'header_repeat', 'other_header', 'no_material' (text only).
+    # Cells, in material rows: 'unreadable', 'uncached', 'negative'.
+    row_roles: Dict[int, str] = field(default_factory=dict)               # Excel row -> role
+    cell_marks: Dict[Tuple[int, int], str] = field(default_factory=dict)  # (Excel row, 0-based column) -> mark
 
     @property
     def periods(self) -> List[str]:
@@ -397,6 +404,8 @@ class _Scan:
     totals_labels: List[str] = field(default_factory=list)
     other_header_row: Optional[int] = None    # a row of months further down that is no repeat
     rows_under_other_header: int = 0
+    roles: Dict[int, str] = field(default_factory=dict)               # 0-based row -> role
+    marks: Dict[Tuple[int, int], str] = field(default_factory=dict)   # (0-based row, column) -> mark
 
 
 def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
@@ -417,15 +426,18 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         if as_header:
             in_material_column = ' '.join(label.casefold().split())
             if as_header == period_columns and in_material_column == material_title:
+                scan.roles[r] = 'header_repeat'
                 continue                      # the header repeated inside the table
             if scan.other_header_row is None:
                 scan.other_header_row = r + 1
             if not label or _is_material_title(in_material_column):
+                scan.roles[r] = 'other_header'
                 continue                      # the header of another table
             # Months in the volume cells of a row that names a material: such a
             # row is never dropped, it is read like any other.
         cells: Dict[int, float] = {}
         bad: List[Tuple[int, str, object]] = []
+        bad_cols: List[int] = []
         blanks: List[Tuple[int, int]] = []
         for col, key in period_columns:
             raw = _cell(row, col)
@@ -434,17 +446,22 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
                 cells[col] = value
             elif is_unreadable:
                 bad.append((r + 1, key, raw))
+                bad_cols.append(col)
             else:
                 blanks.append((r, col))
         under_other_header = scan.other_header_row is not None
         if not label:
             if cells:
+                # A total or a row whose material is missing: _unlabelled_findings decides.
                 scan.unlabelled.append((r + 1, row))
                 scan.rows_under_other_header += under_other_header
+            else:
+                scan.roles[r] = 'no_material'
             continue
         code = _code_of(label)
         if _is_total(label):
             scan.totals_labels.append(label)
+            scan.roles[r] = 'total'
             continue
         # Also without a number: its volumes may stand under the other header.
         scan.rows_under_other_header += under_other_header
@@ -454,6 +471,12 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         scan.row_cells.append(cells)
         scan.unreadable.extend(bad)
         scan.blank_cells.extend(blanks)
+        scan.roles[r] = 'material'
+        for col in bad_cols:
+            scan.marks[(r, col)] = 'unreadable'
+        for col, value in cells.items():
+            if value < 0:
+                scan.marks[(r, col)] = 'negative'
     return scan
 
 
@@ -498,8 +521,10 @@ def _unlabelled_findings(scan: _Scan, period_cols: Set[int], material_name: str
                  if text]
         if any(_is_total(text) for text in texts) or (excel_row > last_material_row and not texts):
             totals += 1
+            scan.roles[excel_row - 1] = 'total'
         else:
             orphans.append(excel_row)
+            scan.roles[excel_row - 1] = 'orphan'
     if not orphans:
         return totals, []
     return totals, [
@@ -617,6 +642,9 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
     if scan.blank_cells and formula_cells is not None:
         formulas = formula_cells(sheet.name)
         uncached = [cell for cell in scan.blank_cells if cell in formulas]
+    for cell in uncached:
+        scan.marks[cell] = 'uncached'
+    scan.roles[header_row] = 'header'
 
     if not any(scan.row_cells):
         reason = ''
@@ -651,7 +679,9 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                          rows=scan.rows, warnings=warnings, blocking=blocking,
                          totals_skipped=len(scan.totals_labels) + unlabelled_totals,
                          totals_labels=scan.totals_labels,
-                         unreadable_cells=len(scan.unreadable) + len(uncached))
+                         unreadable_cells=len(scan.unreadable) + len(uncached),
+                         row_roles={r + 1: role for r, role in sorted(scan.roles.items())},
+                         cell_marks={(r + 1, c): mark for (r, c), mark in sorted(scan.marks.items())})
 
 
 def _missing_months(keys: Sequence[str]) -> List[str]:
@@ -985,3 +1015,22 @@ def read_forecast_workbook(path, sheet: Optional[str] = None) -> ForecastTable:
 def forecast_workbook_sheets(path) -> List[dict]:
     """sheet_options for a workbook on disk."""
     return sheet_options(load_sheets(path), _formula_lookup(path))
+
+
+def forecast_workbook_view(path, sheet: Optional[str] = None
+                           ) -> Tuple[List[Sheet], List[dict], Optional[ForecastTable]]:
+    """What the upload check shows of a forecast workbook, from one reading of the file.
+
+    (sheets, sheet_options, table): every sheet as it is, what each holds, and
+    the table the reader takes from the workbook (`sheet`: see
+    read_forecast_table). The table is None when the reader refuses the
+    workbook; the diagnosis is the loader's to give.
+    """
+    sheets = load_sheets(path)
+    formula_cells = _formula_lookup(path)
+    options = sheet_options(sheets, formula_cells)
+    try:
+        table = read_forecast_table(sheets, formula_cells, sheet=sheet)
+    except ForecastLayoutError:
+        table = None
+    return sheets, options, table

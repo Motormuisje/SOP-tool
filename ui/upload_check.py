@@ -19,12 +19,14 @@ planning configuration and the volumes from what the loader read.
 import dataclasses
 import hashlib
 import json
+import math
 import os
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from modules.data_loader import EXTRACT_FILE_KEYS, FORECAST_SHEET_KEY
 from modules.forecast_engine import ForecastEngine
+from modules.forecast_table import CellError, label_name
 
 # Materials that are not planned are listed up to this many; the rest is
 # reported as a count and a volume, never dropped without a word.
@@ -159,6 +161,128 @@ def forecast_check(loader, periods: Sequence[str], sources: Sequence[str]) -> di
             'volume_plan': round(sum(item['volume_plan'] for item in omitted), 6),
         },
     }
+
+
+# The window of a sheet that the check shows. Far more than a forecast file
+# holds; a sheet that is larger is shown up to here and says so.
+VIEW_MAX_ROWS = 500
+VIEW_MAX_COLS = 80
+VIEW_MAX_TEXT = 120
+
+
+def _view_cell(value) -> list:
+    """A cell as [value, kind]: n number, s text, d date, e Excel error, b yes/no."""
+    if isinstance(value, CellError):
+        return [str(value), 'e']
+    if isinstance(value, bool):
+        return [value, 'b']
+    if isinstance(value, (int, float)):
+        # JSON has no NaN or infinity, and the page could not read the check.
+        return [value, 'n'] if math.isfinite(value) else [str(value), 's']
+    if isinstance(value, datetime):
+        shown = '%Y-%m-%d %H:%M' if (value.hour, value.minute) != (0, 0) else '%Y-%m-%d'
+        return [value.strftime(shown), 'd']
+    if isinstance(value, (date, time)):
+        return [value.isoformat(), 'd']
+    shown = str(value)
+    if len(shown) > VIEW_MAX_TEXT:
+        shown = shown[:VIEW_MAX_TEXT] + '\u2026'
+    return [shown, 's']
+
+
+def sheet_grid(sheet) -> dict:
+    """The cells of a sheet as the planner sees them in Excel, up to the window.
+
+    Rows are [Excel row, [[0-based column, value, kind], ...]] and hold only
+    the cells that show something.
+    """
+    rows, width = [], 0
+    cut_cols = False
+    for r, line in enumerate(sheet.rows[:VIEW_MAX_ROWS]):
+        cells = []
+        for c, value in enumerate(line):
+            if value is None or (isinstance(value, str) and not value.strip()):
+                continue
+            if c >= VIEW_MAX_COLS:
+                cut_cols = True
+                break
+            cells.append([c, *_view_cell(value)])
+        if cells:
+            rows.append([r + 1, cells])
+            width = max(width, cells[-1][0] + 1)
+    return {
+        'name': sheet.name,
+        'hidden': bool(sheet.hidden),
+        'rows': rows,
+        'last_row': rows[-1][0] if rows else 0,
+        'last_col': width,
+        'cut_rows': any(any(v is not None for v in line) for line in sheet.rows[VIEW_MAX_ROWS:]),
+        'cut_cols': cut_cols,
+        'hidden_rows': sorted(r + 1 for r in sheet.hidden_rows if r < VIEW_MAX_ROWS),
+        'hidden_cols': sorted(c for c in sheet.hidden_cols if c < VIEW_MAX_COLS),
+    }
+
+
+def reading_view(table, loader, planning: Optional[dict]) -> dict:
+    """How the reader took the sheet it read, for showing over the sheet itself.
+
+    Per month column: the month it holds and the planning months that read it;
+    `repeated` when a later column holds the same month (per row the later
+    column with a number counts). Per row what the reader took it for; a
+    material row is 'planned', 'unknown' (not in the master data), 'inactive',
+    or 'overridden' (the same material further down counts). Per cell what is
+    wrong with it. Nothing here is decided anew: the roles are the reader's,
+    the status the same test as forecast_check.
+    """
+    periods = (planning or {}).get('periods') or []
+    sources = (planning or {}).get('sources') or []
+    read_by: Dict[str, List[str]] = {}
+    for period, source in zip(periods, sources):
+        read_by.setdefault(source, []).append(period)
+    last_col = {key: col for col, key in table.period_columns}
+    columns = [{'col': col, 'period': key, 'plan': read_by.get(key, []),
+                'repeated': last_col[key] != col} for col, key in table.period_columns]
+
+    by_row = {row.excel_row: row for row in table.rows}
+    last_row = {row.code: row.excel_row for row in table.rows}
+    rows = []
+    for excel_row, role in sorted(table.row_roles.items()):
+        entry = {'row': excel_row, 'role': role}
+        material = by_row.get(excel_row) if role == 'material' else None
+        if material is not None:
+            entry.update(code=material.code, name=label_name(material.label))
+            if last_row[material.code] != excel_row:
+                entry.update(role='overridden', by=last_row[material.code])
+            elif material.code not in loader.materials:
+                entry['role'] = 'unknown'
+            elif not _is_planned(loader, material.code):
+                entry['role'] = 'inactive'
+            else:
+                entry['role'] = 'planned'
+        rows.append(entry)
+    return {
+        'sheet': table.sheet,
+        'header_row': table.header_row,
+        'material_column': table.material_column,
+        'material_header': table.material_header,
+        'columns': columns,
+        'rows': rows,
+        'marks': [[r, c, mark] for (r, c), mark in sorted(table.cell_marks.items())],
+    }
+
+
+def forecast_view(sheets, table=None, loader=None, planning: Optional[dict] = None) -> dict:
+    """The forecast workbook as the planner sees it in Excel, and how it was read.
+
+    `grids` holds every sheet; `reading` the reading of the sheet the forecast
+    came from, None when the reader refused the workbook. Shown only: it is
+    not part of the digest, which binds the file content, the master data and
+    the planning months this view follows from.
+    """
+    reading = None
+    if table is not None and loader is not None:
+        reading = reading_view(table, loader, planning)
+    return {'grids': [sheet_grid(sheet) for sheet in sheets], 'reading': reading}
 
 
 def counts(loader) -> dict:
@@ -319,12 +443,12 @@ def digest_of(check: dict) -> str:
 def build_check(*, files: List[dict], refusals: List[str], staging, forecast_sheet: Optional[str],
                 sheets: Optional[List[dict]] = None, loader=None, planning: Optional[dict] = None,
                 warnings: Sequence[dict] = (), replaces: Sequence[dict] = (),
-                master: Optional[dict] = None) -> dict:
+                master: Optional[dict] = None, view: Optional[dict] = None) -> dict:
     """Put a check together and stamp it with its digest.
 
     Without `loader` the reading stopped before it was complete (the forecast
     reader refused the workbook): the check then holds the files, the refusal
-    and the sheets to choose from.
+    and the sheets to choose from. `view` (forecast_view) is shown with it.
     """
     check = {
         'accepted': not refusals,
@@ -336,6 +460,7 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
                      for item in warnings],
         'replaces': list(replaces),
         'master': master,
+        'view': view,
     }
     if loader is not None:
         check['counts'] = counts(loader)
