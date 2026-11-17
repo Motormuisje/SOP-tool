@@ -38,9 +38,27 @@ def _select_four_extracts(page):
         page.set_input_files(f"#{field}", {"name": name, "mimeType": XLSX, "buffer": b"-"})
 
 
+# The least a check needs to be approved (see tests/browser/test_pw_upload_check.py
+# for the pop-up itself).
+CHECK = {"accepted": True, "refusals": [], "digest": "d" * 64, "files": [], "sheets": [],
+         "forecast_sheet": None, "warnings": [], "replaces": []}
+
+
 def _answer_upload(page, status, body):
-    page.route("**/api/upload", lambda route: route.fulfill(
-        status=status, content_type="application/json", body=json.dumps(body)))
+    """Answer the upload with `body`. An upload goes through the check first:
+    the preview of an accepted one gets a check, which the test then approves."""
+    def answer(route):
+        is_preview = b'name="preview"' in (route.request.post_data_buffer or b"")
+        reply = {"preview": CHECK} if is_preview and status == 200 else body
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(reply))
+
+    page.route("**/api/upload", answer)
+
+
+def _upload_and_approve(page):
+    page.evaluate("uploadMultiFiles()")
+    page.locator("#uploadCheckOk").click()
+    expect(page.locator("#uploadCheckModal")).to_be_hidden()
 
 
 def test_the_file_banner_shows_what_the_forecast_reader_took_in(browser_page):
@@ -77,13 +95,14 @@ def test_an_accepted_upload_announces_the_forecast_summary(browser_page):
     })
     _select_four_extracts(page)
 
-    page.evaluate("uploadMultiFiles()")
+    _upload_and_approve(page)
 
     stats = page.locator("#fileStats")
     expect(stats).to_have_text(
         "274 materials | 500 BOM | 40 machines | forecast: 99 materialen, 2025-10 t/m 2028-09")
     assert stats.get_attribute("title") == SUMMARY_TEXT
-    expect(page.locator("#appNotice")).to_contain_text("Actieve instantie: November. Forecast: 99")
+    expect(page.locator("#appNotice")).to_have_text("Actieve instantie: November. " + SUMMARY_TEXT)
+    expect(page.locator("#appNotice")).to_have_class(re.compile("notice-success"))
     assert page.js_errors == []
 
 
@@ -101,8 +120,8 @@ def test_warnings_at_upload_are_not_replaced_by_the_active_instance_notice(brows
     })
     _select_four_extracts(page)
 
-    page.evaluate("uploadMultiFiles()")
+    _upload_and_approve(page)
 
     notice = page.locator("#appNotice")
-    expect(notice).to_contain_text("Let op: " + warning)
+    expect(notice).to_have_text("Actieve instantie: November. Let op: " + warning)
     expect(notice).to_have_class(re.compile("notice-warning"))

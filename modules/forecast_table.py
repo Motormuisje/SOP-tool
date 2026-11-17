@@ -760,14 +760,21 @@ def _read_sheet(sheet: Sheet,
 # ---------------------------------------------------------------------------
 
 def read_forecast_table(sheets: Sequence[Sheet],
-                        formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]] = None
-                        ) -> ForecastTable:
+                        formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]] = None,
+                        sheet: Optional[str] = None) -> ForecastTable:
     """Find and read the forecast table in a workbook.
 
     The sheet named 'Blad1' is the forecast when it holds one. Another sheet is
     read only when 'Blad1' is absent or empty and exactly one sheet qualifies.
     `formula_cells(sheet)` returns the (row, column) positions holding a formula.
+
+    `sheet` is the planner's own choice, made when the workbook was uploaded:
+    that sheet is read and no other, whatever the others are called or hold.
+    The name must match exactly; a choice is never guessed at.
     """
+    if sheet is not None:
+        return _read_chosen_sheet(sheets, sheet, formula_cells)
+
     outcomes: Dict[str, object] = {}     # sheet name -> ForecastTable | ForecastLayoutError | None
 
     def outcome(sheet: Sheet):
@@ -817,6 +824,56 @@ def _note_hidden(table: ForecastTable, sheet: Sheet) -> ForecastTable:
     if sheet.hidden:
         table.warnings.insert(0, f"De forecast is van het verborgen blad '{table.sheet}' gelezen.")
     return table
+
+
+def _read_chosen_sheet(sheets: Sequence[Sheet], name: str,
+                       formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]]
+                       ) -> ForecastTable:
+    """Read the table from the sheet the planner chose, and from no other."""
+    chosen = next((s for s in sheets if s.name == name), None)
+    if chosen is None:
+        present = _quoted([s.name for s in sheets], 6) if sheets else 'geen'
+        raise ForecastLayoutError(
+            f"Forecast niet ingelezen. Het gekozen blad '{name}' staat niet in het "
+            f"forecastbestand (bladen: {present}). Kies het blad opnieuw.")
+    table = _read_sheet(chosen, formula_cells)     # raises its own diagnosis
+    if table is None:
+        raise ForecastLayoutError(
+            f"Forecast niet ingelezen. Het gekozen blad '{chosen.name}' bevat geen kopregel met "
+            f"maanden (verwacht koppen zoals 2025/M10).")
+    return _note_hidden(table, chosen)
+
+
+def sheet_options(sheets: Sequence[Sheet],
+                  formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]] = None
+                  ) -> List[dict]:
+    """What every sheet of the workbook holds, for the planner to choose from.
+
+    One entry per sheet, in workbook order: `table` says whether a forecast
+    table can be read from it (then with its size and months), `problem` holds
+    the diagnosis of a sheet that has month headers but no readable table. A
+    sheet without month headers has neither.
+    """
+    options = []
+    for sheet in sheets:
+        entry = {'name': sheet.name, 'hidden': sheet.hidden, 'table': False, 'problem': ''}
+        try:
+            table = _read_sheet(sheet, formula_cells)
+        except ForecastLayoutError as exc:
+            table = None
+            entry['problem'] = str(exc)
+        if table is not None:
+            periods = table.periods
+            entry.update(table=True, materials=len({row.code for row in table.rows}),
+                         months=len(periods), first_period=min(periods), last_period=max(periods))
+        options.append(entry)
+    return options
+
+
+def label_name(label: str) -> str:
+    """The name in a '<code> - <name>' label; '' when the label is a code only."""
+    match = _SEPARATOR_RE.search(label)
+    return label[match.end():].strip() if match else ''
 
 
 def summary_text(summary: dict) -> str:
@@ -920,6 +977,11 @@ def _formula_lookup(path) -> Callable[[str], Set[Tuple[int, int]]]:
     return formula_cells
 
 
-def read_forecast_workbook(path) -> ForecastTable:
-    """Read the forecast table from a workbook on disk."""
-    return read_forecast_table(load_sheets(path), _formula_lookup(path))
+def read_forecast_workbook(path, sheet: Optional[str] = None) -> ForecastTable:
+    """Read the forecast table from a workbook on disk (`sheet`: see read_forecast_table)."""
+    return read_forecast_table(load_sheets(path), _formula_lookup(path), sheet=sheet)
+
+
+def forecast_workbook_sheets(path) -> List[dict]:
+    """sheet_options for a workbook on disk."""
+    return sheet_options(load_sheets(path), _formula_lookup(path))

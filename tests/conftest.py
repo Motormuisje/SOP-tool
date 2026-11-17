@@ -80,6 +80,11 @@ def flask_test_app(tmp_path):
     sessions = {}
     active = {"session_id": None}
     save_calls = []
+    # Set failures["save"] to an exception to make writing the session store
+    # fail, failures["activate"] to make setting the active session fail.
+    failures = {}
+    # What the loader is given on top of the master data; a test may fill it.
+    config_overrides = {}
     upload_path = tmp_path / "uploads"
 
     class NoopCycleManager:
@@ -90,6 +95,8 @@ def flask_test_app(tmp_path):
             return None
 
     def set_active_session_id(session_id):
+        if failures.get("activate"):
+            raise failures["activate"]
         active["session_id"] = session_id
 
     def get_active():
@@ -98,6 +105,8 @@ def flask_test_app(tmp_path):
         return sess, sess.get("engine") if sess else None
 
     def save_sessions_to_disk():
+        if failures.get("save"):
+            raise failures["save"]
         save_calls.append(list(sessions.keys()))
 
     def install_clean_engine_baseline(sess, engine):
@@ -106,32 +115,46 @@ def flask_test_app(tmp_path):
             lambda machine, data: float(getattr(machine, "shift_hours_override", None) or 0.0),
         )
 
-    flask_app = Flask(__name__)
-    flask_app.config["TESTING"] = True
-    flask_app.register_blueprint(create_workflow_blueprint(
-        sessions,
-        set_active_session_id,
-        get_active,
-        lambda: upload_path,
-        {},
-        lambda exc, context: {"error": str(exc), "context": context},
-        lambda: {},
-        lambda: NoopCycleManager(),
-        install_clean_engine_baseline,
-        lambda sess, engine: None,
-        save_sessions_to_disk,
-        lambda: flask_app.app_context(),
-    ))
+    global_config = {}
 
-    return SimpleNamespace(
-        app=flask_app,
-        client=flask_app.test_client(),
+    def build():
+        flask_app = Flask(__name__)
+        flask_app.config["TESTING"] = True
+        flask_app.register_blueprint(create_workflow_blueprint(
+            sessions,
+            set_active_session_id,
+            get_active,
+            lambda: upload_path,
+            global_config,
+            lambda exc, context: {"error": str(exc), "context": context},
+            lambda: dict(config_overrides),
+            lambda: NoopCycleManager(),
+            install_clean_engine_baseline,
+            lambda sess, engine: None,
+            save_sessions_to_disk,
+            lambda: flask_app.app_context(),
+        ))
+        return flask_app
+
+    namespace = SimpleNamespace(
         sessions=sessions,
         set_active_session_id=set_active_session_id,
         get_active_session_id=lambda: active["session_id"],
         save_calls=save_calls,
+        failures=failures,
+        config_overrides=config_overrides,
         upload_path=upload_path,
     )
+
+    def restart():
+        """A new application around the same sessions and upload folder: what
+        the routes kept in memory is gone, as after a restart of the tool."""
+        namespace.app = build()
+        namespace.client = namespace.app.test_client()
+
+    namespace.restart = restart
+    restart()
+    return namespace
 
 
 @pytest.fixture

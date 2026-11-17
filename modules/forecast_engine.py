@@ -203,15 +203,27 @@ class ForecastEngine:
         columns = set(getattr(self.data, 'forecast_periods', None) or [])
         if not columns or not self.periods:
             return []
-        if getattr(self.data.config, 'forecast_align_to_month', True):
-            sources = list(self.periods)
-        else:
-            first = getattr(self.data, 'forecast_first_period', None)
-            if not first:
-                return []
-            anchor = self._offset_period(first, self.months_actuals + 1)
-            sources = [self._offset_period(anchor, i) for i in range(len(self.periods))]
+        sources = self.source_months(
+            self.periods, getattr(self.data.config, 'forecast_align_to_month', True),
+            getattr(self.data, 'forecast_first_period', None), self.months_actuals)
         return [period for period, source in zip(self.periods, sources) if source not in columns]
+
+    @classmethod
+    def source_months(cls, periods: List[str], aligned: bool, first_period,
+                      months_actuals: int) -> List[str]:
+        """The month of the forecast file that each planning period reads.
+
+        Mirrors _calculate_aux_columns: with month alignment a period reads its
+        own month; without it, period i reads the column months_actuals + 1 + i
+        places after the first column of the file. Empty when that position
+        cannot be told (no first column recorded).
+        """
+        if aligned:
+            return list(periods)
+        if not first_period:
+            return []
+        anchor = cls._offset_period(first_period, months_actuals + 1)
+        return [cls._offset_period(anchor, i) for i in range(len(periods))]
 
     def get_forecast(self, material: str, period: str) -> float:
         return self.results.get(material, {}).get(period, 0.0)

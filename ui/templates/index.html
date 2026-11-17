@@ -437,6 +437,24 @@
             border-color: rgba(239, 68, 68, 0.52);
             color: #fecaca;
         }
+        /* ===== UPLOAD CHECK (pop-up before an upload becomes an instance) ===== */
+        .uc-section { border-top: 1px solid rgba(148, 163, 184, 0.18); padding: 10px 0; }
+        .uc-section:first-child { border-top: none; padding-top: 0; }
+        .uc-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+            color: #94a3b8; margin-bottom: 4px; }
+        .uc-lead { font-size: 16px; font-weight: 600; color: #e2e8f0; }
+        .uc-note { font-size: 12px; color: #94a3b8; }
+        .uc-refusal { border: 1px solid rgba(239, 68, 68, 0.52); background: rgba(239, 68, 68, 0.10);
+            color: #fecaca; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-bottom: 8px; }
+        .uc-warning { border: 1px solid rgba(234, 179, 8, 0.45); background: rgba(234, 179, 8, 0.08);
+            color: #fde68a; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-top: 6px; }
+        .uc-table { border-collapse: collapse; font-size: 12px; }
+        .uc-table th, .uc-table td { padding: 3px 12px 3px 0; text-align: right; white-space: nowrap; }
+        .uc-table th:first-child, .uc-table td:first-child { text-align: left; color: #94a3b8; }
+        .uc-table th { color: #94a3b8; font-weight: 600; border-bottom: 1px solid rgba(148, 163, 184, 0.25); }
+        .uc-missing { color: #fca5a5; }
+        .uc-input { background: #1e293b; border: 1px solid #475569; border-radius: 6px; color: #e2e8f0;
+            padding: 3px 8px; font-size: 13px; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(99,102,241,0.25);
@@ -2008,6 +2026,25 @@
       </div>
     </div>
 
+    <!-- Upload check: what was read from the four extracts, shown before the
+         upload becomes an instance. Nothing is stored until the planner
+         approves. No click-outside-to-close: this is a decision, and a stray
+         click must not look like one. -->
+    <div id="uploadCheckModal" style="display:none;position:fixed;inset:0;z-index:9250;background:rgba(2,6,23,0.82);align-items:center;justify-content:center;padding:24px">
+        <div id="uploadCheckDialog" class="card rounded-xl" role="dialog" aria-modal="true" aria-labelledby="uploadCheckTitle" tabindex="-1" style="width:min(1100px,96vw);max-height:90vh;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden;outline:none">
+            <div class="flex items-center justify-between mb-1">
+                <h3 id="uploadCheckTitle" class="font-semibold text-base">Controle van de upload</h3>
+                <button type="button" id="uploadCheckCancel" onclick="cancelUploadCheck()" class="px-3 py-1 text-sm bg-slate-600 hover:bg-slate-700 text-white rounded" title="Sluiten zonder iets op te slaan (Esc)">&#10005; Annuleren</button>
+            </div>
+            <div class="text-xs text-slate-500 mb-3">Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.</div>
+            <div id="uploadCheckBody" class="overflow-auto" style="flex:1"></div>
+            <div class="flex items-center justify-between mt-3" style="gap:12px">
+                <div id="uploadCheckHint" class="text-xs text-slate-500"></div>
+                <button type="button" id="uploadCheckOk" onclick="confirmUploadCheck()" class="btn-success px-4 py-1.5 text-sm text-white rounded font-semibold disabled:opacity-50" disabled>Akkoord, instantie aanmaken</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Chart zoom modal (Fase 1.1). display toggled in JS; no Tailwind .hidden
          because the inline flex layout would override it and keep the overlay
          capturing clicks across the whole page. -->
@@ -3160,15 +3197,20 @@ function _showForecastSummary(summary) {
 // One notice after an upload. The notice area shows a single message, so the
 // forecast summary and any warnings go into it together instead of being
 // replaced by the "active instance" line.
-function _announceUpload(data) {
+function _announceUpload(data, note) {
     const forecast = data.summary && data.summary.forecast;
     const warnings = data.warnings || [];
     const name = `Actieve instantie: ${data.custom_name || data.filename}`;
+    // `note`: one more sentence the planner must not miss (the upload was
+    // stored without the check beforehand).
+    const tail = note ? ` ${note}` : '';
     if (forecast && forecast.text) log(forecast.text);
     if (warnings.length) {
-        notify(`${name}. Let op: ${warnings.join(' · ')}`, 'warning', 15000);
+        notify(`${name}. Let op: ${warnings.join(' · ')}${tail}`, 'warning', 15000);
     } else if (forecast && forecast.text) {
-        notify(`${name}. ${forecast.text}`, 'success', 12000);
+        notify(`${name}. ${forecast.text}${tail}`, note ? 'warning' : 'success', 12000);
+    } else if (note) {
+        notify(`${name}. ${note}`, 'warning', 9000);
     } else {
         notify(name, 'success');
     }
@@ -11136,6 +11178,18 @@ function current_engine_loaded() {
 }
 
 document.addEventListener('keydown', function(e) {
+    // The upload check is a decision. While it is open Tab stays inside it,
+    // Escape cancels it, and no shortcut reaches the page underneath (undo
+    // would otherwise revert a plan edit behind the pop-up). The same holds
+    // while it is still at work: the pop-up closes before the page has taken
+    // the new instance in.
+    const uploadCheckModal = document.getElementById('uploadCheckModal');
+    const uploadCheckShown = !!uploadCheckModal && uploadCheckModal.style.display === 'flex';
+    if (uploadCheckShown || uploadCheck.busy) {
+        if (uploadCheckShown && e.key === 'Tab') uploadCheckKeepFocus(e);
+        else if (uploadCheckShown && e.key === 'Escape') { e.preventDefault(); cancelUploadCheck(); }
+        return;
+    }
     if (e.key === 'Escape') {
         const zoom = document.getElementById('chartZoomModal');
         if (zoom && zoom.style.display !== 'none' && zoom.style.display !== '') { e.preventDefault(); closeChartZoom(); return; }
@@ -16538,10 +16592,10 @@ function _appendPlanningSetupFormData(formData) {
 
 // Shared robust multipart POST with detailed error classification.
 // Returns { ok, data, error, missing, status, kind }.
-async function _robustUpload(url, formData, label) {
+async function _robustUpload(url, formData, label, signal) {
     let res;
     try {
-        res = await fetch(url, { method: 'POST', body: formData });
+        res = await fetch(url, { method: 'POST', body: formData, signal });
     } catch (err) {
         const name = (err && err.name) || '';
         let msg;
@@ -16571,11 +16625,11 @@ async function _robustUpload(url, formData, label) {
         const msg = (body && body.error)
             || (rawText && rawText.slice(0, 400))
             || `HTTP ${res.status} ${res.statusText || ''}`.trim();
-        return { ok: false, status: res.status, error: msg,
+        return { ok: false, status: res.status, error: msg, body,
                  missing: body && body.missing, kind: (body && body.error_kind) || 'http_error' };
     }
     if (body && body.error) {
-        return { ok: false, status: res.status, error: body.error,
+        return { ok: false, status: res.status, error: body.error, body,
                  missing: body.missing, kind: body.error_kind || 'app_error' };
     }
     if (!body) {
@@ -16853,8 +16907,791 @@ function handleMultiDrop(e) {
     _applyGuessedMultiFiles(files);
 }
 
+// ===== UPLOAD CHECK =====
+// The four extracts are sent twice. First as a preview: the server reads them
+// the way an upload does, stores nothing and answers with a check (what was
+// read, where the plan starts, what is not planned, what it refuses). After
+// the planner's OK they are sent again with the digest of the check that was
+// on screen; the server stores the set only when what it reads then is what
+// was approved. Nothing is kept between the two: closing the pop-up leaves
+// everything as it was.
+const uploadCheck = {
+    open: false,
+    generation: 0,       // goes up when a pop-up opens or closes: answers for an earlier one are dropped
+    revision: 0,         // goes up when the inputs change: answers for earlier inputs are dropped
+    input: null,         // one snapshot of what is sent; preview and commit are both built from it
+    check: null,         // the check on screen, for the current inputs; null while there is none
+    busy: false,         // a preview or the commit is under way
+    acknowledged: false, // the planner ticked that months without a forecast are known
+    unsettled: '',       // the id of a commit that went out and of which it is not known what became of it
+    error: '',
+    onAccepted: null,
+    // How long the page waits for an answer before it stops waiting. Far more
+    // than a healthy server needs; a silent one must not hold the pop-up.
+    uploadDeadlineMs: 10 * 60 * 1000,   // reading four workbooks
+    settleDeadlineMs: 30 * 1000,        // a question without files
+    fileProbeMs: 3 * 1000,              // reading one byte of a chosen file
+};
+
+// Commits whose pop-up was closed without knowing what became of them (the
+// server could not be asked). They are decided before the next commit of this
+// page goes out, so that none of them is stored after it.
+const _ucAbandoned = [];
+
+// The instance whose planning month, actuals and horizon stand in the fields
+// of the page (set by switchSession and by a finished upload).
+let _planningFieldsOwner = null;
+
+const _UC_MONTHS = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli',
+                    'augustus', 'september', 'oktober', 'november', 'december'];
+
+function _ucMonthName(period) {
+    const match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+    if (!match) return String(period || '');
+    return `${_UC_MONTHS[Number(match[2]) - 1] || match[2]} ${match[1]}`;
+}
+
+function _ucNum(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return '';
+    return number.toLocaleString('nl-NL', { maximumFractionDigits: 0 });
+}
+
+function _ucCount(count, one, many) {
+    return `${_ucNum(count)} ${count === 1 ? one : many}`;
+}
+
+// The typed value of the planning month is remembered, so the pop-up can tell
+// a month the planner entered from one that was still on the page.
+document.addEventListener('input', event => {
+    if (event.target && event.target.id === 'planningMonth') {
+        event.target.dataset.typed = event.target.value;
+    }
+}, true);
+
+function _uploadCheckForm(input, extra) {
+    const formData = new FormData();
+    formData.append('bom_file', input.files.bom);
+    formData.append('routing_file', input.files.routing);
+    formData.append('stock_file', input.files.stock);
+    formData.append('forecast_file', input.files.forecast);
+    if (input.customName) formData.append('custom_name', input.customName);
+    if (input.planningMonth) formData.append('planning_month', input.planningMonth);
+    if (input.monthsActuals !== '') formData.append('months_actuals', input.monthsActuals);
+    if (input.monthsForecast !== '') formData.append('months_forecast', input.monthsForecast);
+    if (input.sheet) formData.append('forecast_sheet', input.sheet);
+    Object.entries(extra || {}).forEach(([key, value]) => formData.append(key, value));
+    return formData;
+}
+
+// Sends the four files. Given up after the deadline, which says nothing about
+// what the server did with them: a commit is asked after by its id.
+async function _uploadCheckSend(extra) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), uploadCheck.uploadDeadlineMs);
+    try {
+        return await _robustUpload('/api/upload', _uploadCheckForm(uploadCheck.input, extra),
+                                   'extract-bestanden', controller.signal);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// First preview of a set of files. A request the server cannot read at all (a
+// file in the wrong field, an unreadable workbook) is an upload error as it
+// always was; only a reading opens the pop-up.
+async function startUploadCheck(input, onAccepted) {
+    uploadCheck.generation += 1;
+    uploadCheck.revision += 1;
+    Object.assign(uploadCheck, { open: false, input, onAccepted, check: null, busy: true,
+                                 acknowledged: false, unsettled: '', error: '' });
+    const generation = uploadCheck.generation;
+    setBusy(true, 'Bestanden controleren...');
+    status('Bestanden controleren...');
+    let result;
+    try {
+        result = await _uploadCheckSend({ preview: '1' });
+    } finally {
+        setBusy(false);
+        uploadCheck.busy = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    if (!result.ok) {
+        _showUploadError(result.error, result.missing);
+        status('Error');
+        notify(result.error, 'error', 5200);
+        log('Upload failed [' + (result.kind || '?') + ']: ' + result.error);
+        return;
+    }
+    if (!result.data.preview) {
+        if (result.data.success) {
+            // A server that does not know the preview has stored the upload
+            // already. Said in so many words: there was no check to approve.
+            const note = 'De controle vooraf is overgeslagen: de server kent die niet.';
+            log(note);
+            await onAccepted(result.data, note);
+            return;
+        }
+        throw new Error('onverwacht antwoord op de controle van de upload');
+    }
+    uploadCheck.check = result.data.preview;
+    uploadCheck.open = true;
+    document.getElementById('uploadCheckModal').style.display = 'flex';
+    renderUploadCheck();
+    // The keyboard goes into the pop-up: Enter must not press the upload
+    // button again, which is still focused underneath.
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (dialog) dialog.focus();
+    status('Controleer de upload');
+    log('Upload gecontroleerd; wacht op akkoord.');
+}
+
+// Tab stays inside the pop-up while it is open (called from the page's keydown handler).
+function uploadCheckKeepFocus(event) {
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (!dialog) return;
+    const stops = Array.from(dialog.querySelectorAll('button, input, select, summary'))
+        .filter(el => !el.disabled && el.offsetParent !== null);
+    if (!stops.length) { event.preventDefault(); dialog.focus(); return; }
+    const first = stops[0], last = stops[stops.length - 1];
+    const inside = dialog.contains(document.activeElement) && document.activeElement !== dialog;
+    if (!inside) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+
+// The inputs changed in the pop-up (planning month, sheet): what is on screen
+// no longer belongs to them, so it goes and a new check is fetched.
+async function _recheckUpload() {
+    const generation = uploadCheck.generation;
+    const revision = ++uploadCheck.revision;
+    Object.assign(uploadCheck, { check: null, busy: true, acknowledged: false, error: '' });
+    let result;
+    try {
+        renderUploadCheck();
+        setBusy(true, 'Bestanden controleren...');
+        try {
+            result = await _uploadCheckSend({ preview: '1' });
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        // Whatever goes wrong on the page itself must not leave the pop-up
+        // "busy": Cancel is ignored while it is.
+        result = { ok: false, error: 'Onverwachte fout bij het controleren: ' + ((err && err.message) || err) };
+    }
+    // Answered for a pop-up that is closed, or for inputs that changed again.
+    if (generation !== uploadCheck.generation || revision !== uploadCheck.revision) return;
+    uploadCheck.busy = false;
+    if (result.ok && result.data && result.data.preview) uploadCheck.check = result.data.preview;
+    else uploadCheck.error = result.ok ? 'Onverwacht antwoord van de server op de controle.' : result.error;
+    renderUploadCheck();
+    status(uploadCheck.check ? 'Controleer de upload' : 'Controle mislukt');
+}
+
+// While it is not known what became of a commit, the inputs stand still: the
+// check on screen is the one that commit may have stored. OK and Cancel both
+// ask the server first, and are the two ways on.
+function _uploadCheckFrozen() {
+    return uploadCheck.unsettled ? ' disabled' : '';
+}
+
+function uploadCheckMonthChanged(value) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    const month = String(value || '').trim();
+    if (month === uploadCheck.input.planningMonth) return;
+    uploadCheck.input.planningMonth = month;
+    uploadCheck.input.monthSource = month ? 'chosen' : 'master';
+    _recheckUpload();
+}
+
+function uploadCheckSheetChanged(value) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    if ((value || '') === uploadCheck.input.sheet) return;
+    uploadCheck.input.sheet = value || '';
+    _recheckUpload();
+}
+
+function uploadCheckAcknowledge(checked) {
+    uploadCheck.acknowledged = !!checked;
+    _renderUploadCheckFooter();
+}
+
+function _uploadCheckBlocker() {
+    const check = uploadCheck.check;
+    if (uploadCheck.busy) return 'Bezig...';
+    if (!check) return 'Er is geen controle om goed te keuren.';
+    if (!check.accepted) return 'Deze upload kan niet worden opgeslagen: zie de melding bovenaan.';
+    const uncovered = (check.planning && check.planning.uncovered) || [];
+    if (uncovered.length && !uploadCheck.acknowledged) {
+        return 'Vink eerst aan dat de maanden zonder forecast bekend zijn.';
+    }
+    return '';
+}
+
+function closeUploadCheck() {
+    uploadCheck.generation += 1;
+    uploadCheck.open = false;
+    uploadCheck.check = null;
+    const modal = document.getElementById('uploadCheckModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function _uploadCheckCancelled() {
+    status('Upload geannuleerd');
+    notify('Upload geannuleerd. Er is niets opgeslagen.', 'info', 4200);
+    log('Upload geannuleerd in de controle; er is niets opgeslagen.');
+}
+
+// Not while a request is under way: closing during the commit would look like
+// a cancellation of something the server may be storing at that moment.
+async function cancelUploadCheck() {
+    if (!uploadCheck.open || uploadCheck.busy) return;
+    if (!uploadCheck.unsettled) {
+        closeUploadCheck();
+        _uploadCheckCancelled();
+        return;
+    }
+    // A commit went out and it is not known what became of it. The server is
+    // asked to decide, so that "cancelled" also means: not stored later on.
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let settled = 'unknown';
+    try {
+        _renderUploadCheckFooter();
+        setBusy(true, 'Upload annuleren...');
+        try {
+            settled = await _uploadCheckSettle(uploadCheck.check, _UC_TOO_LATE);
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        log('Onverwachte fout bij het annuleren: ' + ((err && err.message) || err));
+    } finally {
+        uploadCheck.busy = false;
+    }
+    // Stored: the page has dealt with the instance and the pop-up is closed.
+    if (settled === 'stored' || generation !== uploadCheck.generation) return;
+    closeUploadCheck();
+    if (settled === 'void') {
+        _uploadCheckCancelled();
+        return;
+    }
+    // Not known, and the pop-up is gone: the commit is kept to be decided
+    // before this page sends another one.
+    _ucAbandoned.push(uploadCheck.unsettled);
+    uploadCheck.unsettled = '';
+    const msg = 'Gesloten. Het is niet bekend of de upload is opgeslagen: kijk in de lijst met instanties.';
+    status('Upload: uitkomst onbekend');
+    notify(msg, 'warning', 9000);
+    log(msg);
+    loadSessions();
+}
+
+// True when the server itself answered this request with a refusal and a
+// reason (a 4xx with a body). It answers for this one request: what became
+// of the commit is the server's to say, when asked by its id.
+function _uploadCheckRefused(result) {
+    return !result.ok && !!result.body && result.status >= 400 && result.status < 500;
+}
+
+const _UC_NO_ANSWER = 'Er kwam geen bevestiging van de server.';
+const _UC_UNKNOWN = 'Het is niet bekend of de upload is opgeslagen, want de server antwoordt nu niet. '
+    + 'Druk opnieuw op Akkoord zodra hij weer bereikbaar is: een upload die al is opgeslagen wordt niet nog eens aangemaakt.';
+const _UC_RECOVERED = 'De upload is opgeslagen, maar de bevestiging van de server ging verloren.';
+const _UC_TOO_LATE = 'Annuleren kwam te laat: de upload was al opgeslagen. Verwijder de instantie in de lijst als ze niet nodig is.';
+
+// A POST without a body whose answer is read as JSON, both within `ms`: a
+// server that takes the connection and then stays silent must not hold the
+// pop-up for ever.
+async function _ucPostJson(url, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+        const res = await fetch(url, { method: 'POST', signal: controller.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Decides the commits of earlier pop-ups that were closed without knowing
+// what became of them. Returns null when none is left, else what the pop-up
+// has to say; nothing is sent in that case.
+async function _uploadCheckSettleAbandoned() {
+    while (_ucAbandoned.length) {
+        let answer;
+        try {
+            answer = await _ucPostJson('/api/upload/commit/' + encodeURIComponent(_ucAbandoned[0]) + '/settle',
+                                       uploadCheck.settleDeadlineMs);
+            if (!answer || typeof answer.stored !== 'boolean') throw new Error('onleesbaar antwoord');
+        } catch (err) {
+            log('Navraag naar een eerdere upload mislukt: ' + ((err && err.message) || err));
+            return { message: 'De server antwoordt niet. Er is niets verstuurd; probeer het opnieuw.', kind: 'no_server' };
+        }
+        _ucAbandoned.shift();
+        if (answer.stored) {
+            // It was stored after all. The planner is about to store the same
+            // or another set: told first, and asked again.
+            const name = (answer.upload && (answer.upload.custom_name || answer.upload.filename)) || '';
+            await _ucRefreshSessionList();
+            return { message: `Een eerdere upload waarvan de uitkomst onbekend was, is toch opgeslagen als instantie '${name}' `
+                + '(zie de lijst). Er is nu niets verstuurd. Druk opnieuw op Akkoord als deze upload er ook bij moet, of annuleer.',
+                kind: 'earlier_stored' };
+        }
+    }
+    return null;
+}
+
+// The list of instances, fetched again so that it shows what the server
+// stored. Waited for at most as long as a question to the server: the list is
+// a courtesy and must not hold the pop-up.
+function _ucRefreshSessionList() {
+    const refreshed = Promise.resolve().then(loadSessions).catch(() => {});
+    const givenUp = new Promise(resolve => setTimeout(resolve, uploadCheck.settleDeadlineMs));
+    return Promise.race([refreshed, givenUp]);
+}
+
+// Whether the browser can still read a chosen file. Asked with a short wait:
+// it only refines a message and must not hold the pop-up (a file on a share
+// that has stopped answering never comes back).
+function _ucFileReadable(file) {
+    const read = file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+    const givenUp = new Promise(resolve => setTimeout(() => resolve(true), uploadCheck.fileProbeMs));
+    return Promise.race([read, givenUp]);
+}
+
+// The id of one commit, given out by the server: only a commit under an id
+// the server has open stores anything. '' when it could not be had.
+async function _uploadCheckOpenCommit() {
+    try {
+        const body = await _ucPostJson('/api/upload/commit', uploadCheck.settleDeadlineMs);
+        if (!body || typeof body.commit_id !== 'string' || !body.commit_id) throw new Error('geen kenmerk in het antwoord');
+        return body.commit_id;
+    } catch (err) {
+        log('Geen kenmerk voor de bevestiging gekregen: ' + ((err && err.message) || err));
+        return '';
+    }
+}
+
+// The warnings the answer to a commit carries, taken from the check the
+// planner approved: the commit stored what that check describes (the server
+// builds both from one list, upload_check.answer_warnings).
+function _ucAnswerWarnings(check) {
+    return ((check && check.warnings) || [])
+        .filter(item => item.source === 'Upload' || item.source === 'Forecast')
+        .map(item => item.message);
+}
+
+// The instance exists: the pop-up closes and the page shows it. Whatever goes
+// wrong on the page from here on is an error of the page, not of the upload.
+async function _uploadCheckStored(data, note) {
+    const done = uploadCheck.onAccepted;
+    uploadCheck.unsettled = '';
+    closeUploadCheck();
+    try {
+        await done(data, note);
+    } catch (err) {
+        const msg = 'Onverwachte UI-fout na multi-upload: ' + ((err && err.message) || err);
+        _showUploadError(msg); notify(msg, 'error', 5200); status('Error'); log(msg);
+    }
+}
+
+// Has the server decide for good about the commit that is unsettled.
+// 'stored': it made its instance, and the page has dealt with it (the pop-up
+// is closed). 'void': it made none and never will, for the server refuses a
+// request with that id that is still on its way. 'unknown': the server could
+// not be asked, and the commit stays unsettled.
+async function _uploadCheckSettle(check, note) {
+    let answer;
+    try {
+        answer = await _ucPostJson('/api/upload/commit/' + encodeURIComponent(uploadCheck.unsettled) + '/settle',
+                                   uploadCheck.settleDeadlineMs);
+        if (!answer || typeof answer.stored !== 'boolean') throw new Error('onleesbaar antwoord');
+        if (answer.stored && !(answer.upload && answer.upload.session_id && answer.upload.summary)) {
+            throw new Error('onvolledig antwoord');
+        }
+    } catch (err) {
+        log('Navraag naar de upload mislukt: ' + ((err && err.message) || err));
+        return 'unknown';
+    }
+    if (!answer.stored) {
+        uploadCheck.unsettled = '';
+        return 'void';
+    }
+    if (answer.active) {
+        // The warnings of the lost answer are those of the check that was approved.
+        await _uploadCheckStored(Object.assign({}, answer.upload, { warnings: _ucAnswerWarnings(check) }), note);
+        return 'stored';
+    }
+    // Stored, but another instance is the active one by now (another window).
+    // The page shows what the server works on, so this one is not put on
+    // screen as if it were; it is in the list.
+    uploadCheck.unsettled = '';
+    closeUploadCheck();
+    _resetMultiUploadInputs();
+    const msg = `${note} De instantie '${answer.upload.custom_name || answer.upload.filename || ''}' staat in de lijst; `
+        + 'een andere instantie is intussen de actieve.';
+    status('Upload opgeslagen');
+    notify(msg, 'warning', 12000);
+    log(msg);
+    await _ucRefreshSessionList();
+    return 'stored';
+}
+
+// One press of OK. Returns null when the instance exists (the pop-up is
+// closed and the page has dealt with it), else what the pop-up has to say:
+// { message, fresh, kind }, with the server's new check when it sent one.
+async function _uploadCheckCommit(check) {
+    if (uploadCheck.unsettled) {
+        // First what became of the earlier commit: it must not end up stored
+        // next to the one that is about to go out.
+        const earlier = await _uploadCheckSettle(check, _UC_RECOVERED);
+        if (earlier === 'stored') return null;
+        if (earlier === 'unknown') return { message: `${_UC_NO_ANSWER} ${_UC_UNKNOWN}`, kind: 'unknown' };
+    }
+    const abandoned = await _uploadCheckSettleAbandoned();
+    if (abandoned) return abandoned;
+    const id = await _uploadCheckOpenCommit();
+    if (!id) {
+        return { message: 'De server gaf geen kenmerk voor deze bevestiging. Er is niets verstuurd; probeer het opnieuw.',
+                 kind: 'no_id' };
+    }
+    // Unsettled from before the commit goes out until the server has said
+    // what became of it.
+    uploadCheck.unsettled = id;
+    const result = await _uploadCheckSend({ approved: check.digest, commit_id: id });
+    if (result.ok && result.data && result.data.success) {
+        await _uploadCheckStored(result.data, '');
+        return null;
+    }
+    // Anything else, a refusal included, and the server is asked to decide
+    // about the id: a refusal answers for one request, and a request can
+    // arrive twice.
+    const refused = _uploadCheckRefused(result);
+    const settled = await _uploadCheckSettle(check, _UC_RECOVERED);
+    if (settled === 'stored') return null;
+    if (settled === 'unknown') {
+        return { message: `${refused ? result.error : _UC_NO_ANSWER} ${_UC_UNKNOWN}`, kind: 'unknown' };
+    }
+    if (refused) return { message: result.error, fresh: result.body.preview || null, kind: result.kind };
+    // Not stored. A file that was changed or moved after it was chosen cannot
+    // be read again by the browser: then the request never left.
+    for (const file of Object.values(uploadCheck.input.files)) {
+        if (!(await _ucFileReadable(file))) {
+            return { message: `${_UC_NO_ANSWER} De upload is niet opgeslagen: het bestand ${file.name} is gewijzigd of `
+                + 'verplaatst sinds het is gekozen. Annuleer en kies de bestanden opnieuw.', kind: 'file_gone' };
+        }
+    }
+    return { message: `${_UC_NO_ANSWER} De upload is niet opgeslagen. Druk opnieuw op Akkoord om het nog eens te proberen.`,
+             kind: 'not_stored' };
+}
+
+async function confirmUploadCheck() {
+    if (!uploadCheck.open || _uploadCheckBlocker()) return;
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let outcome;
+    try {
+        _renderUploadCheckFooter();
+        // Everything up to and including what the page does with the new
+        // instance happens while it is busy: nothing else can start in between.
+        setBusy(true, 'Instantie aanmaken...');
+        try {
+            outcome = await _uploadCheckCommit(uploadCheck.check);
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        // An error of the page itself. A commit that went out is still
+        // unsettled then, and the pop-up says so.
+        outcome = { message: 'Onverwachte fout bij het opslaan: ' + ((err && err.message) || err) + '. '
+            + (uploadCheck.unsettled ? 'Het is niet bekend of de upload is opgeslagen.' : 'Er is niets opgeslagen.'),
+            kind: 'page' };
+    } finally {
+        uploadCheck.busy = false;
+    }
+    // Stored: the page has dealt with the instance and the pop-up is closed.
+    if (!outcome || generation !== uploadCheck.generation) return;
+    // When the server read something else than what was approved, its new
+    // check is shown and has to be approved in its own right.
+    if (outcome.fresh) {
+        uploadCheck.check = outcome.fresh;
+        uploadCheck.acknowledged = false;
+    }
+    uploadCheck.error = outcome.message || 'Onverwacht antwoord van de server.';
+    renderUploadCheck();
+    notify(uploadCheck.error, 'error', 6200);
+    log('Upload niet bevestigd [' + (outcome.kind || '?') + ']: ' + uploadCheck.error);
+}
+
+function _renderUploadCheckFooter() {
+    const blocker = _uploadCheckBlocker();
+    const ok = document.getElementById('uploadCheckOk');
+    const hint = document.getElementById('uploadCheckHint');
+    if (ok) ok.disabled = !!blocker;
+    if (hint) hint.textContent = blocker;
+}
+
+function _ucSheetChoice(check) {
+    const readable = (check.sheets || []).filter(sheet => sheet.table);
+    const read = check.forecast && check.forecast.summary && check.forecast.summary.sheet;
+    const chosen = check.forecast_sheet || '';
+    // Offered when there is something to choose: more than one sheet holds a
+    // table, or the reader refused and a sheet with a table exists.
+    if (readable.length < 2 && !(readable.length === 1 && !read)) return '';
+    const current = chosen || read || '';
+    // No sheet is shown as chosen unless it is one of the options: a choice
+    // that is no longer in the workbook must not look like the first option.
+    const listed = readable.some(sheet => sheet.name === current);
+    let options = listed ? '' : '<option value="" selected>- kies een blad -</option>';
+    readable.forEach(sheet => {
+        const label = `${sheet.name} (${_ucCount(sheet.materials, 'materiaal', 'materialen')}, `
+            + `${sheet.first_period} t/m ${sheet.last_period}${sheet.hidden ? ', verborgen' : ''})`;
+        options += `<option value="${escapeHtml(sheet.name)}"${sheet.name === current ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+    });
+    // Nothing read yet: the planner has to choose. Otherwise the selector
+    // shows that another sheet holds a table too, and which one was read.
+    const lead = listed ? 'Meer dan één blad bevat een forecasttabel. Gelezen blad:'
+        : 'Kies het blad met de forecast:';
+    return `<div class="uc-note" style="margin-top:6px">${lead} `
+        + `<select id="uploadCheckSheet" class="uc-input" onchange="uploadCheckSheetChanged(this.value)"${_uploadCheckFrozen()}>${options}</select></div>`;
+}
+
+function _ucPlanSection(check) {
+    const planning = check.planning;
+    if (!planning) return '';
+    const periods = planning.periods || [];
+    const source = uploadCheck.input.monthSource;
+    const origin = !planning.requested
+        ? 'Voorstel uit de masterdata; er was geen maand ingevuld.'
+        : (source === 'typed' ? 'Zelf ingevuld.'
+            : (source === 'chosen' ? 'Hier gekozen.'
+                : 'Stond al ingevuld op de pagina, bijvoorbeeld van de instantie die open stond.'));
+    let html = '<div class="uc-section"><div class="uc-title">Plan</div>';
+    html += `<div class="uc-lead" id="uploadCheckLead">Het plan begint in ${escapeHtml(_ucMonthName(planning.planning_month))}`
+        + (periods.length ? ` en loopt t/m ${escapeHtml(_ucMonthName(periods[periods.length - 1]))} (${_ucCount(periods.length, 'maand', 'maanden')}).` : '.')
+        + '</div>';
+    html += `<div class="uc-note" style="margin-top:6px">Planningsmaand: `
+        + `<input type="month" id="uploadCheckMonth" class="uc-input" value="${escapeHtml(planning.planning_month)}" onchange="uploadCheckMonthChanged(this.value)"${_uploadCheckFrozen()}> `
+        + `<span id="uploadCheckMonthOrigin">${escapeHtml(origin)}</span></div>`;
+    if (planning.requested && planning.master_planning_month !== planning.planning_month) {
+        html += `<div class="uc-note">De masterdata stelt ${escapeHtml(_ucMonthName(planning.master_planning_month))} voor.</div>`;
+    }
+    const summary = check.forecast && check.forecast.summary;
+    if (summary && summary.first_period) {
+        html += `<div class="uc-note">Het forecastbestand loopt van ${escapeHtml(_ucMonthName(summary.first_period))} t/m `
+            + `${escapeHtml(_ucMonthName(summary.last_period))}.</div>`;
+    }
+    if (!planning.aligned) {
+        html += '<div class="uc-warning">De forecast wordt op kolompositie gelezen (instelling in de masterdata): '
+            + 'een planningsmaand leest de kolom uit de regel "Leest kolom" hieronder, niet zijn eigen maand.</div>';
+    }
+    const uncovered = planning.uncovered || [];
+    if (uncovered.length) {
+        html += `<div class="uc-refusal" style="margin-top:8px">${_ucCount(uncovered.length, 'planningsmaand heeft', 'planningsmaanden hebben')} `
+            + `geen kolom in het forecastbestand (${escapeHtml(uncovered.slice(0, 8).join(', '))}${uncovered.length > 8 ? ' ...' : ''}). `
+            + 'Die maanden rekenen met forecast 0.'
+            + `<label style="display:block;margin-top:6px;cursor:pointer"><input type="checkbox" id="uploadCheckAck"${uploadCheck.acknowledged ? ' checked' : ''} `
+            + 'onchange="uploadCheckAcknowledge(this.checked)"> Dit is bekend; maak de instantie toch aan.</label></div>';
+    }
+    return html + '</div>';
+}
+
+function _ucMonthTable(check) {
+    const months = (check.forecast && check.forecast.months) || [];
+    if (!months.length) return '';
+    const shifted = months.some(month => month.source !== month.period);
+    const cell = (month, value) => month.in_file ? _ucNum(value) : '<span class="uc-missing">geen kolom</span>';
+    let html = '<div class="overflow-auto" style="margin-top:8px"><table class="uc-table" id="uploadCheckMonths"><thead><tr><th>Planningsmaand</th>'
+        + months.map(month => `<th>${escapeHtml(month.period)}</th>`).join('') + '</tr></thead><tbody>';
+    if (shifted) {
+        html += '<tr><td>Leest kolom</td>' + months.map(month => `<td>${escapeHtml(month.source)}</td>`).join('') + '</tr>';
+    }
+    html += '<tr><td>Som in het bestand</td>' + months.map(month => `<td>${cell(month, month.total_file)}</td>`).join('') + '</tr>';
+    html += '<tr><td>Waarvan gepland</td>' + months.map(month => `<td>${cell(month, month.total_planned)}</td>`).join('') + '</tr>';
+    return html + '</tbody></table></div>';
+}
+
+function _ucNotPlanned(forecast) {
+    const items = forecast.not_planned || [];
+    if (!items.length) return '';
+    const omitted = forecast.not_planned_omitted || { count: 0, volume_plan: 0 };
+    let html = `<details style="margin-top:8px"><summary class="uc-note" style="cursor:pointer">Niet gepland: `
+        + `${_ucCount(items.length + omitted.count, 'materiaal', 'materialen')} (toon de lijst)</summary>`
+        + '<table class="uc-table" id="uploadCheckNotPlanned" style="margin-top:4px"><thead><tr><th>Materiaal</th><th style="text-align:left">Naam</th>'
+        + '<th style="text-align:left">Reden</th><th>Volume in de planmaanden</th><th>Volume in het bestand</th></tr></thead><tbody>';
+    items.forEach(item => {
+        html += `<tr><td>${escapeHtml(item.code)}</td><td style="text-align:left">${escapeHtml(item.name || '')}</td>`
+            + `<td style="text-align:left">${item.reason === 'inactive' ? 'inactief in de masterdata' : 'niet in de masterdata'}</td>`
+            + `<td>${_ucNum(item.volume_plan)}</td><td>${_ucNum(item.volume_file)}</td></tr>`;
+    });
+    html += '</tbody></table>';
+    if (omitted.count) {
+        html += `<div class="uc-note">En nog ${_ucCount(omitted.count, 'materiaal', 'materialen')} `
+            + `(samen ${_ucNum(omitted.volume_plan)} in de planmaanden).</div>`;
+    }
+    return html + '</details>';
+}
+
+function _ucForecastSection(check) {
+    const file = (check.files || []).find(item => item.role === 'forecast');
+    const forecast = check.forecast;
+    let html = '<div class="uc-section"><div class="uc-title">Forecast</div>';
+    if (file) html += `<div class="uc-note" id="uploadCheckForecastFile">Bestand: ${escapeHtml(file.filename)}</div>`;
+    if (forecast && forecast.summary && forecast.summary.materials) {
+        const s = forecast.summary;
+        html += `<div id="uploadCheckForecast">${_ucCount(s.materials, 'materiaal', 'materialen')}, ${_ucCount(s.months, 'maand', 'maanden')} `
+            + `(${escapeHtml(s.first_period)} t/m ${escapeHtml(s.last_period)}), som van alle volumes ${_ucNum(s.volume_total)}.</div>`;
+        html += `<div class="uc-note">Gelezen van blad '${escapeHtml(s.sheet)}'${s.header_row ? ', kopregel in rij ' + escapeHtml(String(s.header_row)) : ''}, `
+            + `kolom '${escapeHtml(s.material_column)}'${s.sheet_chosen ? ' (blad door jou gekozen)' : ''}.</div>`;
+        const left = (s.unknown || 0) + (s.inactive || 0);
+        html += `<div class="uc-note">In het plan: ${_ucCount(s.planned, 'materiaal', 'materialen')}.`
+            + (left ? ` Niet in het plan: ${_ucNum(left)} (${_ucNum(s.unknown || 0)} niet in de masterdata, ${_ucNum(s.inactive || 0)} inactief).` : '')
+            + (s.totals_skipped ? ` Totaalregels overgeslagen: ${_ucNum(s.totals_skipped)}.` : '') + '</div>';
+    } else if (forecast) {
+        html += '<div class="uc-note">Er is geen forecast ingelezen.</div>';
+    }
+    html += _ucSheetChoice(check);
+    if (forecast) html += _ucMonthTable(check) + _ucNotPlanned(forecast);
+    return html + '</div>';
+}
+
+function _ucOtherFiles(check) {
+    const counts = check.counts;
+    const name = role => {
+        const file = (check.files || []).find(item => item.role === role);
+        return file ? escapeHtml(file.filename) : '';
+    };
+    let html = '<div class="uc-section"><div class="uc-title">Overige bestanden en masterdata</div><table class="uc-table" id="uploadCheckFiles"><tbody>';
+    const row = (label, file, what) => `<tr><td>${label}</td><td style="text-align:left">${file}</td><td style="text-align:left">${what}</td></tr>`;
+    html += row('BOM', name('bom'), counts ? _ucCount(counts.bom_items, 'regel', 'regels') : '');
+    html += row('Routing', name('routing'), counts ? _ucCount(counts.routing_items, 'regel', 'regels') : '');
+    html += row('Stock', name('stock'), counts ? _ucCount(counts.stock_materials, 'materiaal met voorraad', 'materialen met voorraad') : '');
+    if (check.master) {
+        html += row('Masterdata', escapeHtml(check.master.label || ''),
+            counts ? `${_ucCount(counts.materials, 'materiaal', 'materialen')}, ${_ucCount(counts.machines, 'machine', 'machines')}` : '');
+    }
+    return html + '</tbody></table></div>';
+}
+
+function _ucNotices(check) {
+    const warnings = check.warnings || [];
+    const replaced = (check.replaces || []).filter(item => !item.identical);
+    const loose = check.consistency || [];
+    if (!warnings.length && !replaced.length && !loose.length) return '';
+    let html = '<div class="uc-section"><div class="uc-title">Meldingen bij het inlezen</div>';
+    replaced.forEach(item => {
+        const one = item.sessions.length === 1;
+        html += `<div class="uc-warning" data-uc-replaces="${escapeHtml(item.role)}">Het bestand ${escapeHtml(item.filename)} vervangt het gelijknamige bestand `
+            + `van ${one ? 'instantie' : 'de instanties'} ${escapeHtml(item.sessions.map(n => `'${n}'`).join(', '))}. `
+            + `${one ? 'Die rekent' : 'Die rekenen'} bij de volgende herberekening of herstart met het nieuwe bestand.</div>`;
+    });
+    warnings.forEach(item => {
+        html += `<div class="uc-warning"><b>${escapeHtml(item.source)}</b>: ${escapeHtml(item.message)}</div>`;
+    });
+    if (loose.length) {
+        const list = loose.slice(0, 40).map(item => `${item.material} ${item.material_name || ''} (${(item.referenced_in || []).join('/')}, `
+            + `${item.issue === 'inactive' ? 'inactief' : 'ontbreekt'})`).join('\n');
+        html += `<div class="uc-warning" title="${escapeHtml(list)}">BOM en forecast verwijzen naar ${_ucCount(loose.length, 'materiaal dat', 'materialen die')} `
+            + 'niet actief in de masterdata staan. &#9432;</div>';
+    }
+    return html + '</div>';
+}
+
+function renderUploadCheck() {
+    const body = document.getElementById('uploadCheckBody');
+    if (!body) return;
+    let html;
+    try {
+        html = _uploadCheckHtml();
+    } catch (err) {
+        // A check the page cannot show is not a check the planner can approve.
+        uploadCheck.check = null;
+        uploadCheck.error = 'De controle kon niet worden getoond (' + ((err && err.message) || err)
+            + '). Er is niets opgeslagen.';
+        html = `<div class="uc-refusal" id="uploadCheckError">${escapeHtml(uploadCheck.error)}</div>`;
+    }
+    body.innerHTML = html;
+    _renderUploadCheckFooter();
+}
+
+function _uploadCheckHtml() {
+    const check = uploadCheck.check;
+    let html = '';
+    if (uploadCheck.error) {
+        html += `<div class="uc-refusal" id="uploadCheckError">${escapeHtml(uploadCheck.error)}</div>`;
+    }
+    if (uploadCheck.unsettled) {
+        html += '<div class="uc-warning" id="uploadCheckUnknown">Zolang niet bekend is of de eerdere poging is opgeslagen, '
+            + 'staan de planningsmaand en het blad vast. Akkoord en Annuleren vragen het eerst na bij de server.</div>';
+    }
+    if (!check) {
+        html += uploadCheck.busy ? '<div class="uc-note">De bestanden worden opnieuw gecontroleerd...</div>'
+            : (uploadCheck.unsettled ? '<div class="uc-note">Er is geen controle beschikbaar. Annuleer om na te vragen wat er is opgeslagen.</div>'
+                : '<div class="uc-note">Er is geen controle beschikbaar. Wijzig de planningsmaand of annuleer.</div>');
+        if (!uploadCheck.busy && !uploadCheck.unsettled) {
+            html += `<div class="uc-note" style="margin-top:6px">Planningsmaand: <input type="month" id="uploadCheckMonth" class="uc-input" `
+                + `value="${escapeHtml(uploadCheck.input.planningMonth || '')}" onchange="uploadCheckMonthChanged(this.value)"></div>`;
+        }
+    } else {
+        (check.refusals || []).forEach(text => {
+            html += `<div class="uc-refusal" data-uc-refusal="1">${escapeHtml(text)}</div>`;
+        });
+        html += _ucPlanSection(check) + _ucForecastSection(check) + _ucOtherFiles(check) + _ucNotices(check);
+    }
+    return html;
+}
+
+// What the page does once the server has stored the four extracts as an instance.
+async function _finishMultiUpload(data, forecastFile, bomFile, note) {
+    document.getElementById('fileBanner').classList.remove('hidden');
+    document.getElementById('fileName').textContent = data.custom_name || data.filename;
+    document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
+    _showForecastSummary(data.summary.forecast);
+    document.getElementById('kpi-mat').textContent = data.summary.materials;
+    document.getElementById('kpi-bom').textContent = data.summary.bom_items;
+    document.getElementById('calcBtn').disabled = false;
+    if (data.planning_month) document.getElementById('planningMonth').value = data.planning_month;
+    if (data.months_actuals !== undefined) document.getElementById('monthsActuals').value = data.months_actuals;
+    if (data.months_forecast !== undefined) document.getElementById('monthsForecast').value = data.months_forecast;
+    _planningFieldsOwner = String(data.session_id);
+    _syncUploadSessionNameSuggestion(false, data.filename || forecastFile.name || bomFile.name);
+    updateHorizonDisplay();
+    state.activeSessionId = data.session_id;
+    state.valueAuxEdits = {};
+    state.valueRowDeltas = {};
+    state.demandTurnoverDeltas = {};
+    _setMachineDeltaSummary(null);
+    log('Extract files loaded: ' + data.filename + (data.planning_month ? ' | Planning month: ' + data.planning_month : ''));
+    (data.warnings || []).forEach(msg => {
+        notify(msg, 'warning', 7200);
+        log('Upload warning: ' + msg);
+    });
+    _markAutoSaved();
+    status('Click Calculate');
+    await loadSessions();
+    _resetMultiUploadInputs();
+    _announceUpload(data, note);
+}
+
+// The four file inputs empty again, as after every upload that was stored.
+function _resetMultiUploadInputs() {
+    document.getElementById('multiBomFile').value = '';
+    document.getElementById('multiRoutingFile').value = '';
+    document.getElementById('multiStockFile').value = '';
+    document.getElementById('multiForecastFile').value = '';
+    document.getElementById('multiAutoFileInput').value = '';
+    const feedback = document.getElementById('multiDropFeedback');
+    if (feedback) feedback.textContent = 'Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.';
+    const compactText = document.getElementById('multiDropCompactText');
+    if (compactText) compactText.textContent = 'Controleer hieronder of alles goed staat.';
+    setMultiDropCompact(false);
+}
+
 async function uploadMultiFiles() {
-    if (isBusy()) return;
+    if (isBusy() || uploadCheck.open) return;
     const bomFile = document.getElementById('multiBomFile').files[0];
     const routingFile = document.getElementById('multiRoutingFile').files[0];
     const stockFile = document.getElementById('multiStockFile').files[0];
@@ -16877,72 +17714,31 @@ async function uploadMultiFiles() {
         const msg = `Totale upload is te groot (${(totalSize/1024/1024).toFixed(1)} MB, limiet 512 MB).`;
         _showUploadError(msg); notify(msg, 'error', 4200); return;
     }
-    setBusy(true, 'Uploading extract files...');
-    status('Uploading extract files...');
     _hideUploadError();
     log('Uploading extract files (' + (totalSize/1024/1024).toFixed(1) + ' MB): ' + allFiles.map(f => f.name).join(', '));
-    const formData = new FormData();
-    formData.append('bom_file', bomFile);
-    formData.append('routing_file', routingFile);
-    formData.append('stock_file', stockFile);
-    formData.append('forecast_file', forecastFile);
     _syncUploadSessionNameSuggestion(false, forecastFile.name || bomFile.name);
-    _appendPlanningSetupFormData(formData);
+    // One snapshot of what is sent. The preview and the commit are both built
+    // from it, so they cannot drift apart while the pop-up is open.
+    const monthField = document.getElementById('planningMonth');
+    const month = ((monthField && monthField.value) || '').trim();
+    const input = {
+        files: { bom: bomFile, routing: routingFile, stock: stockFile, forecast: forecastFile },
+        customName: (document.getElementById('uploadSessionName')?.value || '').trim(),
+        planningMonth: month,
+        // typed: entered by the planner; page: was on the page already; master: empty, the server proposes
+        monthSource: !month ? 'master' : (monthField.dataset.typed === month ? 'typed' : 'page'),
+        monthsActuals: (document.getElementById('monthsActuals')?.value || '').trim(),
+        monthsForecast: (document.getElementById('monthsForecast')?.value || '').trim(),
+        sheet: '',
+    };
     try {
-        const result = await _robustUpload('/api/upload', formData, 'extract-bestanden');
-        if (!result.ok) {
-            _showUploadError(result.error, result.missing);
-            status('Error');
-            notify(result.error, 'error', 5200);
-            log('Upload failed [' + (result.kind || '?') + ']: ' + result.error);
-            return;
-        }
-        const data = result.data;
-        document.getElementById('fileBanner').classList.remove('hidden');
-        document.getElementById('fileName').textContent = data.custom_name || data.filename;
-        document.getElementById('fileStats').textContent = `${data.summary.materials} materials | ${data.summary.bom_items} BOM | ${data.summary.machines} machines`;
-        _showForecastSummary(data.summary.forecast);
-        document.getElementById('kpi-mat').textContent = data.summary.materials;
-        document.getElementById('kpi-bom').textContent = data.summary.bom_items;
-        document.getElementById('calcBtn').disabled = false;
-        if (data.planning_month) document.getElementById('planningMonth').value = data.planning_month;
-        if (data.months_actuals !== undefined) document.getElementById('monthsActuals').value = data.months_actuals;
-        if (data.months_forecast !== undefined) document.getElementById('monthsForecast').value = data.months_forecast;
-        _syncUploadSessionNameSuggestion(false, data.filename || forecastFile.name || bomFile.name);
-        updateHorizonDisplay();
-        state.activeSessionId = data.session_id;
-        state.valueAuxEdits = {};
-        state.valueRowDeltas = {};
-        state.demandTurnoverDeltas = {};
-        _setMachineDeltaSummary(null);
-        log('Extract files loaded: ' + data.filename + (data.planning_month ? ' | Planning month: ' + data.planning_month : ''));
-        (data.warnings || []).forEach(msg => {
-            notify(msg, 'warning', 7200);
-            log('Upload warning: ' + msg);
-        });
-        _markAutoSaved();
-        status('Click Calculate');
-        await loadSessions();
-        // Reset file inputs
-        document.getElementById('multiBomFile').value = '';
-        document.getElementById('multiRoutingFile').value = '';
-        document.getElementById('multiStockFile').value = '';
-        document.getElementById('multiForecastFile').value = '';
-        document.getElementById('multiAutoFileInput').value = '';
-        const feedback = document.getElementById('multiDropFeedback');
-        if (feedback) feedback.textContent = 'Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.';
-        const compactText = document.getElementById('multiDropCompactText');
-        if (compactText) compactText.textContent = 'Controleer hieronder of alles goed staat.';
-        setMultiDropCompact(false);
-        _announceUpload(data);
+        await startUploadCheck(input, (data, note) => _finishMultiUpload(data, forecastFile, bomFile, note));
     } catch (err) {
         const msg = 'Onverwachte UI-fout na multi-upload: ' + ((err && err.message) || err);
         _showUploadError(msg);
         notify(msg, 'error', 5200);
         status('Error');
         log(msg);
-    } finally {
-        setBusy(false);
     }
 }
 
@@ -17126,6 +17922,9 @@ async function switchSession(sessionId) {
         document.getElementById('fileBanner').classList.remove('hidden');
         document.getElementById('fileName').textContent = data.custom_name || data.filename;
         document.getElementById('fileStats').textContent = `${m.materials || 0} materials | ${m.bom_items || 0} BOM | ${m.machines || 0} machines`;
+        // What the forecast reader took in at upload, kept with the instance:
+        // an instance that is not calculated yet has no results to carry it.
+        _showForecastSummary(m.forecast || null);
         document.getElementById('kpi-mat').textContent = m.materials || '-';
         document.getElementById('kpi-bom').textContent = m.bom_items || '-';
         document.getElementById('calcBtn').disabled = false;
@@ -17136,6 +17935,21 @@ async function switchSession(sessionId) {
         }
         if (params.months_actuals !== undefined) document.getElementById('monthsActuals').value = params.months_actuals;
         if (params.months_forecast !== undefined) document.getElementById('monthsForecast').value = params.months_forecast;
+        // An instance that was uploaded but never calculated has no parameters.
+        // What was approved at its upload is kept in its metadata. Without it
+        // the fields keep what they held (after a reload: nothing; after a
+        // switch: the month of the other instance) and the first calculation
+        // starts in another month than the one approved. Only when the fields
+        // are not this instance's already: selecting it again must not undo
+        // what the planner typed since.
+        if (!data.calculated && !params.planning_month && _planningFieldsOwner !== String(sessionId)) {
+            if (/^\d{4}[-\/]\d{2}$/.test(String(m.planning_month || ''))) {
+                document.getElementById('planningMonth').value = String(m.planning_month).replace('/', '-');
+            }
+            if (m.months_actuals !== undefined && m.months_actuals !== null) document.getElementById('monthsActuals').value = m.months_actuals;
+            if (m.months_forecast !== undefined && m.months_forecast !== null) document.getElementById('monthsForecast').value = m.months_forecast;
+        }
+        _planningFieldsOwner = String(sessionId);
         updateHorizonDisplay();
         _rememberMachineDeltaSummaryForSession();
         state.activeSessionId = data.active_session_id;
