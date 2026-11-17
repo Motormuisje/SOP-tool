@@ -18,7 +18,7 @@ Drie regels gelden altijd:
 
 | Onderdeel | Regel |
 |---|---|
-| Blad | Het blad `Blad1` is de forecast wanneer er een tabel op staat. Ontbreekt `Blad1` of is het leeg, dan wordt het enige andere blad met een forecasttabel gelezen. |
+| Blad | Het blad `Blad1` is de forecast wanneer er een tabel op staat. Ontbreekt `Blad1` of is het leeg, dan wordt het enige andere blad met een forecasttabel gelezen. Zijn er meer, dan kiest de planner het blad in de controle van de upload ([upload-controle.md](upload-controle.md)). |
 | Kopregel | Een rij met maanden. Hij mag op elke rij staan. Een `@`-anker boven de kopregel blijft werken: de rij eronder is dan de kopregel en de kolommen links van het anker tellen niet mee. |
 | Maanden | `2025/M10` (ook `2025/M2`, `2025/10`, `2025-10`) of een echte datumcel. |
 | Materiaalkolom | De kolom `Product Number Name`. Zonder die kop: een kolom met een bekende andere titel (`Material name`, `Material`, `Materiaal`, `Product`, `Artikel` en varianten). Heeft geen enkele kolom zo'n titel, dan de kolom waarvan de cellen `<materiaalnummer> - <naam>` bevatten. Twee materiaalkolommen naast elkaar mogen, zolang ze per regel hetzelfde materiaal noemen; de kolom die elke regel benoemt wordt gelezen. |
@@ -36,7 +36,8 @@ Altijd, ook bij herberekenen en na een herstart:
 - geen kopregel met maanden op enig blad;
 - maanden gevonden, maar geen materiaalkolom, een lege materiaalkolom of geen enkel volume;
 - `Blad1` heeft inhoud maar geen maanden (een ander blad wordt dan niet stilzwijgend gelezen);
-- meer dan één blad, tabel of materiaalkolom komt in aanmerking.
+- meer dan één tabel of materiaalkolom komt in aanmerking;
+- meer dan één blad komt in aanmerking en de planner heeft er geen gekozen.
 
 Alleen bij een nieuwe upload (een instantie die al bestaat blijft werken zoals
 ze deed, met een waarschuwing):
@@ -53,7 +54,7 @@ uploadmap gezet als de set is aanvaard, en dan alle vier of geen enkel.
 
 ## Wat de tool meldt
 
-Na de upload staat in de bestandsbalk en in het log wat er gelezen is:
+Vóór de upload wordt opgeslagen toont de controle wat er gelezen is ([upload-controle.md](upload-controle.md)). Na de upload staat in de bestandsbalk en in het log wat er gelezen is:
 aantal materialen, aantal maanden met begin en einde, de som van alle volumes,
 het blad en de kolom, en hoeveel materialen niet gepland worden (niet in de
 masterdata of inactief) met hun volume. De som is bedoeld om naast het eigen

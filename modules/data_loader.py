@@ -29,6 +29,15 @@ from modules.models import (
 _SAP_NUMBER_RE = re.compile(
     r"^\s*(-?)\s*([\d,]+(?:\.\d+)?)(?:\s+[A-Za-z][A-Za-z0-9]{0,4})?\s*$")
 
+# `extract_files` maps 'bom', 'routing', 'stock' and 'forecast' to file paths.
+# It may carry one entry that is not a path: the name of the sheet the planner
+# chose for the forecast when the files were uploaded. It lives in this dict,
+# and not beside it, because the dict is what a session stores and what every
+# calculation and rebuild hands to the loader as a whole: a reading choice
+# kept anywhere else could be left behind on one of those paths.
+FORECAST_SHEET_KEY = 'forecast_sheet'
+EXTRACT_FILE_KEYS = ('bom', 'routing', 'stock', 'forecast')
+
 
 class DataLoader:
     def __init__(self, excel_file=None, extract_files=None, config_overrides=None,
@@ -68,6 +77,9 @@ class DataLoader:
         self.forecast_periods: List[str] = []
         self.forecast_summary: Optional[dict] = None
         self.forecast_blocking: List[str] = []
+        # material -> {'name', 'values'} for every material the forecast file
+        # holds, also the ones the master does not plan.
+        self.forecast_file_rows: Dict[str, dict] = {}
         self.stock_levels: Dict[str, float] = {}
         self.stock: Dict[str, Dict[str, float]] = {}  # NEW: includes both qty and value
         self.safety_stock: Dict[str, SafetyStockConfig] = {}
@@ -1018,8 +1030,11 @@ class DataLoader:
         an inactive material is skipped and a later row for the same material
         replaces the earlier one.
         """
-        from modules.forecast_table import read_forecast_workbook
-        table = read_forecast_workbook(self.extract_files['forecast'])
+        from modules.forecast_table import label_name, read_forecast_workbook
+        # A sheet the planner chose at upload travels with the file paths, so
+        # every rebuild of the session reads the same sheet again.
+        chosen_sheet = self.extract_files.get(FORECAST_SHEET_KEY) or None
+        table = read_forecast_workbook(self.extract_files['forecast'], sheet=chosen_sheet)
         period_columns = table.period_columns
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
@@ -1050,7 +1065,9 @@ class DataLoader:
         summary = self._record_forecast_summary(
             table.sheet, table.header_row, table.material_header, table.periods,
             [(row.code, row.values) for row in table.rows],
-            totals_skipped=table.totals_skipped, unreadable_cells=table.unreadable_cells)
+            totals_skipped=table.totals_skipped, unreadable_cells=table.unreadable_cells,
+            sheet_chosen=chosen_sheet is not None,
+            names={row.code: label_name(row.label) for row in table.rows})
         if self.materials and not summary['with_volume']:
             examples = ', '.join(f"'{row.code}'" for row in table.rows[:3])
             problem = (f"Geen enkel materiaal uit het forecastbestand is bekend en actief in de "
@@ -1064,16 +1081,22 @@ class DataLoader:
             self._warn_load('Forecast', warning)
 
     def _record_forecast_summary(self, sheet, header_row, material_column, periods, read_rows,
-                                 totals_skipped=0, unreadable_cells=0) -> dict:
+                                 totals_skipped=0, unreadable_cells=0, sheet_chosen=False,
+                                 names=None) -> dict:
         """Summarise what the forecast reader took in, for the planner.
 
         `read_rows` are the (material, values) pairs in file order, before the
         master decided what is planned. Counts are per distinct material; a
         material that occurs twice counts with its last row, as it is loaded.
+        `names` gives the name the file itself carries per material, if any.
         """
         last = {}
         for code, values in read_rows:
             last[code] = values
+        # Every material the file holds, planned or not: what the upload check
+        # shows the planner before a session exists.
+        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''), 'values': values}
+                                   for code, values in last.items()}
         unknown = [c for c in last if c not in self.materials]
         inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
         planned = [c for c in last if c in self.materials and self.materials[c].is_active]
@@ -1096,6 +1119,8 @@ class DataLoader:
             'volume_unplanned': sum(volume[c] for c in unknown + inactive),
             'totals_skipped': totals_skipped,
             'unreadable_cells': unreadable_cells,
+            # True when the planner named the sheet instead of the reader finding it.
+            'sheet_chosen': bool(sheet_chosen),
         }
         from modules.forecast_table import summary_text
         self.forecast_summary['text'] = summary_text(self.forecast_summary)
