@@ -18,7 +18,7 @@ opgeslagen.
 | Onderdeel | Inhoud |
 |---|---|
 | Plan | In welke maand het plan begint en tot wanneer het loopt. De planningsmaand is hier aan te passen. Erbij staat waar de maand vandaan komt: zelf ingevuld, al ingevuld op de pagina, of het voorstel uit de masterdata. Ook het bereik van het forecastbestand staat erbij. |
-| Forecast | Blad, kopregel en materiaalkolom; aantal materialen en maanden; som van alle volumes; hoeveel materialen gepland worden. Per planningsmaand de som in het bestand en het deel dat gepland wordt. De materialen die niet gepland worden (niet in de masterdata of inactief) met hun volume. |
+| Forecast | Blad, kopregel en materiaalkolom; aantal materialen en maanden; som van alle volumes; hoeveel materialen gepland worden; welke kolommen van het blad het plan leest. Daaronder het forecastbestand zelf, met de lezing erover getekend (zie hierna). Per planningsmaand de som in het bestand en het deel dat gepland wordt. De materialen die niet gepland worden (niet in de masterdata of inactief) met hun volume. |
 | Overige bestanden | Bestandsnaam en aantal regels van BOM, routing en stock; de masterdata waartegen gelezen is. |
 | Meldingen | Elke laadwaarschuwing; verwijzingen naar materialen die niet actief in de masterdata staan; een gelijknamig bestand van een andere instantie dat door deze upload wordt vervangen. |
 | Weigeringen | Waarom de set niet kan worden opgeslagen. De knop Akkoord is dan uitgeschakeld. |
@@ -37,6 +37,31 @@ de tabel per planningsmaand welke kolom werkelijk gelezen wordt.
 
 Annuleren of Escape sluit de pop-up. Er is dan niets gewijzigd en de gekozen
 bestanden staan nog klaar.
+
+## Het forecastbestand zelf, met de lezing erover
+
+De pop-up toont het blad zoals het in Excel staat: kolomletters, rijnummers en
+de waarden van de cellen. Daaroverheen staat wat het programma ervan maakt.
+
+| Waar | Wat het betekent |
+|---|---|
+| Tweede kopregel boven de kolommen | Per kolom wat ze is: `materiaal`, of de maand die ze bevat. Een `▸` betekent dat het plan die kolom leest; leest een planningsmaand een andere maand (de instelling "forecast op kalendermaand" staat uit), dan staat die planningsmaand achter de `▸`. `(dubbel)`: dezelfde maand staat verderop nog eens, en per regel telt de laatste kolom met een getal. Een kolom zonder tekst wordt niet gelezen en is gedimd. |
+| Kolom "gelezen als" | Per rij wat ermee gebeurt: `kopregel`, `gepland`, `niet in masterdata`, `inactief`, `dubbel` (hetzelfde materiaal staat verderop nog eens; die regel telt), `totaalregel` (overgeslagen), `geen materiaal` (volumes zonder materiaalnummer: niet gelezen), `kopregel herhaald`, `andere tabel` of `niet gelezen`. Rijen boven de kopregel worden niet gelezen. |
+| Kleur | Groen: gaat het plan in; de cellen die het plan leest zijn feller. Rood: niet in de masterdata, of volumes zonder materiaal. Amber: inactief. Doorgestreept: overgeslagen. Een cel met een rode rand bevat geen getal of een formule zonder opgeslagen uitkomst en is als leeg gelezen; een amberkleurige rand is een negatief getal. |
+| Onderste regel | Onder elke kolom die het plan leest de som van de geplande materialen: de forecast van die planningsmaand, zoals de controle hem berekende. |
+| Muis op een cel | Een zin over die cel, bijvoorbeeld "Cel O9: 26,25. Materiaal ... Kolom O: oktober 2026 → planningsmaand oktober 2026. Gaat het plan in." |
+| Tabs onder het blad | De andere bladen van het werkboek, zoals ze zijn. Bevat zo'n blad een forecasttabel, dan kan het met "Lees dit blad als forecast" gelezen worden in plaats van het huidige (dezelfde keuze als de keuzelijst erboven). |
+
+Het programma beslist hier niets opnieuw. De lezer legt bij het lezen zelf vast
+waarvoor hij elke rij en cel nam (`ForecastTable.row_roles` en `cell_marks`), en
+of een materiaal gepland wordt volgt uit dezelfde test als de lijst van wat niet
+gepland wordt. De weergave hoort niet bij de vingerafdruk: ze volgt uit de
+inhoud van de bestanden, de masterdata en de planningsmaanden, en die zitten er
+al in. Een blad wordt getoond tot rij 500 en kolom CB; staat er meer, dan zegt de
+pop-up dat (de lezing gaat over het hele blad).
+
+Wordt het werkboek geweigerd, dan toont de pop-up de bladen zonder lezing,
+naast de reden, zodat de planner ziet waarom en het blad kan kiezen.
 
 ## Hoe het werkt
 

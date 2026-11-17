@@ -455,6 +455,66 @@
         .uc-missing { color: #fca5a5; }
         .uc-input { background: #1e293b; border: 1px solid #475569; border-radius: 6px; color: #e2e8f0;
             padding: 3px 8px; font-size: 13px; }
+        /* The forecast sheet as in Excel, with the reading over it. Sticky cells
+           need an opaque background, or what scrolls under them shows through. */
+        .uc-legend { margin-top: 6px; }
+        .uc-chip { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px; margin: 2px 6px 2px 0;
+            color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.25); }
+        .uc-k-planned { background: rgba(34, 197, 94, 0.28); }
+        .uc-k-unknown { background: rgba(239, 68, 68, 0.22); }
+        .uc-k-inactive { background: rgba(234, 179, 8, 0.22); }
+        .uc-k-skip { color: #94a3b8; text-decoration: line-through; }
+        .uc-k-header { background: rgba(148, 163, 184, 0.28); font-weight: 600; }
+        .uc-k-plan { color: #bbf7d0; }
+        .uc-k-bad { box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.85); }
+        .uc-sheet-wrap { overflow: auto; max-height: 48vh; margin-top: 6px; border: 1px solid rgba(148, 163, 184, 0.25);
+            border-radius: 6px 6px 0 0; background: #0f172a; }
+        .uc-grid { border-collapse: separate; border-spacing: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+        .uc-grid th, .uc-grid td { padding: 1px 6px; border-right: 1px solid rgba(148, 163, 184, 0.12);
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12); white-space: nowrap; max-width: 280px;
+            overflow: hidden; text-overflow: ellipsis; text-align: right; color: #cbd5e1; }
+        .uc-grid td.uc-txt { text-align: left; }
+        .uc-grid thead th { position: sticky; top: 0; z-index: 2; background: #1e293b !important; color: #94a3b8;
+            font-weight: 600; text-align: center; height: 20px; box-sizing: border-box; }
+        .uc-grid thead tr.uc-g-meaning th { top: 20px; font-weight: 500; font-size: 10px; }
+        .uc-grid thead th.uc-c-plan { color: #bbf7d0; }
+        .uc-grid thead th.uc-c-unread { color: #475569; }
+        .uc-grid tfoot td { position: sticky; bottom: 0; z-index: 2; background: #1e293b !important; color: #bbf7d0;
+            font-weight: 600; }
+        .uc-grid .uc-g-rownum { position: sticky; left: 0; z-index: 1; background: #1e293b !important; color: #64748b;
+            text-align: right; min-width: 34px; max-width: 34px; box-sizing: border-box;
+            text-decoration: none !important; }
+        .uc-grid .uc-g-role { position: sticky; left: 34px; z-index: 1; background: #0f172a !important; color: #94a3b8;
+            text-align: left; font-size: 10px; min-width: 112px; max-width: 112px; box-sizing: border-box;
+            text-decoration: none !important; }
+        .uc-grid thead .uc-g-rownum, .uc-grid thead .uc-g-role,
+        .uc-grid tfoot .uc-g-rownum, .uc-grid tfoot .uc-g-role { z-index: 3; }
+        .uc-grid td.uc-c-material { text-align: left; font-weight: 600; color: #e2e8f0; }
+        .uc-grid td.uc-c-unread { opacity: 0.4; }
+        .uc-grid tr.uc-r-header td { background: rgba(148, 163, 184, 0.24); color: #f1f5f9; font-weight: 600; }
+        .uc-grid tr.uc-r-planned td { background: rgba(34, 197, 94, 0.07); }
+        .uc-grid tr.uc-r-planned td.uc-c-plan { background: rgba(34, 197, 94, 0.26); color: #f0fdf4; }
+        .uc-grid tr.uc-r-planned td.uc-g-role { color: #86efac; }
+        .uc-grid tr.uc-r-unknown td { background: rgba(239, 68, 68, 0.13); }
+        .uc-grid tr.uc-r-unknown td.uc-g-role, .uc-grid tr.uc-r-orphan td.uc-g-role { color: #fca5a5; }
+        .uc-grid tr.uc-r-inactive td { background: rgba(234, 179, 8, 0.13); }
+        .uc-grid tr.uc-r-inactive td.uc-g-role { color: #fde68a; }
+        .uc-grid tr.uc-r-orphan td { background: rgba(239, 68, 68, 0.22); }
+        .uc-grid tr.uc-r-skip td, .uc-grid tr.uc-r-above td { color: #64748b; }
+        .uc-grid tr.uc-r-skip td { text-decoration: line-through; }
+        .uc-grid tr.uc-r-hidden td.uc-g-rownum { font-style: italic; }
+        .uc-grid td.uc-m-bad { box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.85); }
+        .uc-grid td.uc-m-negative { box-shadow: inset 0 0 0 2px rgba(234, 179, 8, 0.85); }
+        .uc-grid td.uc-v-error { color: #fca5a5; }
+        .uc-grid tbody tr:hover td { filter: brightness(1.3); }
+        .uc-cell-info { min-height: 18px; margin-top: 4px; color: #cbd5e1; }
+        .uc-tabs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+        .uc-tab { font-size: 11px; padding: 2px 10px; border: 1px solid rgba(148, 163, 184, 0.3); border-top: none;
+            border-radius: 0 0 6px 6px; background: #1e293b; color: #94a3b8; cursor: pointer; }
+        .uc-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
+        .uc-tab-read { margin-left: 10px; font-size: 11px; padding: 2px 10px; border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.45); background: #334155; color: #e2e8f0; cursor: pointer; }
+        .uc-tab-read:disabled { opacity: 0.5; cursor: default; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(99,102,241,0.25);
@@ -2031,7 +2091,7 @@
          approves. No click-outside-to-close: this is a decision, and a stray
          click must not look like one. -->
     <div id="uploadCheckModal" style="display:none;position:fixed;inset:0;z-index:9250;background:rgba(2,6,23,0.82);align-items:center;justify-content:center;padding:24px">
-        <div id="uploadCheckDialog" class="card rounded-xl" role="dialog" aria-modal="true" aria-labelledby="uploadCheckTitle" tabindex="-1" style="width:min(1100px,96vw);max-height:90vh;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden;outline:none">
+        <div id="uploadCheckDialog" class="card rounded-xl" role="dialog" aria-modal="true" aria-labelledby="uploadCheckTitle" tabindex="-1" style="width:min(1500px,97vw);max-height:95vh;display:flex;flex-direction:column;padding:16px 18px;overflow:hidden;outline:none">
             <div class="flex items-center justify-between mb-1">
                 <h3 id="uploadCheckTitle" class="font-semibold text-base">Controle van de upload</h3>
                 <button type="button" id="uploadCheckCancel" onclick="cancelUploadCheck()" class="px-3 py-1 text-sm bg-slate-600 hover:bg-slate-700 text-white rounded" title="Sluiten zonder iets op te slaan (Esc)">&#10005; Annuleren</button>
@@ -16926,6 +16986,7 @@ const uploadCheck = {
     unsettled: '',       // the id of a commit that went out and of which it is not known what became of it
     error: '',
     onAccepted: null,
+    viewSheet: '',       // the sheet of the forecast workbook the planner is looking at ('' = the one read)
     // How long the page waits for an answer before it stops waiting. Far more
     // than a healthy server needs; a silent one must not hold the pop-up.
     uploadDeadlineMs: 10 * 60 * 1000,   // reading four workbooks
@@ -17004,7 +17065,7 @@ async function startUploadCheck(input, onAccepted) {
     uploadCheck.generation += 1;
     uploadCheck.revision += 1;
     Object.assign(uploadCheck, { open: false, input, onAccepted, check: null, busy: true,
-                                 acknowledged: false, unsettled: '', error: '' });
+                                 acknowledged: false, unsettled: '', error: '', viewSheet: '' });
     const generation = uploadCheck.generation;
     setBusy(true, 'Bestanden controleren...');
     status('Bestanden controleren...');
@@ -17535,6 +17596,340 @@ function _ucNotPlanned(forecast) {
     return html + '</details>';
 }
 
+// ----- The forecast workbook as it is in Excel, with the reading over it -----
+// The server sends every sheet (check.view.grids) and, for the sheet the
+// forecast was read from, what the reader took every column, row and cell for
+// (check.view.reading). Nothing here decides anything anew: it draws that.
+
+const _UC_SHORT_MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+function _ucShortMonth(period) {
+    const match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+    return match ? `${_UC_SHORT_MONTHS[Number(match[2]) - 1] || match[2]} ${match[1].slice(2)}` : String(period || '');
+}
+
+// 'A' for column 0, 'AA' for column 26: as Excel names them.
+function _ucColumnName(col) {
+    let name = '';
+    for (let n = Number(col) + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+        name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+    }
+    return name;
+}
+
+// A cell's value as Excel shows it, near enough: numbers in Dutch notation.
+function _ucCellText(value, kind) {
+    if (kind === 'n') {
+        const number = Number(value);
+        return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 2 }) : String(value);
+    }
+    if (kind === 'b') return value ? 'WAAR' : 'ONWAAR';
+    return String(value);
+}
+
+// What the reader took a row for: [label in the row's first column, class of the row].
+const _UC_ROW_ROLES = {
+    header: ['kopregel', 'uc-r-header'],
+    planned: ['gepland', 'uc-r-planned'],
+    unknown: ['niet in masterdata', 'uc-r-unknown'],
+    inactive: ['inactief', 'uc-r-inactive'],
+    overridden: ['dubbel', 'uc-r-skip'],
+    total: ['totaalregel', 'uc-r-skip'],
+    orphan: ['geen materiaal', 'uc-r-orphan'],
+    header_repeat: ['kopregel herhaald', 'uc-r-skip'],
+    other_header: ['andere tabel', 'uc-r-orphan'],
+    no_material: ['niet gelezen', 'uc-r-skip'],
+};
+const _UC_MARK_CLASS = { unreadable: 'uc-m-bad', uncached: 'uc-m-bad', negative: 'uc-m-negative' };
+
+// The reading and a grid, indexed for drawing and for describing a cell. Kept
+// on the objects themselves, not enumerable: a check is never sent back.
+function _ucIndexOf(reading) {
+    if (!reading) return null;
+    if (!reading._index) {
+        const index = { rows: new Map(), columns: new Map(), marks: new Map() };
+        (reading.rows || []).forEach(entry => index.rows.set(entry.row, entry));
+        (reading.columns || []).forEach(column => index.columns.set(column.col, column));
+        (reading.marks || []).forEach(([row, col, mark]) => index.marks.set(`${row}:${col}`, mark));
+        Object.defineProperty(reading, '_index', { value: index, enumerable: false });
+    }
+    return reading._index;
+}
+
+function _ucCellsOf(grid) {
+    if (!grid._cells) {
+        const cells = new Map((grid.rows || []).map(([row, list]) =>
+            [row, new Map(list.map(([col, value, kind]) => [col, [value, kind]]))]));
+        Object.defineProperty(grid, '_cells', { value: cells, enumerable: false });
+    }
+    return grid._cells;
+}
+
+// The reading belongs to this grid only when it was read from this sheet.
+function _ucReadingOf(check, grid) {
+    const reading = check.view && check.view.reading;
+    return reading && grid && reading.sheet === grid.name ? reading : null;
+}
+
+// The sheet on screen: the one the planner clicked, else the one that was
+// read, else the one chosen, else the first that holds a table, else the first.
+function _ucShownGrid(check) {
+    const grids = (check.view && check.view.grids) || [];
+    if (!grids.length) return null;
+    const reading = check.view.reading;
+    for (const name of [uploadCheck.viewSheet, reading && reading.sheet, check.forecast_sheet]) {
+        const grid = name ? grids.find(item => item.name === name) : null;
+        if (grid) return grid;
+    }
+    const withTable = (check.sheets || []).find(sheet => sheet.table);
+    return (withTable && grids.find(item => item.name === withTable.name)) || grids[0];
+}
+
+function _ucColumnSpan(cols) {
+    const sorted = cols.slice().sort((a, b) => a - b);
+    if (!sorted.length) return '';
+    const contiguous = sorted.every((col, i) => i === 0 || col === sorted[i - 1] + 1);
+    if (sorted.length === 1) return `kolom ${_ucColumnName(sorted[0])}`;
+    if (contiguous) return `kolom ${_ucColumnName(sorted[0])} t/m ${_ucColumnName(sorted[sorted.length - 1])}`;
+    return 'kolom ' + sorted.map(_ucColumnName).join(', ');
+}
+
+function _ucPlanPhrase(column) {
+    const plan = column.plan || [];
+    return plan.length ? ` → planningsmaand ${plan.map(_ucMonthName).join(', ')}.` : ', buiten het plan.';
+}
+
+// The second heading of a column: what the reader took it for.
+function _ucColumnMeaning(reading, index, col) {
+    if (col === reading.material_column) return 'materiaal';
+    const column = index.columns.get(col);
+    if (!column) return '';
+    const plan = column.plan || [];
+    let text = escapeHtml(_ucShortMonth(column.period));
+    if (plan.length) {
+        const own = plan.length === 1 && plan[0] === column.period;
+        text += own ? ' &#9656;' : ` &#9656; ${escapeHtml(plan.map(_ucShortMonth).join(', '))}`;
+    }
+    if (column.repeated) text += ' (dubbel)';
+    return text;
+}
+
+// Under the columns the plan reads: the planned total of that planning month,
+// as the check computed it (not added up again here).
+function _ucGridFooter(check, index, lastCol) {
+    const bySource = new Map();
+    ((check.forecast && check.forecast.months) || []).forEach(month => {
+        if (!bySource.has(month.source)) bySource.set(month.source, month);
+    });
+    let html = '<tfoot><tr><td class="uc-g-rownum"></td><td class="uc-g-role">gepland (som)</td>';
+    for (let col = 0; col < lastCol; col++) {
+        const column = index.columns.get(col);
+        const month = column && !column.repeated && (column.plan || []).length ? bySource.get(column.period) : null;
+        html += `<td class="${month ? 'uc-c-plan' : ''}" data-c="${col}">${month && month.in_file ? _ucNum(month.total_planned) : ''}</td>`;
+    }
+    return html + '</tr></tfoot>';
+}
+
+function _ucGridHtml(check, grid) {
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const cells = _ucCellsOf(grid);
+    let lastCol = grid.last_col || 0;
+    let lastRow = grid.last_row || 0;
+    if (reading) {
+        lastCol = Math.max(lastCol, reading.material_column + 1, ...(reading.columns || []).map(column => column.col + 1));
+        lastRow = Math.max(lastRow, reading.header_row);
+    }
+    const classes = [];
+    for (let col = 0; col < lastCol; col++) {
+        if (!reading) classes.push('');
+        else if (col === reading.material_column) classes.push('uc-c-material');
+        else if (!index.columns.has(col)) classes.push('uc-c-unread');
+        else classes.push((index.columns.get(col).plan || []).length ? 'uc-c-plan' : 'uc-c-month');
+    }
+    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}"><thead><tr><th class="uc-g-rownum"></th>`;
+    if (reading) html += '<th class="uc-g-role">gelezen als</th>';
+    for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    html += '</tr>';
+    if (reading) {
+        html += '<tr class="uc-g-meaning"><th class="uc-g-rownum"></th><th class="uc-g-role"></th>';
+        for (let col = 0; col < lastCol; col++) {
+            html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnMeaning(reading, index, col)}</th>`;
+        }
+        html += '</tr>';
+    }
+    html += '</thead><tbody>';
+    const hiddenRows = new Set(grid.hidden_rows || []);
+    for (let row = 1; row <= lastRow; row++) {
+        const entry = index ? index.rows.get(row) : null;
+        let [label, rowClass] = (entry && _UC_ROW_ROLES[entry.role]) || ['', ''];
+        if (!entry && reading && row < reading.header_row) rowClass = 'uc-r-above';
+        if (hiddenRows.has(row)) rowClass += ' uc-r-hidden';
+        const line = cells.get(row);
+        html += `<tr data-r="${row}" class="${rowClass}"><td class="uc-g-rownum">${row}</td>`;
+        if (reading) html += `<td class="uc-g-role">${escapeHtml(label)}</td>`;
+        for (let col = 0; col < lastCol; col++) {
+            const cell = line ? line.get(col) : null;
+            let cls = classes[col];
+            const mark = index ? _UC_MARK_CLASS[index.marks.get(`${row}:${col}`)] : '';
+            if (mark) cls += ` ${mark}`;
+            if (cell && cell[1] === 's') cls += ' uc-txt';
+            if (cell && cell[1] === 'e') cls += ' uc-v-error';
+            html += `<td class="${cls}" data-c="${col}">${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : ''}</td>`;
+        }
+        html += '</tr>';
+    }
+    html += '</tbody>';
+    if (reading && check.forecast) html += _ucGridFooter(check, index, lastCol);
+    return html + '</table>';
+}
+
+// What one cell of the sheet on screen was taken for, in words.
+function _ucDescribeCell(check, grid, row, col, inFooter) {
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const column = index ? index.columns.get(col) : null;
+    const name = _ucColumnName(col);
+    if (inFooter) {
+        return column && (column.plan || []).length
+            ? `De som van de geplande materialen in kolom ${name}: de forecast van planningsmaand ${(column.plan || []).map(_ucMonthName).join(', ')}.`
+            : '';
+    }
+    if (!row) {
+        if (!reading) return `Kolom ${name}.`;
+        if (col === reading.material_column) return `Kolom ${name}: het materiaal ('${reading.material_header}').`;
+        if (!column) return `Kolom ${name} wordt niet gelezen.`;
+        return `Kolom ${name}: ${_ucMonthName(column.period)}${_ucPlanPhrase(column)}`
+            + (column.repeated ? ' Dezelfde maand staat verder naar rechts nog eens; per regel telt de laatste kolom met een getal.' : '');
+    }
+    const line = _ucCellsOf(grid).get(row);
+    const cell = line ? line.get(col) : null;
+    const parts = [`Cel ${name}${row}: ${cell ? '“' + _ucCellText(cell[0], cell[1]) + '”' : 'leeg'}.`];
+    if (!reading) {
+        parts.push('Dit blad is niet als forecast gelezen.');
+        return parts.join(' ');
+    }
+    if (row === reading.header_row) {
+        parts.push(col === reading.material_column ? 'Kopregel: de titel van de materiaalkolom.'
+            : (column ? `Kopregel: ${_ucMonthName(column.period)}.` : 'Kopregel; deze kolom wordt niet gelezen.'));
+        return parts.join(' ');
+    }
+    const entry = index.rows.get(row);
+    if (!entry) {
+        parts.push(row < reading.header_row ? 'Boven de kopregel: niet gelezen.' : 'Lege rij.');
+        return parts.join(' ');
+    }
+    const fate = {
+        planned: 'Gaat het plan in.',
+        unknown: 'Niet in de masterdata: wordt niet gepland.',
+        inactive: 'Inactief in de masterdata: wordt niet gepland.',
+        overridden: `Dit materiaal staat ook in rij ${entry.by}; die regel telt.`,
+    }[entry.role];
+    if (fate) {
+        parts.push(`Materiaal ${entry.code}${entry.name ? ' ' + entry.name : ''}.`);
+        if (col !== reading.material_column) {
+            if (!column) {
+                parts.push('Deze kolom wordt niet gelezen.');
+            } else {
+                parts.push(`Kolom ${name}: ${_ucMonthName(column.period)}${_ucPlanPhrase(column)}`);
+                const mark = index.marks.get(`${row}:${col}`);
+                if (mark === 'unreadable') parts.push('Geen getal: als leeg gelezen.');
+                if (mark === 'uncached') parts.push('Formule zonder opgeslagen uitkomst: als leeg gelezen.');
+                if (mark === 'negative') parts.push('Negatief: zo ingelezen.');
+            }
+        }
+        parts.push(fate);
+        return parts.join(' ');
+    }
+    parts.push({
+        total: 'Totaalregel: overgeslagen.',
+        orphan: 'Volumes zonder materiaalnummer: niet gelezen.',
+        header_repeat: 'De kopregel nog eens: overgeslagen.',
+        other_header: 'De kopregel van een andere tabel.',
+    }[entry.role] || 'Geen materiaal en geen volumes: niet gelezen.');
+    return parts.join(' ');
+}
+
+// Hovering a cell says how it was read (the grid's onmouseover).
+function uploadCheckCellInfo(event) {
+    const info = document.getElementById('uploadCheckCellInfo');
+    const target = event && event.target && event.target.closest ? event.target.closest('[data-c]') : null;
+    if (!info || !target || !uploadCheck.check) return;
+    const grid = _ucShownGrid(uploadCheck.check);
+    if (!grid) return;
+    const tr = target.parentElement;
+    const row = tr && tr.dataset && tr.dataset.r ? Number(tr.dataset.r) : 0;
+    info.textContent = _ucDescribeCell(uploadCheck.check, grid, row, Number(target.dataset.c), !!target.closest('tfoot'));
+}
+
+function _ucLegendHtml(reading) {
+    if (!reading) return '';
+    return '<div class="uc-legend" id="uploadCheckLegend">'
+        + '<span class="uc-chip uc-k-planned">gepland</span>'
+        + '<span class="uc-chip uc-k-unknown">niet in de masterdata</span>'
+        + '<span class="uc-chip uc-k-inactive">inactief</span>'
+        + '<span class="uc-chip uc-k-skip">overgeslagen of niet gelezen</span>'
+        + '<span class="uc-chip uc-k-header">kopregel</span>'
+        + '<span class="uc-chip uc-k-plan">&#9656; kolom die het plan leest</span>'
+        + '<span class="uc-chip uc-k-bad">cel zonder getal</span></div>';
+}
+
+// The sheets as tabs, as in Excel. A sheet that holds a table but was not read
+// can be read instead, the same choice as the selector above.
+function _ucTabsHtml(check, shown) {
+    const grids = (check.view && check.view.grids) || [];
+    const reading = check.view && check.view.reading;
+    let html = '<div class="uc-tabs" id="uploadCheckTabs">';
+    grids.forEach(grid => {
+        const read = reading && reading.sheet === grid.name;
+        const note = read ? ' · gelezen' : (grid.hidden ? ' · verborgen' : '');
+        html += `<button type="button" class="uc-tab${grid === shown ? ' uc-tab-on' : ''}" data-sheet="${escapeHtml(grid.name)}" `
+            + `onclick="uploadCheckShowSheet(this.dataset.sheet)">${escapeHtml(grid.name + note)}</button>`;
+    });
+    const option = shown ? (check.sheets || []).find(sheet => sheet.name === shown.name) : null;
+    if (option && option.table && !(reading && reading.sheet === shown.name)) {
+        html += `<button type="button" class="uc-tab-read" id="uploadCheckReadSheet" data-sheet="${escapeHtml(shown.name)}" `
+            + `onclick="uploadCheckSheetChanged(this.dataset.sheet)"${_uploadCheckFrozen()}>Lees dit blad als forecast</button>`;
+    }
+    return html + '</div>';
+}
+
+function _ucSheetViewHtml(check) {
+    const shown = _ucShownGrid(check);
+    if (!shown) return '';
+    const reading = _ucReadingOf(check, shown);
+    let html = _ucLegendHtml(reading);
+    html += `<div class="uc-sheet-wrap" id="uploadCheckSheetWrap" onmouseover="uploadCheckCellInfo(event)">${_ucGridHtml(check, shown)}</div>`;
+    if (shown.cut_rows || shown.cut_cols) {
+        html += '<div class="uc-note">Het blad is groter dan hier getoond; de lezing gaat over het hele blad.</div>';
+    }
+    html += `<div class="uc-note uc-cell-info" id="uploadCheckCellInfo">${reading
+        ? 'Ga met de muis over een cel om te zien hoe ze gelezen wordt.'
+        : 'Dit blad is niet als forecast gelezen.'}</div>`;
+    return html + _ucTabsHtml(check, shown);
+}
+
+// Another sheet looked at: only the sheet view is drawn again.
+function uploadCheckShowSheet(name) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.viewSheet = String(name || '');
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// Which columns of the sheet the plan reads, in one line.
+function _ucPlanColumnsLine(check) {
+    const reading = check.view && check.view.reading;
+    const periods = (check.planning && check.planning.periods) || [];
+    if (!reading || !periods.length) return '';
+    const cols = (reading.columns || []).filter(column => (column.plan || []).length).map(column => column.col);
+    if (!cols.length) {
+        return '<div class="uc-warning" id="uploadCheckPlanColumns">Geen enkele kolom van het blad valt in het plan.</div>';
+    }
+    return `<div class="uc-note" id="uploadCheckPlanColumns">Het plan (${escapeHtml(_ucMonthName(periods[0]))} t/m `
+        + `${escapeHtml(_ucMonthName(periods[periods.length - 1]))}) leest ${escapeHtml(_ucColumnSpan(cols))} van het blad (&#9656;).</div>`;
+}
+
 function _ucForecastSection(check) {
     const file = (check.files || []).find(item => item.role === 'forecast');
     const forecast = check.forecast;
@@ -17554,6 +17949,9 @@ function _ucForecastSection(check) {
         html += '<div class="uc-note">Er is geen forecast ingelezen.</div>';
     }
     html += _ucSheetChoice(check);
+    html += _ucPlanColumnsLine(check);
+    // The workbook itself, with the reading drawn over it.
+    html += `<div id="uploadCheckSheetView">${_ucSheetViewHtml(check)}</div>`;
     if (forecast) html += _ucMonthTable(check) + _ucNotPlanned(forecast);
     return html + '</div>';
 }

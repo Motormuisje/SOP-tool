@@ -1421,3 +1421,218 @@ def test_the_banner_of_an_instance_without_results_shows_the_summary_kept_with_i
     expect(stats).to_have_text(
         "274 materials | 336 BOM | 24 machines | forecast: 99 materialen, 2025-10 t/m 2028-09")
     assert stats.get_attribute("title") == SUMMARY_TEXT
+
+
+# ---------------------------------------------------------------------------
+# The forecast sheet as it is in Excel, with the reading drawn over it
+# ---------------------------------------------------------------------------
+
+def _sheet(name, rows, last_row, last_col):
+    return {"name": name, "hidden": False, "rows": rows, "last_row": last_row, "last_col": last_col,
+            "cut_rows": False, "cut_cols": False, "hidden_rows": [], "hidden_cols": []}
+
+
+BLAD1 = _sheet("Blad1", [
+    [1, [[0, "Forecast export", "s"]]],
+    [3, [[1, "Product Number Name", "s"], [2, "2026/M8", "s"], [3, "2026/M9", "s"],
+         [4, "2026/M10", "s"], [5, "2026/M11", "s"], [6, "2026/M12", "s"]]],
+    [4, [[1, "M-0001 - Materiaal A", "s"], [2, 1100, "n"], [3, 1200, "n"], [4, 1250, "n"],
+         [5, 1300.5, "n"], [6, 1400, "n"]]],
+    [5, [[1, "M-0003 - Materiaal C", "s"], [2, 10, "n"], [3, "veel", "s"], [4, 12, "n"],
+         [5, 13, "n"], [6, 14, "n"]]],
+    [6, [[1, "M-0002 - Materiaal B", "s"], [2, 1, "n"], [3, 2, "n"], [4, 3, "n"], [5, 4, "n"],
+         [6, 5, "n"]]],
+    [7, [[1, "Totaal", "s"], [2, 1111, "n"], [3, 1202, "n"], [4, 1265, "n"], [5, 1317.5, "n"],
+         [6, 1419, "n"]]],
+], 7, 7)
+
+READING = {
+    "sheet": "Blad1", "header_row": 3, "material_column": 1, "material_header": "Product Number Name",
+    "columns": [{"col": 2, "period": "2026-08", "plan": [], "repeated": False},
+                {"col": 3, "period": "2026-09", "plan": [], "repeated": False},
+                {"col": 4, "period": "2026-10", "plan": ["2026-10"], "repeated": False},
+                {"col": 5, "period": "2026-11", "plan": ["2026-11"], "repeated": False},
+                {"col": 6, "period": "2026-12", "plan": ["2026-12"], "repeated": False}],
+    "rows": [{"row": 3, "role": "header"},
+             {"row": 4, "role": "planned", "code": "M-0001", "name": "Materiaal A"},
+             {"row": 5, "role": "unknown", "code": "M-0003", "name": "Materiaal C"},
+             {"row": 6, "role": "inactive", "code": "M-0002", "name": "Materiaal B"},
+             {"row": 7, "role": "total"}],
+    "marks": [[5, 3, "unreadable"]],
+}
+
+VIEW = {"grids": [BLAD1], "reading": READING}
+
+
+def grid_row(page, row):
+    return page.locator(f"#uploadCheckGrid tbody tr[data-r='{row}']")
+
+
+def grid_cell(page, row, col):
+    return grid_row(page, row).locator(f"td[data-c='{col}']")
+
+
+def test_the_forecast_sheet_is_shown_with_what_every_row_and_column_was_taken_for(browser_page):
+    page = browser_page
+    open_check(page, [(200, {"preview": check(view=VIEW)})], month="2026-10")
+
+    expect(page.locator("#uploadCheckGrid")).to_be_visible()
+    letters = page.locator("#uploadCheckGrid thead tr").nth(0).locator("th[data-c]")
+    expect(letters).to_have_text(["A", "B", "C", "D", "E", "F", "G"])
+    meaning = page.locator("#uploadCheckGrid thead tr.uc-g-meaning th[data-c]")
+    expect(meaning).to_have_text(["", "materiaal", "aug 26", "sep 26", "okt 26 ▸", "nov 26 ▸",
+                                  "dec 26 ▸"])
+    roles = {3: "kopregel", 4: "gepland", 5: "niet in masterdata", 6: "inactief", 7: "totaalregel"}
+    for row, label in roles.items():
+        expect(grid_row(page, row).locator("td.uc-g-role")).to_have_text(label)
+    expect(grid_row(page, 1).locator("td.uc-g-role")).to_have_text("")
+    expect(grid_row(page, 1)).to_have_class(re.compile("uc-r-above"))
+    expect(grid_row(page, 4)).to_have_class(re.compile("uc-r-planned"))
+    expect(grid_row(page, 7)).to_have_class(re.compile("uc-r-skip"))
+    # A value as Excel shows it, and where it stands in the reading.
+    expect(grid_cell(page, 4, 5)).to_have_text("1.300,5")
+    expect(grid_cell(page, 4, 4)).to_have_class(re.compile("uc-c-plan"))
+    expect(grid_cell(page, 4, 2)).to_have_class(re.compile("uc-c-month"))
+    expect(grid_cell(page, 4, 0)).to_have_class(re.compile("uc-c-unread"))
+    expect(grid_cell(page, 5, 3)).to_have_class(re.compile("uc-m-bad"))
+    # Under the columns the plan reads: the planned total of that planning month.
+    footer = page.locator("#uploadCheckGrid tfoot td[data-c]")
+    expect(footer).to_have_text(["", "", "", "", "20.900", "19.400", "14.900"])
+    expect(page.locator("#uploadCheckPlanColumns")).to_have_text(
+        "Het plan (oktober 2026 t/m december 2026) leest kolom E t/m G van het blad (▸).")
+    expect(page.locator("#uploadCheckLegend")).to_be_visible()
+    expect(page.locator("#uploadCheckTabs .uc-tab")).to_have_text(["Blad1 · gelezen"])
+    expect(page.locator("#uploadCheckReadSheet")).to_have_count(0)
+    assert page.js_errors == []
+
+
+def test_hovering_a_cell_says_how_it_was_read(browser_page):
+    page = browser_page
+    open_check(page, [(200, {"preview": check(view=VIEW)})], month="2026-10")
+    info = page.locator("#uploadCheckCellInfo")
+    expect(info).to_have_text("Ga met de muis over een cel om te zien hoe ze gelezen wordt.")
+
+    grid_cell(page, 4, 4).hover()
+    expect(info).to_have_text(
+        "Cel E4: “1.250”. Materiaal M-0001 Materiaal A. Kolom E: oktober 2026 → "
+        "planningsmaand oktober 2026. Gaat het plan in.")
+
+    grid_cell(page, 5, 3).hover()
+    expect(info).to_have_text(
+        "Cel D5: “veel”. Materiaal M-0003 Materiaal C. Kolom D: september 2026, buiten het "
+        "plan. Geen getal: als leeg gelezen. Niet in de masterdata: wordt niet gepland.")
+
+    grid_cell(page, 6, 1).hover()
+    expect(info).to_have_text(
+        "Cel B6: “M-0002 - Materiaal B”. Materiaal M-0002 Materiaal B. "
+        "Inactief in de masterdata: wordt niet gepland.")
+
+    grid_cell(page, 7, 6).hover()
+    expect(info).to_have_text("Cel G7: “1.419”. Totaalregel: overgeslagen.")
+
+    grid_cell(page, 1, 0).hover()
+    expect(info).to_have_text("Cel A1: “Forecast export”. Boven de kopregel: niet gelezen.")
+
+    grid_cell(page, 3, 4).hover()
+    expect(info).to_have_text("Cel E3: “2026/M10”. Kopregel: oktober 2026.")
+
+    page.locator("#uploadCheckGrid thead tr").nth(0).locator("th[data-c='0']").hover()
+    expect(info).to_have_text("Kolom A wordt niet gelezen.")
+
+    page.locator("#uploadCheckGrid tfoot td[data-c='4']").hover()
+    expect(info).to_have_text(
+        "De som van de geplande materialen in kolom E: de forecast van planningsmaand oktober 2026.")
+    assert page.js_errors == []
+
+
+def test_reading_by_column_position_shows_the_planning_month_under_another_month(browser_page):
+    page = browser_page
+    shifted = copy.deepcopy(READING)
+    for column in shifted["columns"]:
+        column["plan"] = {"2026-11": ["2026-10"], "2026-12": ["2026-11"]}.get(column["period"], [])
+    open_check(page, [(200, {"preview": check(view={"grids": [BLAD1], "reading": shifted})})],
+               month="2026-10")
+
+    meaning = page.locator("#uploadCheckGrid thead tr.uc-g-meaning th[data-c]")
+    expect(meaning).to_have_text(["", "materiaal", "aug 26", "sep 26", "okt 26",
+                                  "nov 26 ▸ okt 26", "dec 26 ▸ nov 26"])
+    grid_cell(page, 4, 5).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_contain_text(
+        "Kolom F: november 2026 → planningsmaand oktober 2026.")
+
+
+def test_the_other_sheets_are_tabs_and_a_sheet_with_a_table_can_be_read_instead(browser_page):
+    page = browser_page
+    blad2 = _sheet("Blad2", [[1, [[0, "Product Number Name", "s"], [1, "2026/M10", "s"]]],
+                             [2, [[0, "M-0009 - Materiaal Z", "s"], [1, 5, "n"]]]], 2, 2)
+    sheets = CHECK["sheets"] + [{"name": "Blad2", "hidden": False, "table": True, "problem": "",
+                                 "materials": 1, "months": 1, "first_period": "2026-10",
+                                 "last_period": "2026-10"}]
+    upload = open_check(page, [(200, {"preview": check(sheets=sheets, view={"grids": [BLAD1, blad2],
+                                                                            "reading": READING})}),
+                               (200, {"preview": check()})], month="2026-10")
+    tabs = page.locator("#uploadCheckTabs .uc-tab")
+    expect(tabs).to_have_text(["Blad1 · gelezen", "Blad2"])
+
+    tabs.nth(1).click()
+
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-sheet", "Blad2")
+    expect(page.locator("#uploadCheckGrid td.uc-g-role")).to_have_count(0)     # not read: no reading drawn
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text("Dit blad is niet als forecast gelezen.")
+    expect(tabs.nth(1)).to_have_class(re.compile("uc-tab-on"))
+    assert len(upload.sent) == 1                                               # looking sends nothing
+
+    page.locator("#uploadCheckReadSheet").click()
+
+    expect(page.locator("#uploadCheckLead")).to_be_visible()
+    assert len(upload.sent) == 2 and upload.sent[1]["forecast_sheet"] == "Blad2"
+    assert page.js_errors == []
+
+
+def test_a_sheet_cannot_be_read_instead_while_the_outcome_of_a_commit_is_unknown(browser_page):
+    page = browser_page
+    blad2 = _sheet("Blad2", [[1, [[0, "Product Number Name", "s"]]]], 1, 1)
+    sheets = CHECK["sheets"] + [{"name": "Blad2", "hidden": False, "table": True, "problem": "",
+                                 "materials": 1, "months": 1, "first_period": "2026-10",
+                                 "last_period": "2026-10"}]
+    _commit_with_unknown_outcome(page, [NOT_STORED], check(
+        sheets=sheets, view={"grids": [BLAD1, blad2], "reading": READING}))
+
+    page.locator("#uploadCheckTabs .uc-tab").nth(1).click()
+
+    expect(page.locator("#uploadCheckReadSheet")).to_be_disabled()
+
+
+def test_a_workbook_the_reader_refused_is_shown_sheet_by_sheet(browser_page):
+    """Nothing could be read with certainty: the planner sees the sheets as they
+    are, next to the reason, and chooses."""
+    page = browser_page
+    blad2 = _sheet("Blad2", [[1, [[0, "Product Number Name", "s"], [1, "2026/M10", "s"]]]], 1, 2)
+    sheets = [{"name": "Blad1", "hidden": False, "table": True, "problem": "", "materials": 3,
+               "months": 5, "first_period": "2026-08", "last_period": "2026-12"},
+              {"name": "Blad2", "hidden": False, "table": True, "problem": "", "materials": 1,
+               "months": 1, "first_period": "2026-10", "last_period": "2026-10"}]
+    refused = check(accepted=False, refusals=["Forecast niet ingelezen. Meer dan één blad."],
+                    sheets=sheets, view={"grids": [BLAD1, blad2], "reading": None},
+                    planning=None, forecast=None)
+    refused["forecast_sheet"] = None
+    open_check(page, [(200, {"preview": refused})], month="2026-10")
+
+    expect(page.locator("[data-uc-refusal]")).to_contain_text("Meer dan één blad.")
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-sheet", "Blad1")
+    expect(page.locator("#uploadCheckGrid td.uc-g-role")).to_have_count(0)
+    expect(page.locator("#uploadCheckLegend")).to_have_count(0)
+    expect(page.locator("#uploadCheckTabs .uc-tab")).to_have_text(["Blad1", "Blad2"])
+    expect(page.locator("#uploadCheckReadSheet")).to_be_visible()
+    assert page.js_errors == []
+
+
+def test_a_check_without_a_view_shows_no_sheet(browser_page):
+    """An older server sends no view: the pop-up shows what it always showed."""
+    page = browser_page
+    open_check(page, [(200, {"preview": check()})], month="2026-10")
+
+    expect(page.locator("#uploadCheckLead")).to_be_visible()
+    expect(page.locator("#uploadCheckGrid")).to_have_count(0)
+    expect(page.locator("#uploadCheckPlanColumns")).to_have_count(0)
+    assert page.js_errors == []

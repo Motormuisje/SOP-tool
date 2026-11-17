@@ -1746,6 +1746,225 @@ def test_a_request_is_off_the_list_of_running_requests_whatever_its_cleanup_ran_
 
 
 # ---------------------------------------------------------------------------
+# The view of the forecast workbook: its cells, and how the reader took them
+# ---------------------------------------------------------------------------
+
+ROLE_ROWS = [
+    ['Overzicht forecast'],                                         # 1  above the header
+    [],                                                             # 2  empty
+    ['Product Number Name'] + MONTHS,                               # 3  the header
+    ['M1 - Parent', 90.0, 95.0, 100.0, 110.0, 120.0],               # 4  a material
+    [None, 1.0, 2.0, 3.0, 4.0, 5.0],                                # 5  volumes, no material, above the last material
+    ['M2 - Child', 1.0, 'veel', 'CELL_ERROR', -4.0, None],          # 6  a material with cells that are no number
+    ['Product Number Name'] + MONTHS,                               # 7  the header once more
+    [None, 'n.v.t.'],                                               # 8  neither a material nor a volume
+    ['Totaal', 91.0, 97.0, 103.0, 106.0, 125.0],                    # 9  a total by its label
+    [None, 91.0, 97.0, 103.0, 106.0, 125.0],                        # 10 a total: under the last material, no text
+]
+
+
+def _role_rows():
+    from modules.forecast_table import CellError
+
+    return [[CellError('#REF!') if value == 'CELL_ERROR' else value for value in row] for row in ROLE_ROWS]
+
+
+def test_the_reader_records_what_it_took_every_row_and_cell_for():
+    table = read_forecast_table([Sheet('Blad1', _role_rows())])
+
+    assert table.row_roles == {3: 'header', 4: 'material', 5: 'orphan', 6: 'material',
+                               7: 'header_repeat', 8: 'no_material', 9: 'total', 10: 'total'}
+    assert table.cell_marks == {(6, 2): 'unreadable', (6, 3): 'unreadable', (6, 4): 'negative'}
+    # What it records is what it read: the two material rows, nothing else.
+    assert [(row.code, row.excel_row) for row in table.rows] == [('M1', 4), ('M2', 6)]
+
+
+def test_a_blank_volume_cell_that_holds_a_formula_is_marked():
+    rows = [['Product Number Name'] + MONTHS, ['M1 - Parent', 90.0, None, 100.0, 110.0, 120.0]]
+
+    table = read_forecast_table([Sheet('Blad1', rows)], formula_cells=lambda name: {(1, 2)})
+
+    assert table.cell_marks == {(2, 2): 'uncached'}
+
+
+def test_a_row_of_other_months_further_down_is_the_header_of_another_table():
+    rows = [['Product Number Name'] + MONTHS, ['M1 - Parent', 90.0, 95.0, 100.0, 110.0, 120.0],
+            [None, '2027/M01', '2027/M02', '2027/M03']]
+
+    table = read_forecast_table([Sheet('Blad1', rows)])
+
+    assert table.row_roles == {1: 'header', 2: 'material', 3: 'other_header'}
+    assert table.blocking == []                     # nothing stands under it
+
+
+ACTIVE = SimpleNamespace(name='Actief', is_active=True)
+INACTIVE = SimpleNamespace(name='Oud', is_active=False)
+
+
+def test_the_reading_says_per_row_what_becomes_of_it():
+    rows = [['Product Number Name'] + MONTHS,
+            ['M1 - Parent', 1.0, 2.0, 3.0, 4.0, 5.0],
+            ['X9 - Onbekend', 1.0, 2.0, 3.0, 4.0, 5.0],
+            ['OLD - Oud', 1.0, 2.0, 3.0, 4.0, 5.0],
+            ['M2 - Child', 1.0, 2.0, 3.0, 4.0, 5.0],
+            ['M2 - Child', 1.0, 2.0, 3.0, 4.0, 5.0],
+            ['Totaal', 4.0, 8.0, 12.0, 16.0, 20.0]]
+    table = read_forecast_table([Sheet('Blad1', rows)])
+    loader = SimpleNamespace(materials={'M1': ACTIVE, 'M2': ACTIVE, 'OLD': INACTIVE})
+
+    reading = upload_check.reading_view(table, loader, None)
+
+    assert reading['rows'] == [
+        {'row': 1, 'role': 'header'},
+        {'row': 2, 'role': 'planned', 'code': 'M1', 'name': 'Parent'},
+        {'row': 3, 'role': 'unknown', 'code': 'X9', 'name': 'Onbekend'},
+        {'row': 4, 'role': 'inactive', 'code': 'OLD', 'name': 'Oud'},
+        # The same material further down is the row that counts (the last one).
+        {'row': 5, 'role': 'overridden', 'code': 'M2', 'name': 'Child', 'by': 6},
+        {'row': 6, 'role': 'planned', 'code': 'M2', 'name': 'Child'},
+        {'row': 7, 'role': 'total'}]
+    assert (reading['sheet'], reading['header_row'], reading['material_column'],
+            reading['material_header']) == ('Blad1', 1, 0, 'Product Number Name')
+    assert all(column['plan'] == [] for column in reading['columns'])     # no planning months
+
+
+def test_the_reading_passes_on_what_the_reader_took_rows_and_cells_for():
+    table = read_forecast_table([Sheet('Blad1', _role_rows())])
+    loader = SimpleNamespace(materials={'M1': ACTIVE, 'M2': ACTIVE})
+
+    reading = upload_check.reading_view(table, loader, None)
+
+    assert [(entry['row'], entry['role']) for entry in reading['rows']] == [
+        (3, 'header'), (4, 'planned'), (5, 'orphan'), (6, 'planned'), (7, 'header_repeat'),
+        (8, 'no_material'), (9, 'total'), (10, 'total')]
+    assert reading['marks'] == [[6, 2, 'unreadable'], [6, 3, 'unreadable'], [6, 4, 'negative']]
+
+
+def test_the_reading_says_per_column_which_planning_month_reads_it():
+    table = read_forecast_table([Sheet('Blad1', TABLE)])
+    loader = SimpleNamespace(materials={'M1': ACTIVE})
+    own_month = {'periods': ['2026-01', '2026-02', '2026-03'],
+                 'sources': ['2026-01', '2026-02', '2026-03']}
+    # Reading by column position: a planning month reads the column after its own.
+    by_position = {'periods': ['2026-01', '2026-02'], 'sources': ['2026-02', '2026-03']}
+
+    aligned = upload_check.reading_view(table, loader, own_month)['columns']
+    shifted = upload_check.reading_view(table, loader, by_position)['columns']
+
+    assert [(c['col'], c['period'], c['plan']) for c in aligned] == [
+        (1, '2025-11', []), (2, '2025-12', []), (3, '2026-01', ['2026-01']),
+        (4, '2026-02', ['2026-02']), (5, '2026-03', ['2026-03'])]
+    assert [c['plan'] for c in shifted] == [[], [], [], ['2026-01'], ['2026-02']]
+    assert not any(c['repeated'] for c in aligned)
+
+
+def test_a_month_that_stands_in_two_columns_is_marked_where_it_does_not_count():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 1.0, 2.0, 3.0, 4.0]]
+    table = read_forecast_table([Sheet('Blad1', rows)])
+
+    columns = upload_check.reading_view(table, SimpleNamespace(materials={}), None)['columns']
+
+    assert [(c['col'], c['repeated']) for c in columns] == [(1, False), (2, True), (3, False), (4, False)]
+
+
+def test_a_sheet_is_shown_cell_by_cell_as_excel_shows_it():
+    from modules.forecast_table import CellError
+
+    sheet = Sheet('Blad1', [['Titel', None, '   '], [],
+                            [1.5, True, CellError('#N/A'), datetime(2026, 10, 1), 'x' * 200,
+                             float('nan'), datetime(2026, 10, 1, 8, 30)]],
+                  hidden_rows={1}, hidden_cols={4})
+
+    grid = upload_check.sheet_grid(sheet)
+
+    assert grid['rows'] == [
+        [1, [[0, 'Titel', 's']]],
+        [3, [[0, 1.5, 'n'], [1, True, 'b'], [2, '#N/A', 'e'], [3, '2026-10-01', 'd'],
+             [4, 'x' * upload_check.VIEW_MAX_TEXT + '…', 's'], [5, 'nan', 's'],
+             [6, '2026-10-01 08:30', 'd']]]]
+    assert (grid['name'], grid['hidden'], grid['last_row'], grid['last_col']) == ('Blad1', False, 3, 7)
+    assert (grid['cut_rows'], grid['cut_cols']) == (False, False)
+    assert (grid['hidden_rows'], grid['hidden_cols']) == ([2], [4])
+    json.dumps(grid, allow_nan=False)               # what the page cannot read is not sent
+
+
+def test_a_sheet_larger_than_the_window_is_shown_up_to_it_and_says_so(monkeypatch):
+    monkeypatch.setattr(upload_check, 'VIEW_MAX_ROWS', 2)
+    monkeypatch.setattr(upload_check, 'VIEW_MAX_COLS', 2)
+
+    grid = upload_check.sheet_grid(Sheet('Blad1', [[1, 2, 3], [4], [5]], hidden_cols={0, 5}))
+
+    assert grid['rows'] == [[1, [[0, 1, 'n'], [1, 2, 'n']]], [2, [[0, 4, 'n']]]]
+    assert (grid['cut_rows'], grid['cut_cols']) == (True, True)
+    assert grid['hidden_cols'] == [0]
+
+
+def test_a_sheet_without_anything_in_it_is_an_empty_grid():
+    grid = upload_check.sheet_grid(Sheet('Leeg', []))
+
+    assert (grid['rows'], grid['last_row'], grid['last_col'], grid['cut_rows']) == ([], 0, 0, False)
+
+
+def test_the_view_is_shown_and_not_part_of_the_digest():
+    check = _full_check()
+    before = upload_check.digest_of(check)
+
+    check['view'] = {'grids': [{'name': 'Blad1', 'rows': []}], 'reading': None}
+
+    assert upload_check.digest_of(check) == before
+
+
+def test_a_preview_carries_the_workbook_and_how_it_was_read(app):
+    more = forecast_workbook(app.tmp / 'more.xlsx', TABLE + [['X9 - Onbekend', 7.0, 7.0, 7.0, 7.0, 7.0]])
+
+    check = preview(app, files={'forecast': more})
+
+    json.dumps(check, allow_nan=False)
+    grids = check['view']['grids']
+    assert [grid['name'] for grid in grids] == ['Blad1']
+    header, first = grids[0]['rows'][0], grids[0]['rows'][1]
+    assert header == [1, [[col, title, 's'] for col, title in enumerate(TABLE[0])]]
+    assert first[0] == 2 and [cell[1] for cell in first[1]] == ['M1 - Parent', 90, 95, 100, 110, 120]
+    reading = check['view']['reading']
+    assert (reading['sheet'], reading['header_row'], reading['material_column']) == ('Blad1', 1, 0)
+    assert [c['plan'] for c in reading['columns']] == [[], [], ['2026-01'], ['2026-02'], ['2026-03']]
+    assert {r['code']: r['role'] for r in reading['rows'] if 'code' in r} == {'M1': 'planned', 'X9': 'unknown'}
+    # The same verdict as the list of what is not planned.
+    assert [item['code'] for item in check['forecast']['not_planned']] == ['X9']
+
+
+def test_the_reading_is_of_the_sheet_that_was_chosen(app, two_sheets):
+    check = preview(app, files={'forecast': two_sheets}, forecast_sheet='Sheet2')
+
+    assert [grid['name'] for grid in check['view']['grids']] == ['Sheet1', 'Sheet2']
+    assert check['view']['reading']['sheet'] == 'Sheet2'
+
+
+def test_a_workbook_the_reader_refused_is_shown_sheet_by_sheet_without_a_reading(app, two_sheets):
+    check = preview(app, files={'forecast': two_sheets})
+
+    assert check['accepted'] is False
+    assert [grid['name'] for grid in check['view']['grids']] == ['Sheet1', 'Sheet2']
+    assert check['view']['reading'] is None
+
+
+def test_a_workbook_that_cannot_be_opened_again_leaves_the_check_without_a_view(app, monkeypatch):
+    """Showing the workbook serves the planner; the reading is the loader's to judge."""
+    import ui.routes.workflow as workflow
+
+    def broken(path, sheet=None):
+        raise OSError('bestand bezet')
+
+    monkeypatch.setattr(workflow, 'forecast_workbook_view', broken)
+
+    check = preview(app)
+
+    assert check['accepted'] is True
+    assert check['view'] == {'grids': [], 'reading': None} and check['sheets'] == []
+
+
+# ---------------------------------------------------------------------------
 # The sheet the planner chose: from the check into every later reading
 # ---------------------------------------------------------------------------
 

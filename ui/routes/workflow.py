@@ -18,7 +18,7 @@ from flask import Blueprint, jsonify, render_template, request
 from werkzeug.utils import secure_filename
 
 from modules.data_loader import FORECAST_SHEET_KEY
-from modules.forecast_table import ForecastLayoutError, forecast_workbook_sheets
+from modules.forecast_table import ForecastLayoutError, forecast_workbook_view
 from modules.planning_engine import PlanningEngine
 from ui import upload_check
 # Concurrent calculates mutate shared cycle-manager state AND race with the
@@ -505,10 +505,11 @@ def _read_and_decide(upload, services):
         if upload.checking and isinstance(exc, ForecastLayoutError):
             # The reader could not tell which table is the forecast. The check
             # carries its diagnosis and the sheets the planner may choose from.
+            sheets, options, _table = _forecast_workbook(upload)
             check = upload_check.build_check(
                 files=files, refusals=[str(exc)], staging=upload.staging,
-                forecast_sheet=upload.forecast_sheet,
-                sheets=_forecast_sheets(upload.staged_paths['forecast']),
+                forecast_sheet=upload.forecast_sheet, sheets=options,
+                view=upload_check.forecast_view(sheets),
                 master=upload.master_identity())
             return _answer_refused_check(check, upload, str(exc), 'forecast_layout')
         import traceback
@@ -668,14 +669,19 @@ def _stored_commit_answer(stored):
     }
 
 
-def _forecast_sheets(path):
-    """The sheets of the forecast workbook to choose from; [] when they cannot be listed."""
+def _forecast_workbook(upload):
+    """The forecast workbook as the check shows it: (sheets, sheet options, table).
+
+    Read once more from the staged file, the same way the loader read it (the
+    same sheet choice), so that the view shows the reading that was done.
+    ([], [], None) when it cannot be read: showing the workbook serves the
+    planner only; the reading is judged by the loader, and its outcome stands
+    without this view.
+    """
     try:
-        return forecast_workbook_sheets(path)
+        return forecast_workbook_view(upload.staged_paths['forecast'], upload.forecast_sheet)
     except Exception:
-        # Listing the sheets serves the choice only; the reading itself is
-        # judged by the loader and its outcome stands without this list.
-        return []
+        return [], [], None
 
 
 def _build_check(upload, loader, files, blocking, missing, params, sessions):
@@ -690,11 +696,11 @@ def _build_check(upload, loader, files, blocking, missing, params, sessions):
             loader, upload.requested_planning_month, planning_month, months_actuals,
             months_forecast)
         refusals.extend(planning_refusals)
+    sheets, options, table = _forecast_workbook(upload)
     return upload_check.build_check(
         files=files, refusals=refusals, staging=upload.staging,
-        forecast_sheet=upload.forecast_sheet,
-        sheets=_forecast_sheets(upload.staged_paths['forecast']), loader=loader,
-        planning=planning,
+        forecast_sheet=upload.forecast_sheet, sheets=options, loader=loader,
+        planning=planning, view=upload_check.forecast_view(sheets, table, loader, planning),
         warnings=_upload_warnings(upload, loader),
         replaces=upload_check.replaced_files(upload.staged_paths, upload.saved_paths, sessions),
         master=upload.master_identity())
