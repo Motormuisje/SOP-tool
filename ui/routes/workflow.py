@@ -21,6 +21,7 @@ from modules.data_loader import FORECAST_SHEET_KEY
 from modules.forecast_table import ForecastLayoutError, forecast_workbook_view, load_sheets
 from modules.planning_engine import PlanningEngine
 from ui import upload_check
+from ui.engine_rebuild import resolve_months_forecast
 # Concurrent calculates mutate shared cycle-manager state AND race with the
 # other full-rebuild paths (product CRUD, structural config changes, session
 # switch restore) on sess['engine']; one shared lock serializes them all.
@@ -96,6 +97,7 @@ def create_workflow_blueprint(
             set_active_session_id,
             classify_upload_exception,
             save_sessions_to_disk,
+            global_config,
         )
 
     @bp.route('/api/upload/sheet', methods=['POST'])
@@ -147,6 +149,10 @@ def create_workflow_blueprint(
                         months_forecast = int(float(req_data.get('months_forecast', 12) or 12))
                     except (TypeError, ValueError, OverflowError):
                         return jsonify({'error': 'Ongeldige waarde voor months_actuals/months_forecast.'}), 400
+                    # The horizon a rebuild will use (master data first): what
+                    # is calculated now is what comes back after a restart.
+                    months_forecast = resolve_months_forecast(
+                        {'months_forecast': months_forecast}, global_config)
 
                     print("\nUser Input Parameters:")
                     print(f"  Planning Month: {planning_month}")
@@ -300,13 +306,24 @@ _EXTRACT_FIELDS = (
     ('forecast_file', 'forecast', 'Forecast', ('forecast',)),
 )
 
-# Marks a staging folder that still holds the only copy of an earlier file.
+# Marks a staging folder that an earlier version of this application kept
+# because it held the only copy of an earlier file (see _sweep_stale_staging).
 _NOT_RESTORED = '_niet_teruggezet.txt'
 
 # One at a time through the part of an upload that changes shared state: the
-# files in the upload folder, the sessions and the session store on disk. Two
-# uploads that finish together would otherwise each move part of their set in.
+# files in the upload folder, the sessions and the session store on disk.
 _commit_lock = threading.Lock()
+
+
+def _new_upload_folder(out_upload_dir: Path) -> Path:
+    """The folder of its own that the files of one upload are stored in.
+
+    A file is never stored over a file with the same name that an earlier
+    session reads again on its next rebuild: that session would then calculate
+    with the new file after a restart (N26). Not created here: a preview
+    stores nothing.
+    """
+    return out_upload_dir / f"upload_{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}"
 
 _PREVIEW_CHANGED = ('De bestanden, de planningsmaand of de masterdata zijn gewijzigd sinds de '
                     'controle. Er is niets opgeslagen; controleer opnieuw.')
@@ -329,6 +346,7 @@ class _MultiUpload:
     """One upload of the four extracts on its way through the route."""
     staging: Path
     out_upload_dir: Path
+    folder: Path                         # where the files go when accepted (_new_upload_folder)
     src: object                          # the resolved master source
     preview: bool
     approved: str                        # the digest the planner approved, '' when none
@@ -338,13 +356,11 @@ class _MultiUpload:
     requested_actuals: Optional[int]
     requested_forecast: Optional[int]
     staged_paths: dict = field(default_factory=dict)    # role -> path in the staging folder
-    saved_paths: dict = field(default_factory=dict)     # role -> path in the upload folder
+    saved_paths: dict = field(default_factory=dict)     # role -> path in `folder`
     sent: list = field(default_factory=list)            # (role, file name as sent, staged path)
     name_warnings: list = field(default_factory=list)   # what the route noticed about the names
     config_overrides: dict = field(default_factory=dict)   # what the loader was given
-    # Set when the staging folder holds the only copy of an earlier file: it
-    # must then survive the request, whether or not that could be written down.
-    keep_staging: bool = False
+    global_config: dict = field(default_factory=dict)      # the application's (for the horizon)
     # Names this commit: an id the application gave out, good for one session
     # at most, by which the page can ask what became of it ('' for a client
     # that sends none: such an upload is stored as it always was).
@@ -391,12 +407,13 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
 
     _sweep_stale_staging(out_upload_dir)
     # The four files are read from a staging folder first and only moved into
-    # the upload folder once the set is accepted. A refused upload used to
-    # stay behind there, over the same-named file an existing session still
-    # reads on its next rebuild.
+    # a folder of their own once the set is accepted: a refused upload leaves
+    # nothing behind, an accepted one never takes the place of a file that an
+    # earlier session reads.
     upload = _MultiUpload(
         staging=out_upload_dir / f'_staging_{uuid.uuid4().hex}',
         out_upload_dir=out_upload_dir,
+        folder=_new_upload_folder(out_upload_dir),
         src=src,
         preview=preview,
         approved=approved,
@@ -406,6 +423,7 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
         requested_planning_month=requested_planning_month,
         requested_actuals=requested_actuals,
         requested_forecast=requested_forecast,
+        global_config=global_config,
         commit_id=commit_id,
     )
     with _live_lock:
@@ -414,9 +432,7 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
         return _read_and_decide(upload, services)
     finally:
         try:
-            # Kept only when it holds earlier files that could not be put back.
-            if not upload.keep_staging:
-                shutil.rmtree(upload.staging, ignore_errors=True)
+            shutil.rmtree(upload.staging, ignore_errors=True)
         finally:
             # Whatever the cleanup ran into: the request is over.
             with _live_lock:
@@ -489,9 +505,9 @@ def _sweep_stale_staging(out_upload_dir):
     A request removes its own folder, but a killed process or a file that was
     still open at that moment leaves one, with a copy of the uploaded files in
     it. Never touched: the folder of a request that is running (whatever its
-    age: a folder only becomes a place for earlier files once its request
-    moves them there), and a folder that holds an earlier file ('_previous_')
-    or the note about one, which may be the only copy.
+    age), and a folder that an earlier version of this application kept
+    because it held an earlier file ('_previous_') or the note about one,
+    which may be the only copy.
     """
     try:
         folders = list(out_upload_dir.glob('_staging_*'))
@@ -568,14 +584,7 @@ def _stage_files(upload, services):
             return jsonify({'error': (
                 f'Het bestand "{sent_file.filename}" is voor meer dan één veld gekozen. '
                 f'Kies voor BOM, Routing, Stock en Forecast vier verschillende bestanden.')}), 400
-        destination = upload.out_upload_dir / safe_name
-        if upload.src.file_path and upload_check.same_file(destination, upload.src.file_path):
-            # The master workbook lives in the upload folder too. A file stored
-            # under its name would replace it: for this session, whose reading
-            # is checked against it, and for every session that calculates from it.
-            return jsonify({'error': (
-                f'Het bestand "{sent_file.filename}" heeft dezelfde naam als het masterbestand '
-                f'en zou dat vervangen. Geef het bestand een andere naam.')}), 400
+        destination = upload.folder / safe_name
         try:
             upload.staging.mkdir(parents=True, exist_ok=True)
             sent_file.save(str(upload.staging / safe_name))
@@ -618,6 +627,7 @@ def _decide(upload, loader, files, services):
         upload.requested_planning_month,
         upload.requested_actuals,
         upload.requested_forecast,
+        upload.global_config,
     )
     if not upload.checking:
         if blocking:
@@ -631,8 +641,7 @@ def _decide(upload, loader, files, services):
                 'missing': missing,
             }), 400
     if upload.preview:
-        return jsonify({'preview': _build_check(upload, loader, files, blocking, missing, params,
-                                                services.sessions)})
+        return jsonify({'preview': _build_check(upload, loader, files, blocking, missing, params)})
     with _commit_lock:
         # A commit that carries an id stores only while that id is open. It
         # is no longer open when a commit with it made its session already
@@ -644,10 +653,7 @@ def _decide(upload, loader, files, services):
             return jsonify({'error': _COMMIT_SPENT, 'error_kind': 'commit_spent'}), 409
         check = None
         if upload.approved:
-            # Built inside the lock: which sessions read the files that are
-            # about to be replaced must not change between check and commit.
-            check = _build_check(upload, loader, files, blocking, missing, params,
-                                 services.sessions)
+            check = _build_check(upload, loader, files, blocking, missing, params)
             if check['digest'] != upload.approved or not check['accepted']:
                 return _answer_refused_check(check, upload, ' '.join(check['refusals']), 'refused')
         return _commit_multi_file(upload, loader, params, services, check)
@@ -704,7 +710,7 @@ def _forecast_workbook(upload):
         return [], [], None
 
 
-def _build_check(upload, loader, files, blocking, missing, params, sessions):
+def _build_check(upload, loader, files, blocking, missing, params):
     """The check for a set the loader could read (see ui/upload_check.py)."""
     planning_month, months_actuals, months_forecast = params
     refusals = list(blocking)
@@ -724,7 +730,6 @@ def _build_check(upload, loader, files, blocking, missing, params, sessions):
         planning=planning, view=upload_check.forecast_view(sheets, table, loader, planning),
         extracts=extracts, uom=uom,
         warnings=_upload_warnings(upload, loader),
-        replaces=upload_check.replaced_files(upload.staged_paths, upload.saved_paths, sessions),
         master=upload.master_identity())
 
 
@@ -767,9 +772,9 @@ def _commit_multi_file(upload, loader, params, services, check=None):
     """Store the accepted set as a session: files, session and store, or none of them.
 
     The session is put together before anything moves. The files then go into
-    the upload folder; when registering or saving the session fails after
-    that, the session is taken out again and the files are put back as they
-    were, so an upload that reports an error has changed nothing.
+    the folder of this upload; when registering or saving the session fails
+    after that, the session is taken out again and so are the files, so an
+    upload that reports an error has changed nothing.
     """
     planning_month, months_actuals, months_forecast = params
     sessions = services.sessions
@@ -780,7 +785,7 @@ def _commit_multi_file(upload, loader, params, services, check=None):
     if check is not None:
         upload_warnings = []
         acknowledged = upload_check.acknowledged_at_upload(
-            loader, upload.staging, upload.out_upload_dir, check.get('planning'))
+            loader, upload.staging, upload.folder, check.get('planning'))
     else:
         upload_warnings = upload_check.answer_warnings(_upload_warnings(upload, loader),
                                                        upload.staging)
@@ -826,8 +831,8 @@ def _commit_multi_file(upload, loader, params, services, check=None):
             sessions.pop(session_id, None)
             services.set_active_session_id(active_before)
         finally:
-            # Whatever else fails on the way back, the files go back.
-            promotion.undo(failure)     # raises its own error when a file cannot be put back
+            # Whatever else fails on the way back, the files are taken out.
+            promotion.undo(failure)     # raises its own error when a file cannot be removed
         raise
     # The id has made its session: it is used, whatever becomes of that session.
     services.open_commits.pop(upload.commit_id, None)
@@ -835,32 +840,30 @@ def _commit_multi_file(upload, loader, params, services, check=None):
 
 
 class _Promotion:
-    """The accepted files moved into the upload folder, with the way back."""
+    """The accepted files moved into the folder of their upload, with the way back.
+
+    The folder is new and holds nothing else, so no earlier file is ever
+    moved or replaced: the way back only takes the new files out again.
+    """
 
     def __init__(self, upload):
         self.upload = upload
-        self.staging = upload.staging
-        self.set_aside = {}   # destination -> where its previous content went
+        self.created = False
         self.written = []
 
-    def move_in(self, index, staged, destination):
-        # lexists: a link whose target is gone is still an entry of the upload
-        # folder; moved in over it, it would be lost without a copy.
-        if os.path.lexists(destination):
-            previous = str(self.staging / f'_previous_{index}')
-            os.replace(destination, previous)
-            self.set_aside[destination] = previous
+    def create_folder(self):
+        self.upload.folder.mkdir()          # new: an existing folder is not this upload's
+        self.created = True
+
+    def move_in(self, staged, destination):
         os.replace(staged, destination)
         self.written.append(destination)
 
     def undo(self, failure):
-        """Take the new files out and put the earlier ones back.
+        """Take the new files out again, and their folder with them.
 
-        The new files go first: a place without a file fails loudly at the
-        next rebuild, a place with the refused file would be read in silence.
-        An earlier file that cannot be put back stays in the staging folder,
-        which is then kept and named in the OSError this raises. A new file
-        that cannot be taken out is named as well.
+        A new file that cannot be taken out is named in the OSError this
+        raises; no session reads it.
         """
         not_removed = []
         for destination in self.written:
@@ -868,46 +871,27 @@ class _Promotion:
                 os.remove(destination)
             except OSError:
                 not_removed.append(destination)
-        stranded = []
-        for destination, previous in self.set_aside.items():
-            try:
-                os.replace(previous, destination)
-            except OSError:
-                stranded.append(f'{os.path.basename(destination)} (nu {os.path.basename(previous)})')
-            else:
-                if destination in not_removed:
-                    not_removed.remove(destination)     # the earlier file took its place after all
-        left = ', '.join(os.path.basename(path) for path in not_removed)
-        if stranded:
-            # In memory first: the folder holds the only copy, whether or not
-            # the note about it can be written (a full disk writes no note).
-            self.upload.keep_staging = True
-            message = (f"De upload is mislukt ({failure}) en de vorige versie van "
-                       f"{', '.join(stranded)} kon niet worden teruggezet. Die staat nog in de "
-                       f"map {self.staging}.")
-            if left:
-                message += f" Niet uit de uploadmap verwijderd: {left}."
+        if self.created and not not_removed:
             with contextlib.suppress(OSError):
-                (self.staging / _NOT_RESTORED).write_text(message, encoding='utf-8')
-            raise OSError(message) from failure
-        if left:
+                self.upload.folder.rmdir()
+        if not_removed:
+            left = ', '.join(os.path.basename(path) for path in not_removed)
             raise OSError(f"De upload is mislukt ({failure}). Van de mislukte upload kon niet uit "
                           f"de uploadmap worden verwijderd: {left}.") from failure
 
 
 def _promote_staged_files(upload):
-    """Move the accepted files into the upload folder: all four, or none.
+    """Move the accepted files into the folder of this upload: all four, or none.
 
-    A file that is already there under the same name (an earlier upload) is
-    moved aside first. When any move fails, for instance because a file is
-    open in Excel, everything is put back as it was before the error is
-    raised. Returns the promotion, whose `undo` takes the files out again as
-    long as the staging folder exists.
+    When any move fails, for instance because a file is open in Excel, the
+    files already moved are taken out again before the error is raised.
+    Returns the promotion, whose `undo` takes them out again later.
     """
     promotion = _Promotion(upload)
     try:
-        for index, (dict_key, staged) in enumerate(upload.staged_paths.items()):
-            promotion.move_in(index, staged, upload.saved_paths[dict_key])
+        promotion.create_folder()
+        for dict_key, staged in upload.staged_paths.items():
+            promotion.move_in(staged, upload.saved_paths[dict_key])
     except Exception as failure:
         promotion.undo(failure)
         raise
@@ -924,6 +908,7 @@ def _upload_single_file(
     set_active_session_id,
     classify_upload_exception,
     save_sessions_to_disk,
+    global_config=None,
 ):
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
@@ -935,10 +920,16 @@ def _upload_single_file(
     safe_name = secure_filename(upload.filename)
     if not safe_name:
         return jsonify({'error': f'Invalid filename: "{upload.filename}"'}), 400
-    file_path = out_upload_dir / safe_name
+    # A folder of its own: the workbook is saved before it is read, and saved
+    # over a workbook with the same name it would have replaced the source of
+    # an existing session, also when it was then refused.
+    folder = _new_upload_folder(out_upload_dir)
+    file_path = folder / safe_name
     try:
+        folder.mkdir()
         upload.save(str(file_path))
     except Exception as exc:
+        shutil.rmtree(folder, ignore_errors=True)
         return jsonify(classify_upload_exception(exc, 'opslaan upload')), 400
 
     try:
@@ -949,11 +940,13 @@ def _upload_single_file(
     except Exception as exc:
         import traceback
         print(f'[upload-single] load error: {traceback.format_exc()}')
+        shutil.rmtree(folder, ignore_errors=True)
         return jsonify(classify_upload_exception(exc, 'inlezen Excel')), 400
 
     try:
         missing = _missing_required_loader_data(loader)
         if missing:
+            shutil.rmtree(folder, ignore_errors=True)
             return jsonify({
                 'error': 'The uploaded file is missing required data. Please check that all expected sheets and columns are present.',
                 'missing': missing,
@@ -964,6 +957,7 @@ def _upload_single_file(
             requested_planning_month,
             requested_actuals,
             requested_forecast,
+            global_config,
         )
         session_id = str(uuid.uuid4())
         sessions[session_id] = _session_payload(
@@ -1014,11 +1008,15 @@ def _missing_required_loader_data(loader):
     return missing
 
 
-def _upload_planning_params(loader, requested_planning_month, requested_actuals, requested_forecast):
+def _upload_planning_params(loader, requested_planning_month, requested_actuals, requested_forecast,
+                            global_config=None):
     initial_date = getattr(loader.config, 'initial_date', None)
     planning_month = requested_planning_month or (initial_date.strftime('%Y-%m') if initial_date else '')
     months_actuals = requested_actuals if requested_actuals is not None else getattr(loader, 'forecast_actuals_months', 12)
     months_forecast = requested_forecast if requested_forecast is not None else getattr(loader.config, 'forecast_months', 12)
+    # The horizon a calculation and a rebuild will use (master data first), so
+    # that the check shows, and the session keeps, what comes back after a restart.
+    months_forecast = resolve_months_forecast({'months_forecast': months_forecast}, global_config or {})
     return planning_month, months_actuals, months_forecast
 
 

@@ -13342,10 +13342,12 @@ function _ucColumnName(col) {
 }
 
 // A cell's value as Excel shows it, near enough: numbers in Dutch notation.
+// Six decimals: a BOM quantity of 0,001 ton (1 kg per ton) must not read as 0
+// in the very check that asks whether it was entered in kg or in ton.
 function _ucCellText(value, kind) {
     if (kind === 'n') {
         const number = Number(value);
-        return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 2 }) : String(value);
+        return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 6 }) : String(value);
     }
     if (kind === 'b') return value ? 'WAAR' : 'ONWAAR';
     return String(value);
@@ -13808,9 +13810,12 @@ function _ucPlacedOn(reading, grid) {
     });
     const key = (reading.columns || []).find(column => column.name === reading.key_column);
     if (placed && key) {
+        // A sheet longer than the window comes cut off: the rows below its
+        // last row were not sent and are not drawn, so they are not checked.
+        const lastSent = grid.cut_rows ? Number(grid.last_row) || 0 : Infinity;
         placed = (reading.rows || []).every(entry => {
             const value = entry[reading.key_field];
-            if (!value) return true;
+            if (!value || entry.row > lastSent) return true;
             const line = cells.get(entry.row);
             const cell = line ? line.get(key.col) : null;
             return !!cell && _ucSameText(cell[0], value);
@@ -14076,6 +14081,7 @@ async function _ucDecideThenRecheck(busyText, url, body) {
     const generation = uploadCheck.generation;
     uploadCheck.busy = true;
     let error = '';
+    let unanswered = false;
     try {
         _renderUploadCheckFooter();
         setBusy(true, busyText);
@@ -14088,7 +14094,8 @@ async function _ucDecideThenRecheck(busyText, url, body) {
             setBusy(false);
         }
     } catch (err) {
-        error = (err && err.message) || String(err);
+        // No answer: the server may have saved the decision all the same.
+        unanswered = true;
     } finally {
         uploadCheck.busy = false;
     }
@@ -14098,8 +14105,14 @@ async function _ucDecideThenRecheck(busyText, url, body) {
         renderUploadCheck();
         return;
     }
+    // Saved, or not known: the check is done again and shows what holds now.
     uploadCheck.decided = true;
     await _recheckUpload();
+    if (unanswered && generation === uploadCheck.generation && !uploadCheck.error) {
+        uploadCheck.error = 'De server gaf geen antwoord op deze beslissing; of ze bewaard is, '
+            + 'is niet zeker. De controle is opnieuw gedaan en toont wat nu geldt.';
+        renderUploadCheck();
+    }
 }
 
 // Which columns of the sheet the plan reads, in one line.
@@ -14162,16 +14175,9 @@ function _ucOtherFiles(check) {
 function _ucNotices(check) {
     // A warning about a file that is shown is shown with that file.
     const warnings = (check.warnings || []).filter(item => !_ucShownWithFile(check, item));
-    const replaced = (check.replaces || []).filter(item => !item.identical);
     const loose = check.consistency || [];
-    if (!warnings.length && !replaced.length && !loose.length) return '';
+    if (!warnings.length && !loose.length) return '';
     let html = '<div class="uc-section"><div class="uc-title">Meldingen bij het inlezen</div>';
-    replaced.forEach(item => {
-        const one = item.sessions.length === 1;
-        html += `<div class="uc-warning" data-uc-replaces="${escapeHtml(item.role)}">Het bestand ${escapeHtml(item.filename)} vervangt het gelijknamige bestand `
-            + `van ${one ? 'instantie' : 'de instanties'} ${escapeHtml(item.sessions.map(n => `'${n}'`).join(', '))}. `
-            + `${one ? 'Die rekent' : 'Die rekenen'} bij de volgende herberekening of herstart met het nieuwe bestand.</div>`;
-    });
     warnings.forEach(item => {
         html += `<div class="uc-warning"><b>${escapeHtml(item.source)}</b>: ${escapeHtml(item.message)}</div>`;
     });
@@ -14266,7 +14272,9 @@ async function _finishMultiUpload(data, forecastFile, bomFile, note) {
     });
     _markAutoSaved();
     status('Click Calculate');
-    await loadSessions();
+    // Bounded: a list that does not come must not keep the page busy after
+    // an upload that was stored. It still fills in when it comes.
+    await _ucRefreshSessionList();
     _resetMultiUploadInputs();
     _announceUpload(data, note);
 }
