@@ -167,6 +167,9 @@ class BOMItem:
     # one 3.0-recipe (false positive).
     bill_of_material: Optional[str] = None
     alternative_bom: Optional[str] = None
+    # SAP BOM usage ('1' production, '2' engineering, '3' universal, ...).
+    # The loader keeps one recipe per parent (DataLoader._keep_one_bom_per_parent).
+    bom_usage: Optional[str] = None
 
 
 @dataclass

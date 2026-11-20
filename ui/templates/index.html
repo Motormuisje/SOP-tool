@@ -18013,7 +18013,7 @@ const _UC_COLUMN_LABELS = {
     bom: { 'Material': 'recept', 'Component': 'component', 'Bill of Material': 'stuklijst', 'Plant': 'plant',
            'BILLOFMATERIALITEMQUANTITY': 'hoeveelheid', 'BOM Header Quantity in Base UoM': 'per (kop)',
            'Material Name': 'naam recept', 'Component Description': 'naam component', 'Co-product': 'co-product',
-           'PV': 'productieversie', 'Alternative BOM': 'alternatief' },
+           'PV': 'productieversie', 'Alternative BOM': 'alternatief', 'BOM Usage': 'verbruik' },
     routing: { 'Material': 'materiaal', 'Work Center': 'werkplek', 'Plant': 'plant', 'Base Quantity': 'basis',
                'Standard Value 01': 'tijd', 'Material Description': 'naam', 'PV': 'productieversie' },
     stock: { 'Material': 'materiaal', 'Plant': 'plant', 'Unrestricted Stock': 'vrije voorraad', 'Total Value': 'waarde',
@@ -18027,7 +18027,7 @@ function _ucFactor(value) {
 
 // What the loader took a row of an extract for: [label, class of the row].
 const _UC_SKIPPED = { other_plant: 'andere plant', no_material: 'geen materiaal', no_quantity: 'hoeveelheid 0',
-                      no_work_center: 'geen werkplek' };
+                      no_work_center: 'geen werkplek', other_bom: 'andere stuklijst' };
 
 function _ucExtractRole(file, entry) {
     if (!entry) return ['', ''];
@@ -18216,6 +18216,8 @@ function _ucDescribeExtractCell(file, view, grid, row, col) {
         no_material: 'Geen materiaal: niet gelezen.',
         no_quantity: 'Hoeveelheid 0 of leeg: niet gelezen.',
         no_work_center: 'Geen werkplek: niet gelezen.',
+        other_bom: `Een andere stuklijst van ${entry.parent || '?'} (verbruik ${entry.usage || '?'}): niet gelezen; `
+            + `gerekend wordt met de productiestuklijst (verbruik ${entry.kept_usage || '?'}).`,
     }[entry.role];
     if (skipped) {
         parts.push(skipped);

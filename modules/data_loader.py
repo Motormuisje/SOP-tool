@@ -41,6 +41,35 @@ FORECAST_SHEET_KEY = 'forecast_sheet'
 EXTRACT_FILE_KEYS = ('bom', 'routing', 'stock', 'forecast')
 
 
+def _sap_code(value) -> Optional[str]:
+    """A SAP code cell as text ('1' for 1, 1.0 and '1'); None when blank."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return None
+    text = str(value).strip()
+    if re.fullmatch(r'-?\d+\.0+', text):
+        text = text.split('.')[0]
+    return text or None
+
+
+def _recipe_identity(item: BOMItem) -> Tuple[str, str, str]:
+    return (item.bom_usage or '', item.bill_of_material or '', item.alternative_bom or '')
+
+
+def _recipe_rank(identity: Tuple[str, str, str]):
+    """Production BOM (usage 1) first, then the lowest usage, alternative, BOM number."""
+    usage, bill, alternative = identity
+
+    def number(text):
+        return (0, int(text), '') if text.isdigit() else (1, 0, text)
+
+    return (usage != '1', number(usage), number(alternative), bill)
+
+
+def _recipe_label(identity: Tuple[str, str, str]) -> str:
+    usage, bill, alternative = identity
+    return f"verbruik {usage or '?'} (stuklijst {bill or '?'}, alternatief {alternative or '?'})"
+
+
 class DataLoader:
     def __init__(self, excel_file=None, extract_files=None, config_overrides=None,
                  master_data=None):
@@ -680,6 +709,42 @@ class DataLoader:
             # warning never reaches the planner who must act on it.
             self.uom_double_warnings.append(component)
 
+    def _keep_one_bom_per_parent(self, source: str) -> Dict[int, Tuple[Tuple[str, str, str], Tuple[str, str, str]]]:
+        """Keep one recipe per parent: the production BOM.
+
+        SAP can hold several BOMs for one material: BOM usage 1 (production),
+        2 (engineering), 3 (universal), ..., or alternatives. The engine takes
+        one quantity per parent and component, so with several BOMs the last
+        row of the file silently won while the row label showed the first
+        (Winterswijk 600007770: three BOMs in usage 1, 2 and 3; planned with
+        the last one). The production BOM (usage 1) is kept, else the
+        lowest usage; within it the lowest alternative. Every parent where a
+        choice was made is named in a load warning.
+
+        Returns, for each dropped item (by id), (its recipe, the kept recipe).
+        """
+        groups: Dict[Tuple[str, str], List[BOMItem]] = defaultdict(list)
+        for item in self.bom:
+            groups[(item.plant, item.parent_material)].append(item)
+        dropped = {}
+        for (_plant, parent), items in groups.items():
+            recipes = sorted({_recipe_identity(item) for item in items}, key=_recipe_rank)
+            if len(recipes) < 2:
+                continue
+            kept = recipes[0]
+            for item in items:
+                identity = _recipe_identity(item)
+                if identity != kept:
+                    dropped[id(item)] = (identity, kept)
+            name = items[0].parent_name or ''
+            self._warn_load(source, (
+                f"Materiaal {parent}{f' ({name})' if name else ''} heeft {len(recipes)} stuklijsten; "
+                f"gerekend wordt met de productiestuklijst, {_recipe_label(kept)}. Niet gebruikt: "
+                f"{'; '.join(_recipe_label(r) for r in recipes[1:])}."))
+        if dropped:
+            self.bom = [item for item in self.bom if id(item) not in dropped]
+        return dropped
+
     def _load_bom(self):
         df = pd.read_excel(self.excel_file, sheet_name='BOM')
         print(f"  BOM columns: {list(df.columns)}")
@@ -710,8 +775,10 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
                 component_uom=component_uom,
                 bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
-                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None,
+                bom_usage=_sap_code(row.get('BOM Usage')),
             ))
+        self._keep_one_bom_per_parent('BOM')
         print(f"  BOM: {len(self.bom)} items")
 
     def _load_machines(self):
@@ -966,6 +1033,7 @@ class DataLoader:
         def record(index, role, **details):
             self._record_extract_row('bom', 'EXP_BOM', df.columns, index, role, **details)
 
+        read_rows = {}     # id(item) -> its row index, to mark a recipe that is not used
         for index, row in df.iterrows():
             parent = str(row.get('Material', '')).strip()
             component = str(row.get('Component', '')).strip()
@@ -995,11 +1063,21 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None,
                 component_uom=component_uom,
                 bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
-                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
+                alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None,
+                bom_usage=_sap_code(row.get('BOM Usage')),
             ))
             record(index, 'read', parent=parent, component=component, unit=component_uom,
                    factor=uom_factor, coproduct=bool(is_coproduct),
                    unit_column=str(uom_col) if uom_col is not None else None)
+            read_rows[id(self.bom[-1])] = int(index)
+        not_used = {read_rows[item_id]: (identity, kept)
+                    for item_id, (identity, kept) in self._keep_one_bom_per_parent('BOM').items()
+                    if item_id in read_rows}
+        # Recorded for the upload check only; reading does not depend on it.
+        for entry in ((getattr(self, 'extract_reading', None) or {}).get('bom') or {}).get('rows', []):
+            if entry.get('index') in not_used:
+                identity, kept = not_used[entry['index']]
+                entry.update(role='other_bom', usage=identity[0] or None, kept_usage=kept[0] or None)
         print(f"  BOM (extract): {len(self.bom)} items")
 
     def _load_routing_from_extract(self):
