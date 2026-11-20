@@ -1019,7 +1019,8 @@ def test_a_forecast_file_without_forecast_in_its_name_is_a_warning_in_the_check(
     assert [w['source'] for w in check['warnings']] == ['Upload']
     assert check['warnings'][0]['message'].startswith('Wrong file for Forecast field')
     body = post(app, names={'forecast': 'vraag_november.xlsx'}, approved=check['digest']).get_json()
-    assert body['success'] is True and body['warnings'] == [check['warnings'][0]['message']]
+    # Seen in the check and approved: the answer does not say it again.
+    assert body['success'] is True and body['warnings'] == []
 
 
 def test_load_warnings_are_in_the_check_and_do_not_stand_in_the_way_of_approving(app):
@@ -1713,21 +1714,6 @@ def test_the_answer_carries_the_warnings_of_the_upload_and_of_the_forecast(tmp_p
     assert upload_check.answer_warnings(warnings, folder) == ['naam', 'Onleesbaar: forecast.xlsx']
 
 
-def test_the_warnings_of_the_answer_are_in_the_check_word_for_word(app):
-    """When the answer to a commit is lost, the page takes its warnings from
-    the check the planner approved. They have to be the same ones."""
-    gap = forecast_workbook(app.tmp / 'gap.xlsx', [
-        ['Product Number Name', '2025/M11', '2025/M12', '2026/M01', '2026/M03'],
-        ['M1 - Parent', 90.0, 95.0, 100.0, 120.0]])
-    sent = dict(files={'forecast': gap}, names={'forecast': 'vraag_november.xlsx'})
-    check = preview(app, **sent)
-
-    body = post(app, approved=check['digest'], **sent).get_json()
-
-    assert [w['source'] for w in check['warnings']] == ['Upload', 'Forecast']
-    assert body['warnings'] == [w['message'] for w in check['warnings']]
-
-
 def test_a_request_is_off_the_list_of_running_requests_whatever_its_cleanup_ran_into(
         app, monkeypatch):
     """Left on that list, the folder of a request that is long gone would
@@ -1900,6 +1886,15 @@ def test_a_sheet_larger_than_the_window_is_shown_up_to_it_and_says_so(monkeypatc
     assert grid['hidden_cols'] == [0]
 
 
+def test_a_sheet_beyond_the_cell_budget_is_cut_off_and_says_so(monkeypatch):
+    monkeypatch.setattr(upload_check, 'VIEW_MAX_CELLS', 3)
+
+    grid = upload_check.sheet_grid(Sheet('Blad1', [[1, 2], [3, 4], [5]]))
+
+    assert grid['rows'] == [[1, [[0, 1, 'n'], [1, 2, 'n']]]]
+    assert grid['cut_rows'] is True and grid['last_row'] == 1
+
+
 def test_a_sheet_without_anything_in_it_is_an_empty_grid():
     grid = upload_check.sheet_grid(Sheet('Leeg', []))
 
@@ -1962,6 +1957,353 @@ def test_a_workbook_that_cannot_be_opened_again_leaves_the_check_without_a_view(
 
     assert check['accepted'] is True
     assert check['view'] == {'grids': [], 'reading': None} and check['sheets'] == []
+
+
+# ---------------------------------------------------------------------------
+# BOM, routing and stock as they are, with the loader's reading over them;
+# the decisions of the check, and a clean slate after it
+# ---------------------------------------------------------------------------
+
+def _extract(path, sheet, header, rows):
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    workbook.active.title = sheet
+    workbook.active.append(header)
+    for row in rows:
+        workbook.active.append(row)
+    workbook.save(str(path))
+    return str(path)
+
+
+BOM_HEADER = ['Material', 'Component', 'Bill of Material', 'Plant', 'BILLOFMATERIALITEMQUANTITY',
+              'BOM Header Quantity in Base UoM', 'Material Name', 'Component Description', 'Co-product',
+              'PV', 'Opmerking', 'Component UoM']
+ROUTING_HEADER = ['Material', 'Work Center', 'Plant', 'Base Quantity', 'Standard Value 01',
+                  'Material Description', 'PV']
+STOCK_HEADER = ['Material', 'Plant', 'Unrestricted Stock', 'Total Value', 'Total Stock',
+                'Value of Unrestricted Stock']
+
+
+@pytest.fixture
+def extracts(app):
+    """Extracts with a row of every kind the loaders tell apart."""
+    return {
+        'bom': _extract(app.tmp / 'bom_rijen.xlsx', 'EXP_BOM', BOM_HEADER, [
+            ['M1', 'M2', '1', 'NLX1', 1.0, 1.0, 'Parent', 'Child', '', '', 'x', 'TO'],          # 2
+            ['M1', 'Z7', '1', 'NLX1', 500.0, 1000.0, 'Parent', 'Onbekend', '', '', '', 'KG'],   # 3
+            ['M1', 'M2', '1', 'NLX2', 2.0, 1.0, 'Parent', 'Child', '', '', '', 'TO'],           # 4
+            ['M1', 'M2', '1', 'NLX1', 0, 1.0, 'Parent', 'Child', '', '', '', 'TO'],             # 5
+            [None, 'M2', '1', 'NLX1', 2.0, 1.0, '', 'Child', '', '', '', 'TO']]),               # 6
+        'routing': _extract(app.tmp / 'routing_rijen.xlsx', 'EXP_ROUTING', ROUTING_HEADER, [
+            ['M1', 'PBA01', 'NLX1', 100.0, 2.0, 'Parent', ''],                                  # 2
+            ['M1', 'ZZ99', 'NLX1', 100.0, 2.0, 'Parent', ''],                                   # 3
+            ['M1', 'PBA01', 'NLX2', 100.0, 2.0, 'Parent', ''],                                  # 4
+            ['M1', ' ', 'NLX1', 100.0, 2.0, 'Parent', '']]),                                    # 5
+        'stock': _extract(app.tmp / 'stock_rijen.xlsx', 'SAPUI5 Export', STOCK_HEADER, [
+            ['M1', 'NLX1', 50.0, 500.0, 50.0, 500.0],                                           # 2
+            ['M2', 'NLX1', 'veel', 60.0, 20.0, 60.0],                                           # 3
+            ['M1', 'NLX1', 5.0, 50.0, 5.0, 50.0],                                               # 4
+            ['S9', 'NLX1', 7.0, 70.0, 7.0, 70.0],                                               # 5
+            ['M1', 'NLX2', 9.0, 90.0, 9.0, 90.0]]),                                             # 6
+    }
+
+
+def test_the_bom_is_shown_with_what_the_loader_took_every_row_for(app, extracts):
+    check = preview(app, files=extracts)
+
+    reading = check['extracts']['bom']['reading']
+    # Not placed on the sheet yet: the page fetches the cells when the tab is opened
+    # and checks there that every row is the row the loader read.
+    assert (reading['sheet'], reading['header_row'], reading['aligned']) == ('EXP_BOM', 1, None)
+    assert (reading['key_column'], reading['key_field']) == ('Material', 'parent')
+    assert [(c['name'], c['used']) for c in reading['columns']] == [
+        (name, name != 'Opmerking') for name in BOM_HEADER]
+    assert reading['rows'] == [
+        {'row': 2, 'role': 'read', 'parent': 'M1', 'component': 'M2', 'unit': 'TO',
+         'parent_status': 'active', 'component_status': 'active'},
+        {'row': 3, 'role': 'read', 'parent': 'M1', 'component': 'Z7', 'unit': 'KG', 'factor': 0.001,
+         'parent_status': 'active', 'component_status': 'unknown'},
+        {'row': 4, 'role': 'other_plant', 'plant': 'NLX2'},
+        {'row': 5, 'role': 'no_quantity', 'parent': 'M1', 'component': 'M2'},
+        {'row': 6, 'role': 'no_material'}]
+    assert check['extracts']['bom']['grids'] is None
+    # Only what the loader reads makes a session: two BOM rows did not count.
+    assert check['counts']['bom_items'] == 2
+
+
+def test_the_routing_says_which_work_centre_the_master_data_does_not_know(app, extracts):
+    check = preview(app, files=extracts)
+
+    rows = check['extracts']['routing']['reading']['rows']
+
+    assert rows == [
+        {'row': 2, 'role': 'read', 'material': 'M1', 'work_center': 'PBA01',
+         'material_status': 'active', 'machine_known': True},
+        {'row': 3, 'role': 'read', 'material': 'M1', 'work_center': 'ZZ99',
+         'material_status': 'active', 'machine_known': False},
+        {'row': 4, 'role': 'other_plant', 'plant': 'NLX2'},
+        {'row': 5, 'role': 'no_work_center', 'material': 'M1'}]
+
+
+def test_the_stock_says_what_was_added_up_and_what_is_no_number(app, extracts):
+    check = preview(app, files=extracts)
+
+    reading = check['extracts']['stock']['reading']
+
+    assert reading['rows'] == [
+        {'row': 2, 'role': 'read', 'material': 'M1', 'material_status': 'active'},
+        {'row': 3, 'role': 'read', 'material': 'M2', 'material_status': 'active'},
+        {'row': 4, 'role': 'read', 'material': 'M1', 'material_status': 'active', 'added_to': 2},
+        {'row': 5, 'role': 'read', 'material': 'S9', 'material_status': 'unknown'},
+        {'row': 6, 'role': 'other_plant', 'plant': 'NLX2'}]
+    assert reading['marks'] == [[3, 2, 'unreadable']]
+    assert [w['source'] for w in check['warnings']] == ['SAPUI5 Export']
+    # The warning names the cell as it always did: material and column.
+    assert "M2 Unrestricted Stock = 'veel'" in check['warnings'][0]['message']
+
+
+def test_the_loader_reads_the_same_with_and_without_recording(app, extracts):
+    """Recording what a row was taken for changes nothing that is read."""
+    from modules.data_loader import DataLoader
+    from ui.master_source import resolve_for_new_session
+
+    source = resolve_for_new_session({})
+
+    def read(record):
+        loader = DataLoader(excel_file=source.file_path,
+                            extract_files=dict(extracts, forecast=app.extracts['forecast']),
+                            config_overrides={}, master_data=source.master_data)
+        if not record:
+            loader._record_extract_row = lambda *args, **kwargs: None
+        loader.load_all()
+        return (loader.bom, {k: list(v) for k, v in loader.routing.items()}, loader.stock_levels,
+                loader.stock, loader.sap_number_warnings, loader.load_warnings)
+
+    assert read(True) == read(False)
+
+
+def test_the_cells_of_a_workbook_are_sent_when_its_tab_is_opened(app, extracts):
+    with open(extracts['stock'], 'rb') as handle:
+        response = app.client.post('/api/upload/sheet', content_type='multipart/form-data',
+                                   data={'file': (handle, 'stock_rijen.xlsx')})
+
+    body = response.get_json()
+    assert response.status_code == 200, body
+    assert [grid['name'] for grid in body['grids']] == ['SAPUI5 Export']
+    assert body['grids'][0]['rows'][2] == [3, [[0, 'M2', 's'], [1, 'NLX1', 's'], [2, 'veel', 's'], [3, 60, 'n'],
+                                               [4, 20, 'n'], [5, 60, 'n']]]
+    assert app.sessions == {} and stored_files(app) == {}         # it stores nothing
+
+
+def test_a_workbook_alone_may_be_larger_than_the_sheet_that_comes_with_every_check(app, extracts, monkeypatch):
+    monkeypatch.setattr(upload_check, 'VIEW_MAX_CELLS', 5)
+    monkeypatch.setattr(upload_check, 'VIEW_MAX_CELLS_ALONE', 13)
+    with open(extracts['stock'], 'rb') as handle:
+        body = app.client.post('/api/upload/sheet', content_type='multipart/form-data',
+                               data={'file': (handle, 'stock_rijen.xlsx')}).get_json()
+
+    grid = body['grids'][0]
+    assert [row[0] for row in grid['rows']] == [1, 2] and grid['cut_rows'] is True
+
+
+def test_a_tab_without_a_file_or_with_a_file_that_is_no_workbook_is_refused(app):
+    assert app.client.post('/api/upload/sheet', content_type='multipart/form-data', data={}).status_code == 400
+    garbage = app.tmp / 'kapot.xlsx'
+    garbage.write_bytes(b'dit is geen werkboek')
+    with open(garbage, 'rb') as handle:
+        response = app.client.post('/api/upload/sheet', content_type='multipart/form-data',
+                                   data={'file': (handle, 'kapot.xlsx')})
+    assert response.status_code == 400
+    assert response.get_json()['error'].startswith('Het bestand kan niet worden getoond')
+
+
+def test_a_reading_without_the_sheet_leaves_the_placing_to_the_page():
+    record = {'sheet': 'EXP_ROUTING', 'columns': ROUTING_HEADER,
+              'rows': [{'index': 0, 'role': 'read', 'material': 'M1', 'work_center': 'PBA01'}]}
+    loader = SimpleNamespace(materials={}, machines={})
+
+    reading = upload_check.extract_reading('routing', record, None, loader, upload_check.uom_state(loader, {}))
+
+    assert reading['aligned'] is None and [row['row'] for row in reading['rows']] == [2]
+    assert (reading['key_column'], reading['key_field']) == ('Material', 'material')
+
+
+def test_rows_that_cannot_be_placed_on_the_sheet_are_not_drawn():
+    """The loader read through pandas. When its row is not the row of the sheet
+    (a material that differs), no row is drawn: a reading on the wrong row is
+    worse than none. The columns still are."""
+    sheet = Sheet('EXP_ROUTING', [ROUTING_HEADER, ['M1', 'PBA01', 'NLX1']])
+    record = {'sheet': 'EXP_ROUTING', 'columns': ROUTING_HEADER,
+              'rows': [{'index': 0, 'role': 'read', 'material': 'ANDER', 'work_center': 'PBA01'}]}
+    loader = SimpleNamespace(materials={}, machines={})
+
+    reading = upload_check.extract_reading('routing', record, [sheet], loader, upload_check.uom_state(loader, {}))
+
+    assert reading['aligned'] is False and reading['rows'] == [] and reading['marks'] == []
+    assert [c['name'] for c in reading['columns']] == ROUTING_HEADER
+
+
+def test_a_header_that_is_not_the_one_pandas_read_is_not_drawn_on():
+    sheet = Sheet('EXP_ROUTING', [['Iets anders'] + ROUTING_HEADER[1:], ['M1', 'PBA01', 'NLX1']])
+    record = {'sheet': 'EXP_ROUTING', 'columns': ROUTING_HEADER,
+              'rows': [{'index': 0, 'role': 'read', 'material': 'M1', 'work_center': 'PBA01'}]}
+    loader = SimpleNamespace(materials={}, machines={})
+
+    reading = upload_check.extract_reading('routing', record, [sheet], loader, upload_check.uom_state(loader, {}))
+
+    assert reading['aligned'] is False and reading['rows'] == []
+
+
+def test_a_material_number_that_pandas_read_as_a_decimal_is_the_same_row():
+    sheet = Sheet('SAPUI5 Export', [STOCK_HEADER, [600000001, 'NLX1', 1.0, 1.0, 1.0, 1.0]])
+    record = {'sheet': 'SAPUI5 Export', 'columns': STOCK_HEADER,
+              'rows': [{'index': 0, 'role': 'read', 'material': '600000001.0'}]}
+    loader = SimpleNamespace(materials={})
+
+    reading = upload_check.extract_reading('stock', record, [sheet], loader, upload_check.uom_state(loader, {}))
+
+    assert reading['aligned'] is True and reading['rows'][0]['row'] == 2
+
+
+# Without a unit column: a unit on the row is the source's word and is never doubted.
+# 1 t of bulk and 300 'tons' of an additive that is 300 kg: only the additive is suspect.
+SUSPECT_HEADER = BOM_HEADER[:10]
+SUSPECT_BOM = [['M1', 'Z1', '1', 'NLX1', 1.0, 1.0, 'Parent', 'Bulk', '', ''],
+               ['M1', 'M2', '1', 'NLX1', 300.0, 1.0, 'Parent', 'Child', '', '']]
+
+
+def test_a_component_that_looks_entered_in_kg_waits_for_a_decision_in_the_check(app):
+    """The unit check of the BOM used to ask after the first calculation. Now
+    the check shows the suspect, on its row and as a decision to take."""
+    bom = _extract(app.tmp / 'bom_kg.xlsx', 'EXP_BOM', SUSPECT_HEADER, SUSPECT_BOM)
+
+    check = preview(app, files={'bom': bom})
+
+    assert [s['component_material'] for s in check['uom']['open']] == ['M2']
+    assert check['uom']['open'][0]['proposed_factor'] == 0.001
+    assert check['extracts']['bom']['reading']['rows'][1]['uom'] == 'suspect'
+    assert 'uom' not in check['extracts']['bom']['reading']['rows'][0]      # the bulk is not doubted
+    assert check['accepted'] is True        # a decision to take, not a refusal
+
+
+def test_a_dismissed_suspect_is_no_longer_open(app, monkeypatch):
+    from ui import uom_store
+
+    bom = _extract(app.tmp / 'bom_kg.xlsx', 'EXP_BOM', SUSPECT_HEADER, SUSPECT_BOM)
+    open_digest = preview(app, files={'bom': bom})['digest']
+    monkeypatch.setattr(uom_store, 'get_dismissed', lambda: {'M2': True})
+
+    check = preview(app, files={'bom': bom})
+
+    assert check['uom']['open'] == []
+    assert 'uom' not in check['extracts']['bom']['reading']['rows'][1]
+    assert check['digest'] != open_digest        # what waits for a decision is part of what is approved
+
+
+def test_a_confirmed_factor_is_applied_and_shown_on_the_row(app):
+    bom = _extract(app.tmp / 'bom_kg.xlsx', 'EXP_BOM', SUSPECT_HEADER, SUSPECT_BOM)
+    app.config_overrides['uom_overrides'] = {'M2': 0.001}
+
+    check = preview(app, files={'bom': bom})
+
+    assert check['uom']['open'] == [] and check['uom']['applied'] == {'M2': 0.001}
+    row = check['extracts']['bom']['reading']['rows'][1]
+    assert (row['uom'], row['override']) == ('converted', 0.001)
+
+
+def test_what_the_check_showed_is_kept_as_seen_and_not_said_again(app, extracts):
+    """After the check the planner starts from a clean slate. The answer to an
+    approved commit carries no warnings: they were all in the check. The
+    session keeps what was seen, worded as the application words it later,
+    so that it is not shown again."""
+    from modules.forecast_engine import uncovered_warning
+
+    gap = forecast_workbook(app.tmp / 'gap.xlsx', [
+        ['Product Number Name', '2025/M11', '2025/M12', '2026/M01', '2026/M03'],
+        ['M1 - Parent', 90.0, 95.0, 100.0, 120.0]])
+    sent = dict(files=dict(extracts, forecast=gap), names={'forecast': 'vraag_november.xlsx'})
+    check = preview(app, **sent)
+
+    body = post(app, approved=check['digest'], **sent).get_json()
+
+    assert body['success'] is True and body['warnings'] == []
+    assert [w['source'] for w in check['warnings']] == ['Upload', 'Forecast', 'SAPUI5 Export']
+    seen = app.sessions[body['session_id']]['metadata']['acknowledged']
+    assert seen['load_warnings'] == [
+        [w['source'], w['message']] for w in check['warnings'] if w['source'] != 'Upload'
+    ] + [['Forecast', uncovered_warning(['2026-02'], 3, ['2025-11', '2025-12', '2026-01', '2026-03'])]]
+    assert seen['master_consistency'] == [['Z7', 'missing']]
+
+
+def test_what_was_seen_is_worded_with_the_upload_folder_the_files_are_read_from(tmp_path):
+    staging, folder = tmp_path / '_staging_1', tmp_path
+    loader = SimpleNamespace(load_warnings=[{'source': 'X', 'message': f'Kapot: {staging}{os.sep}stock.xlsx'}],
+                             master_consistency_warnings=[], forecast_periods=[])
+
+    seen = upload_check.acknowledged_at_upload(loader, staging, folder, None)
+
+    assert seen == {'load_warnings': [['X', f'Kapot: {folder}{os.sep}stock.xlsx']], 'master_consistency': []}
+
+
+def test_an_upload_without_the_check_answers_with_its_warnings_as_it_always_did(app):
+    body = post(app, names={'forecast': 'vraag_november.xlsx'}).get_json()
+
+    assert body['warnings'][0].startswith('Wrong file for Forecast field')
+    assert app.sessions[body['session_id']]['metadata']['acknowledged'] is None
+
+
+def test_the_results_leave_out_what_was_seen_at_the_upload():
+    """What the planner saw and approved is not shown again; anything else
+    (other master data since, another calculation) still is."""
+    from flask import Flask
+
+    from ui.routes.read import create_read_blueprint
+
+    seen, fresh = {'source': 'Forecast', 'message': 'gezien'}, {'source': 'Forecast', 'message': 'nieuw'}
+    engine = SimpleNamespace(results={}, data=SimpleNamespace(
+        periods=['2026-01'], load_warnings=[seen, fresh],
+        master_consistency_warnings=[{'material': 'Z7', 'issue': 'missing'},
+                                     {'material': 'Z8', 'issue': 'missing'},
+                                     {'material': 'Z7', 'issue': 'inactive'}]))
+    session = {'id': 's', 'metadata': {'acknowledged': {
+        'load_warnings': [['Forecast', 'gezien']], 'master_consistency': [['Z7', 'missing']]}}}
+    flask_app = Flask(__name__)
+    flask_app.register_blueprint(create_read_blueprint(lambda: (session, engine), lambda row: {},
+                                                       lambda current_engine: {}))
+
+    payload = flask_app.test_client().get('/api/results').get_json()
+
+    assert payload['load_warnings'] == [fresh]
+    assert payload['master_consistency'] == [{'material': 'Z8', 'issue': 'missing'},
+                                             {'material': 'Z7', 'issue': 'inactive'}]
+
+
+def test_the_warning_of_a_calculation_about_months_without_a_column_is_worded_once():
+    """The upload check writes down, as seen, the very sentence each calculation gives."""
+    from modules.forecast_engine import uncovered_warning
+
+    assert uncovered_warning(['2026-02', '2026-03'], 12, ['2025-10', '2026-01']) == (
+        "Het forecastbestand heeft geen kolom voor 2 van de 12 planningsmaanden (2026-02, 2026-03); "
+        "het bestand loopt van 2025-10 t/m 2026-01. Voor die maanden rekent het plan met forecast 0.")
+    assert '...' in uncovered_warning([f'2026-{m:02d}' for m in range(1, 9)], 12, ['2025-10'])
+
+
+def test_the_calculation_gives_that_warning_for_the_months_the_check_ticked_off(app):
+    from modules.forecast_engine import uncovered_warning
+
+    gap = forecast_workbook(app.tmp / 'gap.xlsx', [
+        ['Product Number Name', '2025/M11', '2025/M12', '2026/M01', '2026/M03'],
+        ['M1 - Parent', 90.0, 95.0, 100.0, 120.0]])
+    check = preview(app, files={'forecast': gap})
+    body = post(app, files={'forecast': gap}, approved=check['digest']).get_json()
+
+    engine = calculate(app)
+
+    expected = ['Forecast', uncovered_warning(check['planning']['uncovered'], 3,
+                                              ['2025-11', '2025-12', '2026-01', '2026-03'])]
+    assert [expected[0], expected[1]] in [[w['source'], w['message']] for w in engine.data.load_warnings]
+    assert expected in app.sessions[body['session_id']]['metadata']['acknowledged']['load_warnings']
 
 
 # ---------------------------------------------------------------------------

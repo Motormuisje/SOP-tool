@@ -22,7 +22,7 @@ try:
     from modules.inventory_quality_engine import InventoryQualityEngine as _IQEngine
 except ImportError:
     _IQEngine = None
-from modules.forecast_engine import ForecastEngine
+from modules.forecast_engine import ForecastEngine, uncovered_warning
 from modules.bom_engine import BOMEngine
 from modules.inventory_engine import InventoryEngine
 from modules.capacity_engine import CapacityEngine
@@ -191,13 +191,8 @@ class PlanningEngine:
         forecast_engine = ForecastEngine(self.data, actuals_months, forecast_months)
         _uncovered = forecast_engine.uncovered_periods()
         if _uncovered and hasattr(self.data, '_warn_load'):
-            _columns = self.data.forecast_periods
-            _shown = ', '.join(_uncovered[:6]) + (' ...' if len(_uncovered) > 6 else '')
-            self.data._warn_load('Forecast', (
-                f"Het forecastbestand heeft geen kolom voor {len(_uncovered)} van de "
-                f"{len(self.data.periods)} planningsmaanden ({_shown}); het bestand loopt van "
-                f"{min(_columns)} t/m {max(_columns)}. Voor die maanden rekent het plan met "
-                f"forecast 0."))
+            self.data._warn_load('Forecast', uncovered_warning(
+                _uncovered, len(self.data.periods), self.data.forecast_periods))
         forecast_rows = forecast_engine.calculate()
         self.results[LineType.DEMAND_FORECAST.value] = forecast_rows
         forecasts = forecast_engine.get_all_forecasts()

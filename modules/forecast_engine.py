@@ -6,9 +6,24 @@ Aux Column 1: Average demand over actuals period (HISTORICAL - before planning m
 Aux Column 2: Average demand over forecast period (FUTURE - planning horizon)
 """
 
-from typing import Dict, List
+from typing import Dict, List, Sequence
 from modules.models import PlanningRow, LineType
 from modules.data_loader import DataLoader
+
+
+def uncovered_warning(uncovered: Sequence[str], periods_count: int,
+                      file_periods: Sequence[str]) -> str:
+    """The load warning for planning months that have no column in the forecast file.
+
+    One wording for the planning engine, which gives it at every calculation,
+    and for the upload check, which records it as seen once the planner has
+    ticked those months off.
+    """
+    shown = ', '.join(uncovered[:6]) + (' ...' if len(uncovered) > 6 else '')
+    return (f"Het forecastbestand heeft geen kolom voor {len(uncovered)} van de "
+            f"{periods_count} planningsmaanden ({shown}); het bestand loopt van "
+            f"{min(file_periods)} t/m {max(file_periods)}. Voor die maanden rekent het plan met "
+            f"forecast 0.")
 
 
 def apply_forecast_defaults(rows, forecasts, config):

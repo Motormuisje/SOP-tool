@@ -482,9 +482,9 @@
         .uc-grid tfoot td { position: sticky; bottom: 0; z-index: 2; background: #1e293b !important; color: #bbf7d0;
             font-weight: 600; }
         .uc-grid .uc-g-rownum { position: sticky; left: 0; z-index: 1; background: #1e293b !important; color: #64748b;
-            text-align: right; min-width: 34px; max-width: 34px; box-sizing: border-box;
+            text-align: right; min-width: 46px; max-width: 46px; box-sizing: border-box;
             text-decoration: none !important; }
-        .uc-grid .uc-g-role { position: sticky; left: 34px; z-index: 1; background: #0f172a !important; color: #94a3b8;
+        .uc-grid .uc-g-role { position: sticky; left: 46px; z-index: 1; background: #0f172a !important; color: #94a3b8;
             text-align: left; font-size: 10px; min-width: 112px; max-width: 112px; box-sizing: border-box;
             text-decoration: none !important; }
         .uc-grid thead .uc-g-rownum, .uc-grid thead .uc-g-role,
@@ -515,6 +515,17 @@
         .uc-tab-read { margin-left: 10px; font-size: 11px; padding: 2px 10px; border-radius: 6px;
             border: 1px solid rgba(148, 163, 184, 0.45); background: #334155; color: #e2e8f0; cursor: pointer; }
         .uc-tab-read:disabled { opacity: 0.5; cursor: default; }
+        .uc-file-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+        .uc-file-tab { font-size: 12px; padding: 3px 12px; border: 1px solid rgba(148, 163, 184, 0.3); border-bottom: none;
+            border-radius: 6px 6px 0 0; background: #1e293b; color: #94a3b8; cursor: pointer; }
+        .uc-file-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
+        .uc-badge { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px;
+            text-align: center; background: rgba(234, 179, 8, 0.25); color: #fde68a; }
+        .uc-k-stock { background: rgba(148, 163, 184, 0.16); }
+        .uc-grid tr.uc-r-stock td { background: rgba(148, 163, 184, 0.06); color: #94a3b8; }
+        .uc-grid thead th.uc-c-used { color: #cbd5e1; }
+        .uc-decision { margin-top: 6px; font-size: 13px; color: #e2e8f0; }
+        .uc-add { display: inline-block; margin: 2px 12px 2px 0; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(99,102,241,0.25);
@@ -12695,6 +12706,11 @@ const uploadCheck = {
     error: '',
     onAccepted: null,
     viewSheet: '',       // the sheet of the forecast workbook the planner is looking at ('' = the one read)
+    viewFile: 'forecast', // the file on screen: forecast, bom, routing or stock
+    sheetCache: {},      // the cells of an extract, fetched when its tab is opened: {grids} or {error}
+    sheetLoading: {},    // an extract whose cells are on their way
+    showSkipped: false,  // rows an extract loader skipped are shown too
+    decided: false,      // a decision on units or master data was taken (kept, whatever happens next)
     // How long the page waits for an answer before it stops waiting. Far more
     // than a healthy server needs; a silent one must not hold the pop-up.
     uploadDeadlineMs: 10 * 60 * 1000,   // reading four workbooks
@@ -12773,7 +12789,9 @@ async function startUploadCheck(input, onAccepted) {
     uploadCheck.generation += 1;
     uploadCheck.revision += 1;
     Object.assign(uploadCheck, { open: false, input, onAccepted, check: null, busy: true,
-                                 acknowledged: false, unsettled: '', error: '', viewSheet: '' });
+                                 acknowledged: false, unsettled: '', error: '', viewSheet: '',
+                                 viewFile: 'forecast', decided: false, sheetCache: {}, sheetLoading: {},
+                                 showSkipped: false });
     const generation = uploadCheck.generation;
     setBusy(true, 'Bestanden controleren...');
     status('Bestanden controleren...');
@@ -12891,6 +12909,10 @@ function _uploadCheckBlocker() {
     if (uploadCheck.busy) return 'Bezig...';
     if (!check) return 'Er is geen controle om goed te keuren.';
     if (!check.accepted) return 'Deze upload kan niet worden opgeslagen: zie de melding bovenaan.';
+    const openUnits = (check.uom && check.uom.open) || [];
+    if (openUnits.length) {
+        return `Beslis eerst over de eenheid van ${_ucCount(openUnits.length, 'component', 'componenten')} (bovenaan).`;
+    }
     const uncovered = (check.planning && check.planning.uncovered) || [];
     if (uncovered.length && !uploadCheck.acknowledged) {
         return 'Vink eerst aan dat de maanden zonder forecast bekend zijn.';
@@ -12908,7 +12930,8 @@ function closeUploadCheck() {
 
 function _uploadCheckCancelled() {
     status('Upload geannuleerd');
-    notify('Upload geannuleerd. Er is niets opgeslagen.', 'info', 4200);
+    notify('Upload geannuleerd. Er is niets opgeslagen.'
+        + (uploadCheck.decided ? ' Je beslissingen over eenheden en masterdata blijven bewaard.' : ''), 'info', 4200);
     log('Upload geannuleerd in de controle; er is niets opgeslagen.');
 }
 
@@ -13044,14 +13067,6 @@ async function _uploadCheckOpenCommit() {
     }
 }
 
-// The warnings the answer to a commit carries, taken from the check the
-// planner approved: the commit stored what that check describes (the server
-// builds both from one list, upload_check.answer_warnings).
-function _ucAnswerWarnings(check) {
-    return ((check && check.warnings) || [])
-        .filter(item => item.source === 'Upload' || item.source === 'Forecast')
-        .map(item => item.message);
-}
 
 // The instance exists: the pop-up closes and the page shows it. Whatever goes
 // wrong on the page from here on is an error of the page, not of the upload.
@@ -13091,7 +13106,8 @@ async function _uploadCheckSettle(check, note) {
     }
     if (answer.active) {
         // The warnings of the lost answer are those of the check that was approved.
-        await _uploadCheckStored(Object.assign({}, answer.upload, { warnings: _ucAnswerWarnings(check) }), note);
+        // No warnings: the planner saw them all in the check and approved it.
+        await _uploadCheckStored(Object.assign({}, answer.upload, { warnings: [] }), note);
         return 'stored';
     }
     // Stored, but another instance is the active one by now (another window).
@@ -13373,23 +13389,46 @@ function _ucCellsOf(grid) {
     return grid._cells;
 }
 
+// The files the check can show, in the order of their tabs.
+const _UC_FILES = [['forecast', 'Forecast'], ['bom', 'BOM'], ['routing', 'Routing'], ['stock', 'Stock']];
+
+// The file on screen: the forecast, or an extract the check carries a view of.
+function _ucShownFile(check) {
+    const file = uploadCheck.viewFile || 'forecast';
+    return file !== 'forecast' && check.extracts && check.extracts[file] ? file : 'forecast';
+}
+
+// A file's view: for an extract, with the cells fetched for its tab (the
+// check itself carries how it was read, not the cells).
+function _ucViewOf(check, file) {
+    if (file === 'forecast') return check.view;
+    const view = (check.extracts || {})[file];
+    if (!view || view.grids) return view;
+    const cached = uploadCheck.sheetCache[file];
+    return Object.assign({}, view, { grids: cached && cached.grids ? cached.grids : null });
+}
+
 // The reading belongs to this grid only when it was read from this sheet.
 function _ucReadingOf(check, grid) {
-    const reading = check.view && check.view.reading;
+    const view = _ucViewOf(check, _ucShownFile(check));
+    const reading = view && view.reading;
     return reading && grid && reading.sheet === grid.name ? reading : null;
 }
 
 // The sheet on screen: the one the planner clicked, else the one that was
-// read, else the one chosen, else the first that holds a table, else the first.
+// read, else (the forecast) the one chosen or the first that holds a table,
+// else the first.
 function _ucShownGrid(check) {
-    const grids = (check.view && check.view.grids) || [];
+    const file = _ucShownFile(check);
+    const view = _ucViewOf(check, file);
+    const grids = (view && view.grids) || [];
     if (!grids.length) return null;
-    const reading = check.view.reading;
-    for (const name of [uploadCheck.viewSheet, reading && reading.sheet, check.forecast_sheet]) {
+    const reading = view.reading;
+    for (const name of [uploadCheck.viewSheet, reading && reading.sheet, file === 'forecast' ? check.forecast_sheet : '']) {
         const grid = name ? grids.find(item => item.name === name) : null;
         if (grid) return grid;
     }
-    const withTable = (check.sheets || []).find(sheet => sheet.table);
+    const withTable = file === 'forecast' ? (check.sheets || []).find(sheet => sheet.table) : null;
     return (withTable && grids.find(item => item.name === withTable.name)) || grids[0];
 }
 
@@ -13567,6 +13606,12 @@ function uploadCheckCellInfo(event) {
     if (!grid) return;
     const tr = target.parentElement;
     const row = tr && tr.dataset && tr.dataset.r ? Number(tr.dataset.r) : 0;
+    const file = _ucShownFile(uploadCheck.check);
+    if (file !== 'forecast') {
+        info.textContent = _ucDescribeExtractCell(file, _ucViewOf(uploadCheck.check, file), grid, row,
+                                                  Number(target.dataset.c));
+        return;
+    }
     info.textContent = _ucDescribeCell(uploadCheck.check, grid, row, Number(target.dataset.c), !!target.closest('tfoot'));
 }
 
@@ -13603,10 +13648,13 @@ function _ucTabsHtml(check, shown) {
 }
 
 function _ucSheetViewHtml(check) {
+    const file = _ucShownFile(check);
+    const tabs = _ucFileTabsHtml(check, file);
+    if (file !== 'forecast') return tabs + _ucExtractViewHtml(check, file);
     const shown = _ucShownGrid(check);
-    if (!shown) return '';
+    if (!shown) return tabs;
     const reading = _ucReadingOf(check, shown);
-    let html = _ucLegendHtml(reading);
+    let html = tabs + _ucFileWarningsHtml(check, 'forecast') + _ucLegendHtml(reading);
     html += `<div class="uc-sheet-wrap" id="uploadCheckSheetWrap" onmouseover="uploadCheckCellInfo(event)">${_ucGridHtml(check, shown)}</div>`;
     if (shown.cut_rows || shown.cut_cols) {
         html += '<div class="uc-note">Het blad is groter dan hier getoond; de lezing gaat over het hele blad.</div>';
@@ -13623,6 +13671,435 @@ function uploadCheckShowSheet(name) {
     uploadCheck.viewSheet = String(name || '');
     const holder = document.getElementById('uploadCheckSheetView');
     if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// Another file looked at (BOM, routing, stock; optional, the forecast comes first).
+function uploadCheckShowFile(file) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.viewFile = _UC_FILES.some(([name]) => name === file) ? file : 'forecast';
+    uploadCheck.viewSheet = '';
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// Warnings of the reading, shown with the file they are about.
+const _UC_FILE_SOURCES = { forecast: ['Forecast', 'Upload'], bom: ['BOM'], routing: [], stock: ['SAPUI5 Export'] };
+
+function _ucFileWarnings(check, file) {
+    const sources = _UC_FILE_SOURCES[file] || [];
+    return (check.warnings || []).filter(item => sources.includes(item.source));
+}
+
+function _ucFileWarningsHtml(check, file) {
+    return _ucFileWarnings(check, file)
+        .map(item => `<div class="uc-warning" data-uc-file-warning="${file}">${escapeHtml(item.message)}</div>`).join('');
+}
+
+// Whether a warning is shown with its file (else it is in the list of notices).
+function _ucShownWithFile(check, warning) {
+    // A forecast view only counts with its cells; an extract has a tab, where
+    // the warning stands above the sheet once opened (and the tab counts it).
+    return _UC_FILES.some(([file]) => (_UC_FILE_SOURCES[file] || []).includes(warning.source)
+        && (file === 'forecast' ? ((check.view || {}).grids || []).length > 0 : !!_ucViewOf(check, file)));
+}
+
+const _UC_COLUMN_LABELS = {
+    bom: { 'Material': 'recept', 'Component': 'component', 'Bill of Material': 'stuklijst', 'Plant': 'plant',
+           'BILLOFMATERIALITEMQUANTITY': 'hoeveelheid', 'BOM Header Quantity in Base UoM': 'per (kop)',
+           'Material Name': 'naam recept', 'Component Description': 'naam component', 'Co-product': 'co-product',
+           'PV': 'productieversie', 'Alternative BOM': 'alternatief' },
+    routing: { 'Material': 'materiaal', 'Work Center': 'werkplek', 'Plant': 'plant', 'Base Quantity': 'basis',
+               'Standard Value 01': 'tijd', 'Material Description': 'naam', 'PV': 'productieversie' },
+    stock: { 'Material': 'materiaal', 'Plant': 'plant', 'Unrestricted Stock': 'vrije voorraad', 'Total Value': 'waarde',
+             'Total Stock': 'totale voorraad', 'Value of Unrestricted Stock': 'waarde vrij' },
+};
+
+function _ucFactor(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toLocaleString('nl-NL', { maximumFractionDigits: 6 }) : String(value);
+}
+
+// What the loader took a row of an extract for: [label, class of the row].
+const _UC_SKIPPED = { other_plant: 'andere plant', no_material: 'geen materiaal', no_quantity: 'hoeveelheid 0',
+                      no_work_center: 'geen werkplek' };
+
+function _ucExtractRole(file, entry) {
+    if (!entry) return ['', ''];
+    if (_UC_SKIPPED[entry.role]) return [_UC_SKIPPED[entry.role], 'uc-r-skip'];
+    if (file === 'bom') {
+        if (entry.uom === 'suspect') return ['eenheid?', 'uc-r-inactive'];
+        if (entry.uom_double) return ['dubbel omgerekend?', 'uc-r-unknown'];
+        if (entry.component_status === 'unknown') return ['component onbekend', 'uc-r-unknown'];
+        if (entry.parent_status === 'unknown') return ['recept onbekend', 'uc-r-unknown'];
+        if (entry.component_status === 'inactive' || entry.parent_status === 'inactive') return ['inactief', 'uc-r-inactive'];
+        return [entry.uom === 'converted' ? 'omgerekend' : 'gelezen', 'uc-r-planned'];
+    }
+    if (file === 'routing') return entry.machine_known ? ['gelezen', 'uc-r-planned'] : ['werkplek onbekend', 'uc-r-unknown'];
+    if (entry.material_status !== 'active') return ['alleen voorraad', 'uc-r-stock'];
+    return [entry.added_to ? 'opgeteld' : 'in de planning', 'uc-r-planned'];
+}
+
+// How many rows of a file ask for a look, and how many warnings it has.
+function _ucFileIssues(check, file) {
+    const view = _ucViewOf(check, file);
+    const reading = view && view.reading;
+    let count = _ucFileWarnings(check, file).length;
+    if (!reading) return count;
+    count += (reading.marks || []).length;
+    (reading.rows || []).forEach(entry => {
+        if (file === 'forecast') {
+            if (['unknown', 'inactive', 'orphan'].includes(entry.role)) count += 1;
+        } else if (['uc-r-unknown', 'uc-r-inactive'].includes(_ucExtractRole(file, entry)[1])) {
+            count += 1;
+        }
+    });
+    return count;
+}
+
+function _ucFileTabsHtml(check, shownFile) {
+    if (!check.extracts || !Object.keys(check.extracts).length) return '';
+    let html = '<div class="uc-file-tabs" id="uploadCheckFileTabs">';
+    _UC_FILES.forEach(([file, label]) => {
+        if (!_ucViewOf(check, file)) return;
+        const issues = _ucFileIssues(check, file);
+        html += `<button type="button" class="uc-file-tab${file === shownFile ? ' uc-tab-on' : ''}" data-file="${file}" `
+            + `onclick="uploadCheckShowFile(this.dataset.file)">${label}${issues ? ` <span class="uc-badge">${issues}</span>` : ''}</button>`;
+    });
+    return html + '</div>';
+}
+
+function _ucExtractLegendHtml(file, reading) {
+    if (!reading) return '';
+    let chips = '<span class="uc-chip uc-k-planned">gelezen</span>';
+    if (file === 'bom') {
+        chips += '<span class="uc-chip uc-k-unknown">niet in de masterdata</span>'
+            + '<span class="uc-chip uc-k-inactive">inactief of eenheid in twijfel</span>';
+    }
+    if (file === 'routing') chips += '<span class="uc-chip uc-k-unknown">werkplek niet in de masterdata</span>';
+    if (file === 'stock') chips += '<span class="uc-chip uc-k-stock">alleen voorraad</span><span class="uc-chip uc-k-bad">cel zonder getal</span>';
+    return `<div class="uc-legend" id="uploadCheckLegend">${chips}<span class="uc-chip uc-k-skip">overgeslagen</span>`
+        + '<span class="uc-chip uc-k-header">kopregel</span></div>';
+}
+
+// A sheet cell and a value the loader read from it (through pandas) are the
+// same text: '600000001' and 600000001 and '600000001.0' are one material.
+function _ucSameText(value, text) {
+    if (value === undefined || value === null) return false;
+    const norm = v => {
+        const shown = String(v).trim();
+        return /^-?\d+\.0$/.test(shown) ? shown.slice(0, -2) : shown;
+    };
+    return norm(value) === norm(text);
+}
+
+// Whether the loader's rows are the rows of this sheet: the header holds the
+// names pandas read and every row the material the loader read from it (the
+// same check as ui/upload_check.extract_reading; made here, because the cells
+// arrive when the tab is opened). Rows that would land elsewhere are not drawn.
+function _ucPlacedOn(reading, grid) {
+    if (reading.aligned === false) return false;
+    if (reading.aligned === true) return true;
+    if (reading._placedOn && reading._placedOn.grid === grid) return reading._placedOn.placed;
+    const cells = _ucCellsOf(grid);
+    const header = cells.get(reading.header_row) || new Map();
+    let placed = (reading.columns || []).every(column => {
+        const cell = header.get(column.col);
+        return !!cell && _ucSameText(cell[0], column.name);
+    });
+    const key = (reading.columns || []).find(column => column.name === reading.key_column);
+    if (placed && key) {
+        placed = (reading.rows || []).every(entry => {
+            const value = entry[reading.key_field];
+            if (!value) return true;
+            const line = cells.get(entry.row);
+            const cell = line ? line.get(key.col) : null;
+            return !!cell && _ucSameText(cell[0], value);
+        });
+    }
+    Object.defineProperty(reading, '_placedOn', { value: { grid, placed }, enumerable: false, configurable: true });
+    return placed;
+}
+
+function _ucExtractGridHtml(file, view, grid) {
+    const reading = view.reading && view.reading.sheet === grid.name ? view.reading : null;
+    const placed = reading ? _ucPlacedOn(reading, grid) : false;
+    const index = placed ? _ucIndexOf(reading) : null;
+    const columns = reading ? new Map((reading.columns || []).map(column => [column.col, column])) : null;
+    // Rows the loader skipped (another plant, no material, ...) are mostly
+    // many and all alike: hidden unless the planner asks for them.
+    const hideSkipped = placed && !uploadCheck.showSkipped;
+    const cells = _ucCellsOf(grid);
+    const lastCol = grid.last_col || 0;
+    const lastRow = grid.last_row || 0;
+    const classes = [];
+    for (let col = 0; col < lastCol; col++) {
+        const column = columns ? columns.get(col) : null;
+        classes.push(!reading ? '' : (column && column.used ? 'uc-c-used' : 'uc-c-unread'));
+    }
+    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}" data-file="${file}"><thead><tr><th class="uc-g-rownum"></th>`;
+    if (reading) html += '<th class="uc-g-role">gelezen als</th>';
+    for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    html += '</tr>';
+    if (reading) {
+        html += '<tr class="uc-g-meaning"><th class="uc-g-rownum"></th><th class="uc-g-role"></th>';
+        for (let col = 0; col < lastCol; col++) {
+            const column = columns.get(col);
+            const label = column && column.used ? ((_UC_COLUMN_LABELS[file] || {})[column.name] || column.name) : '';
+            html += `<th class="${classes[col]}" data-c="${col}">${escapeHtml(label)}</th>`;
+        }
+        html += '</tr>';
+    }
+    html += '</thead><tbody>';
+    for (let row = 1; row <= lastRow; row++) {
+        const entry = index ? index.rows.get(row) : null;
+        if (hideSkipped && entry && _UC_SKIPPED[entry.role]) continue;
+        const [label, rowClass] = placed && row === reading.header_row ? ['kopregel', 'uc-r-header'] : _ucExtractRole(file, entry);
+        const line = cells.get(row);
+        html += `<tr data-r="${row}" class="${rowClass}"><td class="uc-g-rownum">${row}</td>`;
+        if (reading) html += `<td class="uc-g-role">${escapeHtml(label)}</td>`;
+        for (let col = 0; col < lastCol; col++) {
+            const cell = line ? line.get(col) : null;
+            let cls = classes[col];
+            const mark = index ? _UC_MARK_CLASS[index.marks.get(`${row}:${col}`)] : '';
+            if (mark) cls += ` ${mark}`;
+            if (cell && cell[1] === 's') cls += ' uc-txt';
+            if (cell && cell[1] === 'e') cls += ' uc-v-error';
+            html += `<td class="${cls}" data-c="${col}">${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : ''}</td>`;
+        }
+        html += '</tr>';
+    }
+    return html + '</tbody></table>';
+}
+
+// What one cell of an extract was taken for, in words.
+function _ucDescribeExtractCell(file, view, grid, row, col) {
+    const reading = view && view.reading && view.reading.sheet === grid.name ? view.reading : null;
+    const name = _ucColumnName(col);
+    const column = reading ? (reading.columns || []).find(item => item.col === col) : null;
+    if (!row) {
+        if (!reading) return `Kolom ${name}.`;
+        if (!column || !column.used) return `Kolom ${name} wordt niet gelezen.`;
+        return `Kolom ${name}: '${column.name}', gelezen als ${(_UC_COLUMN_LABELS[file] || {})[column.name] || column.name}.`;
+    }
+    const line = _ucCellsOf(grid).get(row);
+    const cell = line ? line.get(col) : null;
+    const parts = [`Cel ${name}${row}: ${cell ? '“' + _ucCellText(cell[0], cell[1]) + '”' : 'leeg'}.`];
+    if (!reading) {
+        parts.push('Dit blad wordt niet gelezen.');
+        return parts.join(' ');
+    }
+    if (!_ucPlacedOn(reading, grid)) {
+        parts.push('De regels konden niet aan het blad gekoppeld worden.');
+        return parts.join(' ');
+    }
+    if (row === reading.header_row) {
+        parts.push('Kopregel.');
+        return parts.join(' ');
+    }
+    const index = _ucIndexOf(reading);
+    const entry = index.rows.get(row);
+    if (!entry) {
+        parts.push('Niet gelezen.');
+        return parts.join(' ');
+    }
+    const skipped = {
+        other_plant: `Andere plant (${entry.plant || '?'}): niet gelezen.`,
+        no_material: 'Geen materiaal: niet gelezen.',
+        no_quantity: 'Hoeveelheid 0 of leeg: niet gelezen.',
+        no_work_center: 'Geen werkplek: niet gelezen.',
+    }[entry.role];
+    if (skipped) {
+        parts.push(skipped);
+        return parts.join(' ');
+    }
+    if (!column || !column.used) parts.push('Deze kolom wordt niet gelezen.');
+    if (file === 'bom') {
+        parts.push(`Recept ${entry.parent}, component ${entry.component}.`);
+        if (entry.factor) parts.push(`Eenheid ${entry.unit}: de hoeveelheid telt ×${_ucFactor(entry.factor)}.`);
+        if (entry.uom === 'suspect') parts.push('Deze component lijkt in kg ingevoerd terwijl het recept in ton staat: beslis bovenaan.');
+        if (entry.uom === 'converted') parts.push(`Omgerekend met de bevestigde factor ×${_ucFactor(entry.override)}.`);
+        if (entry.uom_double) parts.push('Na de omrekening is de dosering onwaarschijnlijk klein: misschien is de bron al omgerekend.');
+        if (entry.component_status === 'unknown') parts.push('De component staat niet in de masterdata.');
+        if (entry.component_status === 'inactive') parts.push('De component is inactief in de masterdata.');
+        if (entry.parent_status === 'unknown') parts.push('Het recept staat niet in de masterdata.');
+        if (entry.parent_status === 'inactive') parts.push('Het recept is inactief in de masterdata.');
+        if (entry.coproduct) parts.push('Co-product.');
+    } else if (file === 'routing') {
+        parts.push(`Routing van ${entry.material} op werkplek ${entry.work_center}.`);
+        if (!entry.machine_known) parts.push('Deze werkplek staat niet in de masterdata.');
+        if (entry.material_status === 'unknown') parts.push('Het materiaal staat niet in de masterdata.');
+        if (entry.material_status === 'inactive') parts.push('Het materiaal is inactief in de masterdata.');
+    } else {
+        parts.push(`Voorraad van ${entry.material}.`);
+        if (index.marks.get(`${row}:${col}`) === 'unreadable') parts.push('Geen getal: als 0 gelezen.');
+        parts.push(entry.material_status === 'active' ? 'Telt mee in de planning.' : 'Niet in de planning: alleen voorraad.');
+        if (entry.added_to) parts.push(`Opgeteld bij rij ${entry.added_to} (zelfde materiaal).`);
+    }
+    return parts.join(' ');
+}
+
+function _ucExtractViewHtml(check, file) {
+    const view = _ucViewOf(check, file);
+    let html = _ucFileWarningsHtml(check, file);
+    if (!view.grids) {
+        const cached = uploadCheck.sheetCache[file];
+        if (cached && cached.error) {
+            return html + `<div class="uc-refusal" id="uploadCheckSheetError">Het bestand kon niet worden getoond: ${escapeHtml(cached.error)} `
+                + `<button type="button" class="uc-tab-read" data-file="${file}" onclick="uploadCheckRetrySheet(this.dataset.file)">Opnieuw</button></div>`;
+        }
+        _ucLoadSheet(file);
+        return html + '<div class="uc-note" id="uploadCheckSheetLoading">Het bestand wordt geladen...</div>';
+    }
+    const shown = _ucShownGrid(check);
+    if (!shown) return html + '<div class="uc-note">Dit bestand kon niet worden getoond.</div>';
+    const reading = view.reading && view.reading.sheet === shown.name ? view.reading : null;
+    const placed = reading ? _ucPlacedOn(reading, shown) : false;
+    if (reading && !placed) {
+        html += '<div class="uc-warning" id="uploadCheckNotPlaced">De regels konden niet aan het blad gekoppeld worden; '
+            + 'alleen de kolommen zijn aangeduid.</div>';
+    }
+    if (reading && placed) {
+        const skipped = (reading.rows || []).filter(entry => _UC_SKIPPED[entry.role]).length;
+        if (skipped) {
+            html += `<div class="uc-note" id="uploadCheckSkipped">${_ucCount(skipped, 'overgeslagen rij', 'overgeslagen rijen')} `
+                + `(andere plant, geen materiaal, ...) ${uploadCheck.showSkipped ? 'staan erbij' : 'zijn verborgen'}. `
+                + `<button type="button" class="uc-tab-read" onclick="uploadCheckToggleSkipped()">${uploadCheck.showSkipped ? 'Verberg' : 'Toon'}</button></div>`;
+        }
+    }
+    html += _ucExtractLegendHtml(file, reading);
+    html += `<div class="uc-sheet-wrap" id="uploadCheckSheetWrap" onmouseover="uploadCheckCellInfo(event)">${_ucExtractGridHtml(file, view, shown)}</div>`;
+    if (shown.cut_rows || shown.cut_cols) {
+        html += '<div class="uc-note">Het blad is groter dan hier getoond; de lezing gaat over het hele blad.</div>';
+    }
+    html += `<div class="uc-note uc-cell-info" id="uploadCheckCellInfo">${reading
+        ? 'Ga met de muis over een cel om te zien hoe ze gelezen wordt.' : 'Dit blad wordt niet gelezen.'}</div>`;
+    let tabs = '<div class="uc-tabs" id="uploadCheckTabs">';
+    (view.grids || []).forEach(grid => {
+        const note = view.reading && view.reading.sheet === grid.name ? ' · gelezen' : (grid.hidden ? ' · verborgen' : '');
+        tabs += `<button type="button" class="uc-tab${grid === shown ? ' uc-tab-on' : ''}" data-sheet="${escapeHtml(grid.name)}" `
+            + `onclick="uploadCheckShowSheet(this.dataset.sheet)">${escapeHtml(grid.name + note)}</button>`;
+    });
+    return html + tabs + '</div>';
+}
+
+// The cells of an extract, fetched when its tab is first opened and kept for
+// as long as the pop-up is open (they do not depend on the planning month).
+async function _ucLoadSheet(file) {
+    if (uploadCheck.sheetLoading[file] || uploadCheck.sheetCache[file]) return;
+    const sent = uploadCheck.input && uploadCheck.input.files ? uploadCheck.input.files[file] : null;
+    const generation = uploadCheck.generation;
+    uploadCheck.sheetLoading[file] = true;
+    let entry;
+    try {
+        if (!sent) throw new Error('het bestand is niet meer beschikbaar');
+        const form = new FormData();
+        form.append('file', sent);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), uploadCheck.uploadDeadlineMs);
+        try {
+            const res = await fetch('/api/upload/sheet', { method: 'POST', body: form, signal: controller.signal });
+            const body = await res.json().catch(() => ({}));
+            entry = res.ok && Array.isArray(body.grids) ? { grids: body.grids } : { error: body.error || ('HTTP ' + res.status) };
+        } finally {
+            clearTimeout(timer);
+        }
+    } catch (err) {
+        entry = { error: (err && err.message) || String(err) };
+    } finally {
+        uploadCheck.sheetLoading[file] = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    uploadCheck.sheetCache[file] = entry;
+    if (uploadCheck.open && uploadCheck.check && _ucShownFile(uploadCheck.check) === file) {
+        const holder = document.getElementById('uploadCheckSheetView');
+        if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+    }
+}
+
+function uploadCheckRetrySheet(file) {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    delete uploadCheck.sheetCache[file];
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+function uploadCheckToggleSkipped() {
+    if (!uploadCheck.open || !uploadCheck.check) return;
+    uploadCheck.showSkipped = !uploadCheck.showSkipped;
+    const holder = document.getElementById('uploadCheckSheetView');
+    if (holder) holder.innerHTML = _ucSheetViewHtml(uploadCheck.check);
+}
+
+// ----- Decisions that belong in the check: units of the BOM, missing master records -----
+// Taken here, they are kept at once, as anywhere else in the application
+// (they hold for every instance), and the files are checked again: the
+// decision changes what they read as. After the check nothing is left to decide.
+
+function _ucDecisionsHtml(check) {
+    const open = (check.uom && check.uom.open) || [];
+    if (!open.length) return '';
+    let html = '<div class="uc-section" id="uploadCheckDecisions"><div class="uc-title">Eerst beslissen: eenheden in de BOM</div>'
+        + '<div class="uc-note">Deze componenten lijken in kg ingevoerd terwijl het recept in ton staat. Je keuze geldt voor '
+        + 'alle instanties en wordt meteen bewaard; daarna worden de bestanden opnieuw gecontroleerd.</div>';
+    open.forEach(suspect => {
+        const factor = suspect.proposed_factor || 0.001;
+        html += `<div class="uc-decision" data-component="${escapeHtml(suspect.component_material)}">`
+            + `<b>${escapeHtml(suspect.component_material)}</b> ${escapeHtml(suspect.component_name || '')}: `
+            + `${_ucCount((suspect.recipes || []).length, 'recept', 'recepten')}, tot ${escapeHtml(_ucFactor(suspect.max_ratio))} `
+            + `per eenheid van het recept; omgerekend (×${escapeHtml(_ucFactor(factor))}) `
+            + `${escapeHtml(_ucFactor(Number(suspect.max_ratio) * factor))}. `
+            + `<button type="button" class="uc-tab-read" data-action="convert" `
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'convert')"${_uploadCheckFrozen()}>Omrekenen</button> `
+            + `<button type="button" class="uc-tab-read" data-action="dismiss" `
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'dismiss')"${_uploadCheckFrozen()}>Klopt zo</button>`
+            + '</div>';
+    });
+    return html + '</div>';
+}
+
+async function uploadCheckUomDecide(component, action) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    const suspect = ((uploadCheck.check.uom || {}).open || []).find(item => item.component_material === component);
+    if (!suspect || (action !== 'convert' && action !== 'dismiss')) return;
+    const decision = { component, action };
+    if (action === 'convert') decision.factor = suspect.proposed_factor || 0.001;
+    await _ucDecideThenRecheck('Beslissing bewaren...', '/api/uom/decisions', { decisions: [decision] });
+}
+
+async function uploadCheckAddToMaster(material) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    if (!((uploadCheck.check.consistency || []).some(item => item.material === material))) return;
+    await _ucDecideThenRecheck('Materiaal toevoegen...', '/api/master_data/materials/add', { material });
+}
+
+async function _ucDecideThenRecheck(busyText, url, body) {
+    const generation = uploadCheck.generation;
+    uploadCheck.busy = true;
+    let error = '';
+    try {
+        _renderUploadCheckFooter();
+        setBusy(true, busyText);
+        try {
+            const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify(body) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || data.error) error = data.error || ('HTTP ' + res.status);
+        } finally {
+            setBusy(false);
+        }
+    } catch (err) {
+        error = (err && err.message) || String(err);
+    } finally {
+        uploadCheck.busy = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    if (error) {
+        uploadCheck.error = 'Niet bewaard: ' + error;
+        renderUploadCheck();
+        return;
+    }
+    uploadCheck.decided = true;
+    await _recheckUpload();
 }
 
 // Which columns of the sheet the plan reads, in one line.
@@ -13683,7 +14160,8 @@ function _ucOtherFiles(check) {
 }
 
 function _ucNotices(check) {
-    const warnings = check.warnings || [];
+    // A warning about a file that is shown is shown with that file.
+    const warnings = (check.warnings || []).filter(item => !_ucShownWithFile(check, item));
     const replaced = (check.replaces || []).filter(item => !item.identical);
     const loose = check.consistency || [];
     if (!warnings.length && !replaced.length && !loose.length) return '';
@@ -13702,6 +14180,16 @@ function _ucNotices(check) {
             + `${item.issue === 'inactive' ? 'inactief' : 'ontbreekt'})`).join('\n');
         html += `<div class="uc-warning" title="${escapeHtml(list)}">BOM en forecast verwijzen naar ${_ucCount(loose.length, 'materiaal dat', 'materialen die')} `
             + 'niet actief in de masterdata staan. &#9432;</div>';
+        // A missing master record can be added here, as from the banner it
+        // used to come with; the files are then checked again.
+        const missing = loose.filter(item => item.issue !== 'inactive').slice(0, 10);
+        if (missing.length) {
+            html += '<div class="uc-note" id="uploadCheckAddMaster">' + missing.map(item =>
+                `<span class="uc-add">${escapeHtml(item.material)} <button type="button" class="uc-tab-read" `
+                + `data-material="${escapeHtml(item.material)}" onclick="uploadCheckAddToMaster(this.dataset.material)"`
+                + `${_uploadCheckFrozen()} title="Voegt nu een minimaal record toe aan de masterdata (ook als je annuleert); `
+                + `vul prijs en inrichting later aan in de masterdata.">+ masterdata</button></span>`).join('') + '</div>';
+        }
     }
     return html + '</div>';
 }
@@ -13745,6 +14233,7 @@ function _uploadCheckHtml() {
         (check.refusals || []).forEach(text => {
             html += `<div class="uc-refusal" data-uc-refusal="1">${escapeHtml(text)}</div>`;
         });
+        html += _ucDecisionsHtml(check);
         html += _ucPlanSection(check) + _ucForecastSection(check) + _ucOtherFiles(check) + _ucNotices(check);
     }
     return html;

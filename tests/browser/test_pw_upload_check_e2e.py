@@ -589,3 +589,53 @@ def test_the_pop_up_shows_the_forecast_file_with_how_the_server_read_it(check_pa
         f"Kolom C: {month_name(wanted)} → planningsmaand {month_name(wanted)}. Gaat het plan in.")
     page.locator("#uploadCheckCancel").click()
     assert page.js_errors == []
+
+
+def test_the_bom_and_the_stock_are_shown_with_the_reading_of_the_real_loader(check_page, prepared):
+    page = check_page
+    choose(page, prepared)
+    page.fill("#planningMonth", prepared["start"])
+
+    page.evaluate("uploadMultiFiles()")
+
+    tabs = page.locator("#uploadCheckFileTabs .uc-file-tab")
+    expect(tabs).to_have_count(4)
+    page.locator("#uploadCheckFileTabs .uc-file-tab[data-file='bom']").click()
+    rows = page.locator("#uploadCheckGrid tbody tr")
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "bom")
+    expect(rows.nth(0).locator("td.uc-g-role")).to_have_text("kopregel")
+    expect(rows.nth(1).locator("td.uc-g-role")).to_have_text("gelezen")
+    page.locator("#uploadCheckFileTabs .uc-file-tab[data-file='stock']").click()
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "stock")
+    expect(rows.nth(1).locator("td.uc-g-role")).to_have_text("in de planning")
+    page.locator("#uploadCheckCancel").click()
+    assert page.js_errors == []
+
+
+def test_after_the_check_the_planner_starts_from_a_clean_slate(check_page, prepared):
+    """Planning months without a forecast column are ticked off in the check.
+    Every calculation then gives its warning about them, and the results do
+    not show it again: the session keeps it as seen."""
+    page = check_page
+    choose(page, prepared, forecast="forecast_later")
+    page.fill("#planningMonth", prepared["start"])
+    page.fill("#uploadSessionName", "Schone lei")
+    page.evaluate("uploadMultiFiles()")
+    expect(page.locator("#uploadCheckAck")).to_be_visible()
+    page.locator("#uploadCheckAck").check()
+
+    page.locator("#uploadCheckOk").click()
+
+    expect(page.locator("#uploadCheckModal")).to_be_hidden(timeout=30000)
+    expect(page.locator("#appNotice")).not_to_contain_text("Let op")
+    active = server_sessions(prepared)[1]
+    meta = stored_sessions(prepared)[active]["metadata"]
+    calculated = requests.post(prepared["base"] + "/api/calculate", timeout=600, json={
+        "planning_month": meta["planning_month"], "months_actuals": meta["months_actuals"],
+        "months_forecast": meta["months_forecast"]})
+    assert calculated.ok and calculated.json().get("success"), calculated.text
+    results = requests.get(prepared["base"] + "/api/results", timeout=TIMEOUT).json()
+    assert not any("geen kolom voor" in w["message"] for w in results["load_warnings"])
+    seen = stored_sessions(prepared)[active]["metadata"]["acknowledged"]["load_warnings"]
+    assert any("geen kolom voor" in message for _source, message in seen)
+    assert page.js_errors == []

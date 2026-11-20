@@ -6,6 +6,7 @@ from typing import Callable
 from flask import Blueprint, jsonify
 
 from modules.inventory_quality_engine import InventoryQualityEngine
+from ui import upload_check
 from modules.models import LineType
 from ui.scoping import (
     group_material_set,
@@ -58,14 +59,21 @@ def create_read_blueprint(
         if baseline_results:
             response['baseline_results'] = baseline_results
         response.update(moq_warnings_payload(current_engine))
+        # What the planner saw and approved in the check of the upload is not
+        # shown again (ui/upload_check.py, acknowledged_at_upload): after the
+        # upload the planner starts from a clean slate. Anything else, such as
+        # a finding after other master data, still is.
+        seen = upload_check.acknowledged_of(sess)
         # Master-consistency: transactionele verwijzingen naar materialen
         # zonder (actief) masterrecord — de juni-2026-fout-klasse.
-        response['master_consistency'] = list(
-            getattr(current_engine.data, 'master_consistency_warnings', None) or [])
+        response['master_consistency'] = [
+            w for w in (getattr(current_engine.data, 'master_consistency_warnings', None) or [])
+            if (w.get('material'), w.get('issue')) not in seen['master_consistency']]
         # Load warnings: sheets and cells for which the loader fell back to a
         # default. These used to reach the console only.
-        response['load_warnings'] = list(
-            getattr(current_engine.data, 'load_warnings', None) or [])
+        response['load_warnings'] = [
+            w for w in (getattr(current_engine.data, 'load_warnings', None) or [])
+            if (w.get('source'), w.get('message')) not in seen['load_warnings']]
         # What the forecast reader took in (sheet, column, months, volumes).
         response['forecast_summary'] = getattr(current_engine.data, 'forecast_summary', None)
         return jsonify(response)
