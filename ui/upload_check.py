@@ -333,7 +333,8 @@ def _material_status(loader, code) -> str:
 def _extract_row(kind, entry, loader, uom) -> dict:
     """One row of an extract as the loader took it, with what follows from the master data."""
     row = {'role': entry['role']}
-    for key in ('plant', 'parent', 'component', 'material', 'work_center', 'unit'):
+    # usage / kept_usage: a BOM of the parent other than its production BOM.
+    for key in ('plant', 'parent', 'component', 'material', 'work_center', 'unit', 'usage', 'kept_usage'):
         if entry.get(key):
             row[key] = entry[key]
     if entry.get('factor') is not None and entry['factor'] != 1:

@@ -1857,6 +1857,35 @@ def extracts(app):
     }
 
 
+MULTI_BOM_HEADER = BOM_HEADER + ['BOM Usage', 'Alternative BOM']
+
+
+def _multi_bom(app):
+    """Parent M1 with three BOMs (usage 1, 2 and 3, each with its own share
+    of one component), in the order of the SAP extract."""
+    return _extract(app.tmp / 'bom_drie_stuklijsten.xlsx', 'EXP_BOM', MULTI_BOM_HEADER, [
+        ['M1', 'M2', '5231', 'NLX1', 0.06, 1.0, 'Parent', 'Child', '', 'PV01', '', 'TO', '1', '1'],   # 2
+        ['M1', 'M2', '10901', 'NLX1', 0.02, 1.0, 'Parent', 'Child', '', 'PV01', '', 'TO', 2, '1'],    # 3
+        ['M1', 'M2', '10902', 'NLX1', 0.04, 1.0, 'Parent', 'Child', '', 'PV01', '', 'TO', '3', '1'],  # 4
+    ])
+
+
+def test_a_parent_with_several_boms_is_read_with_its_production_bom(app):
+    """The engine takes one quantity per parent and component. With several
+    BOMs the last row of the file won (4 %) while the row label showed the
+    first (6 %). The production BOM (usage 1) is read; the others are shown
+    as not used, and the check says so."""
+    check = preview(app, files={'bom': _multi_bom(app)})
+
+    rows = check['extracts']['bom']['reading']['rows']
+    assert [(row['row'], row['role']) for row in rows] == [(2, 'read'), (3, 'other_bom'), (4, 'other_bom')]
+    assert [(row.get('usage'), row.get('kept_usage')) for row in rows[1:]] == [('2', '1'), ('3', '1')]
+    assert check['counts']['bom_items'] == 1
+    warning = [w['message'] for w in check['warnings'] if w['source'] == 'BOM']
+    assert len(warning) == 1 and 'M1 (Parent) heeft 3 stuklijsten' in warning[0]
+    assert 'verbruik 1 (stuklijst 00005231' in warning[0]
+
+
 def test_the_bom_is_shown_with_what_the_loader_took_every_row_for(app, extracts):
     check = preview(app, files=extracts)
 
