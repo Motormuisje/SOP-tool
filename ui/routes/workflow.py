@@ -18,7 +18,7 @@ from flask import Blueprint, jsonify, render_template, request
 from werkzeug.utils import secure_filename
 
 from modules.data_loader import FORECAST_SHEET_KEY
-from modules.forecast_table import ForecastLayoutError, forecast_workbook_view
+from modules.forecast_table import ForecastLayoutError, forecast_workbook_view, load_sheets
 from modules.planning_engine import PlanningEngine
 from ui import upload_check
 # Concurrent calculates mutate shared cycle-manager state AND race with the
@@ -97,6 +97,24 @@ def create_workflow_blueprint(
             classify_upload_exception,
             save_sessions_to_disk,
         )
+
+    @bp.route('/api/upload/sheet', methods=['POST'])
+    def upload_sheet():
+        """The cells of one workbook as the upload check shows them.
+
+        Asked for when the planner opens the tab of BOM, routing or stock:
+        the check itself carries how the file was read, not its cells.
+        Reads the file it is sent and stores nothing.
+        """
+        sent = request.files.get('file')
+        if sent is None or not sent.filename:
+            return jsonify({'error': 'Er is geen bestand meegestuurd.'}), 400
+        try:
+            sheets = load_sheets(io.BytesIO(sent.read()))
+        except Exception as exc:
+            return jsonify({'error': f'Het bestand kan niet worden getoond: {exc}'}), 400
+        return jsonify({'grids': [upload_check.sheet_grid(sheet, upload_check.VIEW_MAX_CELLS_ALONE)
+                                  for sheet in sheets]})
 
     @bp.route('/api/upload/commit', methods=['POST'])
     def open_upload_commit():
@@ -227,6 +245,7 @@ def _session_payload(
     months_actuals=None,
     months_forecast=None,
     upload_commit_id=None,
+    acknowledged=None,
 ):
     payload = {
         'id': session_id,
@@ -253,6 +272,9 @@ def _session_payload(
             # The id of the commit that made this session, when the page gave
             # one: the same commit sent again is answered with this session.
             'upload_commit_id': upload_commit_id,
+            # What the planner saw and approved in the check of this upload
+            # (ui/upload_check.acknowledged_at_upload): not shown again after.
+            'acknowledged': acknowledged,
             # What the forecast reader took in, for the file banner of an
             # instance that has no results yet (None for a loader without one).
             'forecast': getattr(loader, 'forecast_summary', None),
@@ -623,6 +645,7 @@ def _decide(upload, loader, files, services):
         # up inside the lock, so that the two cannot pass each other.
         if upload.commit_id and upload.commit_id not in services.open_commits:
             return jsonify({'error': _COMMIT_SPENT, 'error_kind': 'commit_spent'}), 409
+        check = None
         if upload.approved:
             # Built inside the lock: which sessions read the files that are
             # about to be replaced must not change between check and commit.
@@ -630,7 +653,7 @@ def _decide(upload, loader, files, services):
                                  services.sessions)
             if check['digest'] != upload.approved or not check['accepted']:
                 return _answer_refused_check(check, upload, ' '.join(check['refusals']), 'refused')
-        return _commit_multi_file(upload, loader, params, services)
+        return _commit_multi_file(upload, loader, params, services, check)
 
 
 def _session_of_commit(sessions, commit_id):
@@ -697,13 +720,29 @@ def _build_check(upload, loader, files, blocking, missing, params, sessions):
             months_forecast)
         refusals.extend(planning_refusals)
     sheets, options, table = _forecast_workbook(upload)
+    extracts, uom = _extract_views(loader)
     return upload_check.build_check(
         files=files, refusals=refusals, staging=upload.staging,
         forecast_sheet=upload.forecast_sheet, sheets=options, loader=loader,
         planning=planning, view=upload_check.forecast_view(sheets, table, loader, planning),
+        extracts=extracts, uom=uom,
         warnings=_upload_warnings(upload, loader),
         replaces=upload_check.replaced_files(upload.staged_paths, upload.saved_paths, sessions),
         master=upload.master_identity())
+
+
+def _extract_views(loader):
+    """How BOM, routing and stock were read, and the unit check of the BOM.
+
+    The reading only: the page fetches the cells of a workbook when the
+    planner opens its tab (/api/upload/sheet). A check therefore neither
+    carries nor waits for three workbooks the planner may not look at.
+    """
+    from ui import uom_store
+    uom = upload_check.uom_state(loader, uom_store.get_dismissed())
+    views = {kind: upload_check.extract_view(kind, None, loader, uom)
+             for kind in ('bom', 'routing', 'stock')}
+    return views, uom
 
 
 def _upload_warnings(upload, loader):
@@ -727,7 +766,7 @@ def _answer_refused_check(check, upload, refusal, kind):
     return jsonify({'error': refusal, 'error_kind': kind, 'preview': check}), 400
 
 
-def _commit_multi_file(upload, loader, params, services):
+def _commit_multi_file(upload, loader, params, services, check=None):
     """Store the accepted set as a session: files, session and store, or none of them.
 
     The session is put together before anything moves. The files then go into
@@ -738,7 +777,17 @@ def _commit_multi_file(upload, loader, params, services):
     planning_month, months_actuals, months_forecast = params
     sessions = services.sessions
     bom_filename = request.files['bom_file'].filename
-    upload_warnings = upload_check.answer_warnings(_upload_warnings(upload, loader), upload.staging)
+    # A checked commit: the planner saw every warning in the check and
+    # approved it, so the answer carries none and the session keeps them as
+    # seen. An upload without the check answers with them, as it always did.
+    if check is not None:
+        upload_warnings = []
+        acknowledged = upload_check.acknowledged_at_upload(
+            loader, upload.staging, upload.out_upload_dir, check.get('planning'))
+    else:
+        upload_warnings = upload_check.answer_warnings(_upload_warnings(upload, loader),
+                                                       upload.staging)
+        acknowledged = None
     session_id = str(uuid.uuid4())
     session = _session_payload(
         session_id,
@@ -752,6 +801,7 @@ def _commit_multi_file(upload, loader, params, services):
         months_actuals=months_actuals,
         months_forecast=months_forecast,
         upload_commit_id=upload.commit_id or None,
+        acknowledged=acknowledged,
     )
     upload.src.apply_to_session(session)
     # The answer is put together before anything moves: once the session is

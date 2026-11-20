@@ -787,14 +787,13 @@ def test_an_upload_whose_answer_was_lost_is_found_on_the_server_by_its_id(browse
     assert page.js_errors == []
 
 
-def test_the_warnings_of_a_lost_answer_are_those_of_the_check_that_was_approved(browser_page):
-    """The lost answer carried the warnings of the upload and of the forecast.
-    The page shows them all the same: they are in the check the planner
-    approved, which is what the commit stored."""
+def test_a_lost_answer_brings_back_no_warning_they_were_seen_in_the_check(browser_page):
+    """The planner saw every warning in the check and approved it. After the
+    upload, also after an answer that was lost, the notice does not list
+    them again: the planner starts from a clean slate."""
     page = browser_page
     Server(page, [stored(page)])
     noted = check(warnings=[{"source": "Upload", "message": "De naam lijkt geen forecastbestand."},
-                            {"source": "Stock", "message": "Voorraadregel overgeslagen."},
                             {"source": "Forecast", "message": "Maandkolom 2026-12 ontbreekt."}])
     open_check(page, [(200, {"preview": noted}), drop], month="2026-10")
     expect(page.locator("#uploadCheckOk")).to_be_enabled()
@@ -802,9 +801,9 @@ def test_the_warnings_of_a_lost_answer_are_those_of_the_check_that_was_approved(
     page.locator("#uploadCheckOk").click()
 
     expect(page.locator("#uploadCheckModal")).to_be_hidden()
-    expect(page.locator("#appNotice")).to_contain_text(
-        "Let op: De naam lijkt geen forecastbestand. · Maandkolom 2026-12 ontbreekt. " + RECOVERED)
-    expect(page.locator("#appNotice")).not_to_contain_text("Voorraadregel")
+    expect(page.locator("#appNotice")).to_contain_text(RECOVERED)
+    expect(page.locator("#appNotice")).not_to_contain_text("Let op")
+    expect(page.locator("#appNotice")).not_to_contain_text("Maandkolom 2026-12")
 
 
 def test_an_upload_that_was_stored_while_another_instance_became_active_is_not_put_on_screen(
@@ -1636,3 +1635,277 @@ def test_a_check_without_a_view_shows_no_sheet(browser_page):
     expect(page.locator("#uploadCheckGrid")).to_have_count(0)
     expect(page.locator("#uploadCheckPlanColumns")).to_have_count(0)
     assert page.js_errors == []
+
+
+# ---------------------------------------------------------------------------
+# BOM, routing and stock next to the forecast, and the decisions of the check
+# ---------------------------------------------------------------------------
+
+BOM_GRID = _sheet("EXP_BOM", [
+    [1, [[0, "Material", "s"], [1, "Component", "s"], [2, "Plant", "s"],
+         [3, "BILLOFMATERIALITEMQUANTITY", "s"], [4, "Opmerking", "s"]]],
+    [2, [[0, "M-0001", "s"], [1, "M-0002", "s"], [2, "NLX1", "s"], [3, 1, "n"]]],
+    [3, [[0, "M-0001", "s"], [1, "M-0099", "s"], [2, "NLX1", "s"], [3, 300, "n"]]],
+    [4, [[0, "M-0001", "s"], [1, "M-0002", "s"], [2, "NLX2", "s"], [3, 2, "n"]]],
+], 4, 5)
+
+BOM_READING = {
+    "sheet": "EXP_BOM", "header_row": 1, "aligned": True,
+    "columns": [{"col": 0, "name": "Material", "used": True}, {"col": 1, "name": "Component", "used": True},
+                {"col": 2, "name": "Plant", "used": True},
+                {"col": 3, "name": "BILLOFMATERIALITEMQUANTITY", "used": True},
+                {"col": 4, "name": "Opmerking", "used": False}],
+    "rows": [{"row": 2, "role": "read", "parent": "M-0001", "component": "M-0002",
+              "parent_status": "active", "component_status": "active"},
+             {"row": 3, "role": "read", "parent": "M-0001", "component": "M-0099",
+              "parent_status": "active", "component_status": "unknown", "uom": "suspect"},
+             {"row": 4, "role": "other_plant", "plant": "NLX2"}],
+    "marks": [],
+}
+
+STOCK_GRID = _sheet("SAPUI5 Export", [
+    [1, [[0, "Material", "s"], [1, "Plant", "s"], [2, "Unrestricted Stock", "s"]]],
+    [2, [[0, "M-0001", "s"], [1, "NLX1", "s"], [2, 50, "n"]]],
+    [3, [[0, "M-0002", "s"], [1, "NLX1", "s"], [2, "veel", "s"]]],
+    [4, [[0, "M-0001", "s"], [1, "NLX1", "s"], [2, 5, "n"]]],
+    [5, [[0, "S-0009", "s"], [1, "NLX1", "s"], [2, 7, "n"]]],
+], 5, 3)
+
+STOCK_READING = {
+    "sheet": "SAPUI5 Export", "header_row": 1, "aligned": True,
+    "columns": [{"col": 0, "name": "Material", "used": True}, {"col": 1, "name": "Plant", "used": True},
+                {"col": 2, "name": "Unrestricted Stock", "used": True}],
+    "rows": [{"row": 2, "role": "read", "material": "M-0001", "material_status": "active"},
+             {"row": 3, "role": "read", "material": "M-0002", "material_status": "active"},
+             {"row": 4, "role": "read", "material": "M-0001", "material_status": "active", "added_to": 2},
+             {"row": 5, "role": "read", "material": "S-0009", "material_status": "unknown"}],
+    "marks": [[3, 2, "unreadable"]],
+}
+
+EXTRACTS = {"bom": {"grids": [BOM_GRID], "reading": BOM_READING},
+            "routing": {"grids": [], "reading": None},
+            "stock": {"grids": [STOCK_GRID], "reading": STOCK_READING}}
+
+STOCK_WARNING = {"source": "SAPUI5 Export", "message": "1 getalcel niet leesbaar en als 0 gerekend."}
+
+SUSPECT = {"component_material": "M-0099", "component_name": "Additief", "proposed_factor": 0.001,
+           "max_ratio": 300.0,
+           "recipes": [{"parent_material": "M-0001", "parent_name": "Materiaal A",
+                        "production_version": None, "ratio": 300.0, "converted_ratio": 0.3}]}
+
+OPEN_UNIT = {"open": [SUSPECT], "applied": {}, "double": [], "recipe_warnings": []}
+
+
+def file_tabs(page):
+    return page.locator("#uploadCheckFileTabs .uc-file-tab")
+
+
+def test_bom_routing_and_stock_are_tabs_next_to_the_forecast(browser_page):
+    page = browser_page
+    open_check(page, [(200, {"preview": check(view=VIEW, extracts=EXTRACTS, warnings=[STOCK_WARNING])})],
+               month="2026-10")
+
+    # The forecast comes first; the badge counts what asks for a look.
+    expect(file_tabs(page)).to_have_text(["Forecast 3", "BOM 1", "Routing", "Stock 2"])
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-sheet", "Blad1")
+    # A warning about a file that is shown is with that file, not in the list.
+    expect(page.locator("#uploadCheckBody")).not_to_contain_text("1 getalcel niet leesbaar")
+
+    file_tabs(page).nth(1).click()
+
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "bom")
+    meaning = page.locator("#uploadCheckGrid thead tr.uc-g-meaning th[data-c]")
+    expect(meaning).to_have_text(["recept", "component", "plant", "hoeveelheid", ""])
+    expect(page.locator("#uploadCheckGrid thead tr").nth(0).locator("th[data-c='4']")).to_have_class(
+        re.compile("uc-c-unread"))
+    roles = {1: "kopregel", 2: "gelezen", 3: "eenheid?"}
+    for row, label in roles.items():
+        expect(grid_row(page, row).locator("td.uc-g-role")).to_have_text(label)
+    # The rows the loader skipped are hidden until the planner asks for them.
+    expect(grid_row(page, 4)).to_have_count(0)
+    expect(page.locator("#uploadCheckSkipped")).to_contain_text("1 overgeslagen rij (andere plant, geen materiaal, ...) zijn verborgen.")
+    page.locator("#uploadCheckSkipped button").click()
+    expect(grid_row(page, 4).locator("td.uc-g-role")).to_have_text("andere plant")
+    grid_cell(page, 3, 1).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text(
+        "Cel B3: “M-0099”. Recept M-0001, component M-0099. Deze component lijkt in kg ingevoerd "
+        "terwijl het recept in ton staat: beslis bovenaan. De component staat niet in de masterdata.")
+    grid_cell(page, 4, 0).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text(
+        "Cel A4: “M-0001”. Andere plant (NLX2): niet gelezen.")
+
+    file_tabs(page).nth(3).click()
+
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "stock")
+    expect(page.locator("[data-uc-file-warning='stock']")).to_have_text("1 getalcel niet leesbaar en als 0 gerekend.")
+    expect(grid_cell(page, 3, 2)).to_have_class(re.compile("uc-m-bad"))
+    expect(grid_row(page, 4).locator("td.uc-g-role")).to_have_text("opgeteld")
+    expect(grid_row(page, 5).locator("td.uc-g-role")).to_have_text("alleen voorraad")
+    grid_cell(page, 3, 2).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text(
+        "Cel C3: “veel”. Voorraad van M-0002. Geen getal: als 0 gelezen. Telt mee in de planning.")
+    grid_cell(page, 4, 2).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_contain_text("Opgeteld bij rij 2 (zelfde materiaal).")
+
+    file_tabs(page).nth(2).click()
+
+    expect(page.locator("#uploadCheckSheetView")).to_contain_text("Dit bestand kon niet worden getoond.")
+    file_tabs(page).nth(0).click()
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-sheet", "Blad1")
+    assert page.js_errors == []
+
+
+def test_a_unit_in_doubt_is_decided_in_the_check_before_ok(browser_page):
+    """The unit check of the BOM used to ask after the first calculation. Now
+    the decision is taken in the check, and OK waits for it."""
+    page = browser_page
+    decided = []
+    page.route("**/api/uom/decisions", lambda route: (
+        decided.append(json.loads(route.request.post_data)),
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True}))))
+    upload = open_check(page, [(200, {"preview": check(uom=OPEN_UNIT)}), (200, {"preview": check()})],
+                        month="2026-10")
+
+    expect(page.locator("#uploadCheckDecisions")).to_contain_text(
+        "M-0099 Additief: 1 recept, tot 300 per eenheid van het recept; omgerekend (×0,001) 0,3.")
+    expect(page.locator("#uploadCheckOk")).to_be_disabled()
+    expect(page.locator("#uploadCheckHint")).to_have_text("Beslis eerst over de eenheid van 1 component (bovenaan).")
+
+    page.locator("#uploadCheckDecisions button[data-action='convert']").click()
+
+    expect(page.locator("#uploadCheckDecisions")).to_have_count(0)
+    expect(page.locator("#uploadCheckOk")).to_be_enabled()
+    assert decided == [{"decisions": [{"component": "M-0099", "action": "convert", "factor": 0.001}]}]
+    assert len(upload.sent) == 2 and upload.sent[1]["preview"] == "1"       # checked again
+
+    page.locator("#uploadCheckCancel").click()
+
+    expect(page.locator("#appNotice")).to_have_text(
+        "Upload geannuleerd. Er is niets opgeslagen. Je beslissingen over eenheden en masterdata blijven bewaard.")
+    assert page.js_errors == []
+
+
+def test_a_unit_found_right_is_dismissed_from_the_check(browser_page):
+    page = browser_page
+    decided = []
+    page.route("**/api/uom/decisions", lambda route: (
+        decided.append(json.loads(route.request.post_data)),
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"success": True}))))
+    open_check(page, [(200, {"preview": check(uom=OPEN_UNIT)}), (200, {"preview": check()})], month="2026-10")
+
+    page.locator("#uploadCheckDecisions button[data-action='dismiss']").click()
+
+    expect(page.locator("#uploadCheckOk")).to_be_enabled()
+    assert decided == [{"decisions": [{"component": "M-0099", "action": "dismiss"}]}]
+
+
+def test_a_decision_that_could_not_be_kept_says_so_and_checks_nothing_again(browser_page):
+    page = browser_page
+    page.route("**/api/uom/decisions", lambda route: route.fulfill(
+        status=500, content_type="application/json", body=json.dumps({"error": "schijf vol"})))
+    upload = open_check(page, [(200, {"preview": check(uom=OPEN_UNIT)})], month="2026-10")
+
+    page.locator("#uploadCheckDecisions button[data-action='convert']").click()
+
+    expect(page.locator("#uploadCheckError")).to_have_text("Niet bewaard: schijf vol")
+    expect(page.locator("#uploadCheckOk")).to_be_disabled()
+    assert len(upload.sent) == 1
+
+
+def test_a_missing_master_record_can_be_added_from_the_check(browser_page):
+    page = browser_page
+    added = []
+    page.route("**/api/master_data/materials/add", lambda route: (
+        added.append(json.loads(route.request.post_data)),
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps({"success": True, "action": "added"}))))
+    loose = [{"material": "M-0099", "material_name": "", "issue": "missing", "referenced_in": ["BOM"]},
+             {"material": "M-0098", "material_name": "Oud", "issue": "inactive", "referenced_in": ["forecast"]}]
+    upload = open_check(page, [(200, {"preview": check(consistency=loose)}), (200, {"preview": check()})],
+                        month="2026-10")
+    # Only a record that is missing is offered; an inactive one is the master data's to decide.
+    expect(page.locator("#uploadCheckAddMaster button")).to_have_count(1)
+
+    page.locator("#uploadCheckAddMaster button").click()
+
+    expect(page.locator("#uploadCheckAddMaster")).to_have_count(0)
+    assert added == [{"material": "M-0099"}]
+    assert len(upload.sent) == 2
+    assert page.js_errors == []
+
+
+def _lazy(reading):
+    """An extract as a check carries it: the reading, the cells to fetch."""
+    reading = copy.deepcopy(reading)
+    reading.update(aligned=None, key_column="Material", key_field="parent")
+    return {"grids": None, "reading": reading}
+
+
+class Sheets:
+    """Answers /api/upload/sheet and keeps the names of the files it was sent."""
+
+    def __init__(self, page, answers):
+        self.sent = []
+        self._answers = list(answers)
+        page.route("**/api/upload/sheet", self._handle)
+
+    def _handle(self, route):
+        self.sent.append(_fields(route.request.post_data_buffer or b"").get("file"))
+        status, body = self._answers.pop(0) if self._answers else (500, {"error": "onverwacht verzoek"})
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+
+
+def test_the_cells_of_an_extract_are_fetched_when_its_tab_is_opened_and_kept(browser_page):
+    """The check carries how BOM, routing and stock were read, not their cells:
+    those come when the planner opens the tab, once per pop-up."""
+    page = browser_page
+    sheets = Sheets(page, [(200, {"grids": [BOM_GRID]})])
+    extracts = {"bom": _lazy(BOM_READING), "routing": {"grids": [], "reading": None},
+                "stock": {"grids": [STOCK_GRID], "reading": STOCK_READING}}
+    open_check(page, [(200, {"preview": check(view=VIEW, extracts=extracts)})], month="2026-10")
+    assert sheets.sent == []                                    # not before the tab is opened
+
+    file_tabs(page).nth(1).click()
+
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "bom")
+    expect(grid_row(page, 3).locator("td.uc-g-role")).to_have_text("eenheid?")
+    assert sheets.sent == ["bom.xlsx"]
+    file_tabs(page).nth(0).click()
+    file_tabs(page).nth(1).click()
+    expect(grid_row(page, 2).locator("td.uc-g-role")).to_have_text("gelezen")
+    assert sheets.sent == ["bom.xlsx"]                          # kept, not fetched again
+    assert page.js_errors == []
+
+
+def test_rows_that_do_not_land_on_their_own_row_of_the_sheet_are_not_drawn(browser_page):
+    """The loader read through pandas. When the material of a row is not the
+    material in that row of the sheet, the reading is not drawn at all: a
+    reading on the wrong row is worse than none."""
+    page = browser_page
+    elsewhere = _lazy(BOM_READING)
+    elsewhere["reading"]["rows"][0]["parent"] = "M-0777"
+    Sheets(page, [(200, {"grids": [BOM_GRID]})])
+    open_check(page, [(200, {"preview": check(extracts={"bom": elsewhere})})], month="2026-10")
+
+    page.locator("#uploadCheckFileTabs .uc-file-tab[data-file='bom']").click()
+
+    expect(page.locator("#uploadCheckNotPlaced")).to_be_visible()
+    expect(page.locator("#uploadCheckGrid td.uc-g-role")).to_have_text([""] * 4)
+    expect(page.locator("#uploadCheckGrid thead tr.uc-g-meaning th[data-c]")).to_have_text(
+        ["recept", "component", "plant", "hoeveelheid", ""])          # the columns still are
+    grid_cell(page, 3, 1).hover()
+    expect(page.locator("#uploadCheckCellInfo")).to_have_text(
+        "Cel B3: “M-0099”. De regels konden niet aan het blad gekoppeld worden.")
+
+
+def test_an_extract_that_could_not_be_fetched_says_so_and_can_be_asked_again(browser_page):
+    page = browser_page
+    sheets = Sheets(page, [(400, {"error": "geen werkboek"}), (200, {"grids": [BOM_GRID]})])
+    open_check(page, [(200, {"preview": check(extracts={"bom": _lazy(BOM_READING)})})], month="2026-10")
+
+    page.locator("#uploadCheckFileTabs .uc-file-tab[data-file='bom']").click()
+
+    expect(page.locator("#uploadCheckSheetError")).to_contain_text("Het bestand kon niet worden getoond: geen werkboek")
+    page.locator("#uploadCheckSheetError button").click()
+    expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "bom")
+    assert len(sheets.sent) == 2

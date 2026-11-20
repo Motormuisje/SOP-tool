@@ -19,8 +19,9 @@ opgeslagen.
 |---|---|
 | Plan | In welke maand het plan begint en tot wanneer het loopt. De planningsmaand is hier aan te passen. Erbij staat waar de maand vandaan komt: zelf ingevuld, al ingevuld op de pagina, of het voorstel uit de masterdata. Ook het bereik van het forecastbestand staat erbij. |
 | Forecast | Blad, kopregel en materiaalkolom; aantal materialen en maanden; som van alle volumes; hoeveel materialen gepland worden; welke kolommen van het blad het plan leest. Daaronder het forecastbestand zelf, met de lezing erover getekend (zie hierna). Per planningsmaand de som in het bestand en het deel dat gepland wordt. De materialen die niet gepland worden (niet in de masterdata of inactief) met hun volume. |
-| Overige bestanden | Bestandsnaam en aantal regels van BOM, routing en stock; de masterdata waartegen gelezen is. |
-| Meldingen | Elke laadwaarschuwing; verwijzingen naar materialen die niet actief in de masterdata staan; een gelijknamig bestand van een andere instantie dat door deze upload wordt vervangen. |
+| Overige bestanden | Bestandsnaam en aantal regels van BOM, routing en stock; de masterdata waartegen gelezen is. BOM, routing en stock staan ook als blad in de controle, onder hun eigen tab (zie hierna). |
+| Beslissingen | Bovenaan, wanneer nodig: componenten waarvan de eenheid in twijfel is. Zie "Beslissen in de controle". |
+| Meldingen | Laadwaarschuwingen die niet bij een getoond bestand horen; verwijzingen naar materialen die niet actief in de masterdata staan, met *+ masterdata* voor wat ontbreekt; een gelijknamig bestand van een andere instantie dat door deze upload wordt vervangen. |
 | Weigeringen | Waarom de set niet kan worden opgeslagen. De knop Akkoord is dan uitgeschakeld. |
 
 Twee situaties vragen iets van de planner:
@@ -57,11 +58,83 @@ waarvoor hij elke rij en cel nam (`ForecastTable.row_roles` en `cell_marks`), en
 of een materiaal gepland wordt volgt uit dezelfde test als de lijst van wat niet
 gepland wordt. De weergave hoort niet bij de vingerafdruk: ze volgt uit de
 inhoud van de bestanden, de masterdata en de planningsmaanden, en die zitten er
-al in. Een blad wordt getoond tot rij 500 en kolom CB; staat er meer, dan zegt de
-pop-up dat (de lezing gaat over het hele blad).
+al in. Een blad wordt getoond tot rij 5.000 en kolom CB, en hoogstens 60.000
+cellen; staat er meer, dan zegt de pop-up dat (de lezing gaat over het hele blad).
 
 Wordt het werkboek geweigerd, dan toont de pop-up de bladen zonder lezing,
 naast de reden, zodat de planner ziet waarom en het blad kan kiezen.
+
+## BOM, routing en stock
+
+Boven het blad staan tabs per bestand: Forecast, BOM, Routing en Stock. De
+forecast staat open; de andere drie zijn er om naar te kijken wanneer nodig.
+Een getal op een tab telt wat aandacht vraagt: regels die niet gepland worden
+of waarvan de eenheid in twijfel is, cellen zonder getal en meldingen over dat
+bestand. Een melding over een bestand staat boven dat blad, niet in de lijst
+onderaan.
+
+| Bestand | Wat er over het blad getekend wordt |
+|---|---|
+| BOM | Per kolom of ze gelezen wordt (recept, component, plant, hoeveelheid, per kopregel, eenheid, ...). Per rij: `gelezen`; `component onbekend` of `recept onbekend` (niet in de masterdata); `inactief`; `eenheid?` (de eenhedencontrole twijfelt, zie hierna); `omgerekend` (een bevestigde factor); `dubbel omgerekend?`; of overgeslagen: `andere plant`, `geen materiaal`, `hoeveelheid 0`. De muis op een cel zegt ook met welke factor de eenheid van die regel telt. |
+| Routing | Per rij `gelezen` of `werkplek onbekend` (de werkplek staat niet in de masterdata), of overgeslagen: `andere plant`, `geen materiaal`, `geen werkplek`. |
+| Stock | Per rij `in de planning`, `opgeteld` (hetzelfde materiaal staat hoger; de voorraad telt samen), `alleen voorraad` (materiaal dat niet gepland wordt: een volledige SAP-dump bevat er veel, dat is geen fout) of `andere plant`. Een cel met een rode rand is geen getal en telt als 0. |
+
+Rijen die de lader overslaat (andere plant, geen materiaal, hoeveelheid 0, geen
+werkplek) zijn standaard verborgen: in een SAP-extract zijn dat er vaak meer dan
+de rijen die wel tellen. Een regel boven het blad zegt hoeveel het er zijn; met
+*Toon* staan ze erbij.
+
+De lader legt per rij vast waarvoor hij haar nam (`DataLoader.extract_reading`),
+in dezelfde doorgang die leest. De controle brengt alleen die lezing mee; de
+cellen van het blad haalt de pagina op wanneer de planner de tab opent
+(`POST /api/upload/sheet`: één werkboek, tot 250.000 cellen, slaat niets op) en
+houdt ze zolang de pop-up open is. Zo blijft een controle klein en snel: met de
+extracts van februari 2026 0,5 MB in 4 seconden in plaats van 2 MB in 8.
+
+De lader las via pandas: kopregel in rij 1, rij i onder de kopregel in rij 2 + i.
+Dat wordt nagegaan zodra de cellen er zijn: staat in de kopregel niet de naam van
+de kolom, of in een rij niet het materiaal dat de lader las, dan worden de rijen
+niet getekend en zegt de pop-up dat (de kolommen wel).
+
+## Beslissen in de controle
+
+Wat vroeger na de upload kwam, gebeurt nu in de controle:
+
+- **Eenheden in de BOM.** De eenhedencontrole (`modules/uom_guard.py`) vroeg na
+  de eerste berekening of een component die in kg lijkt ingevoerd terwijl het
+  recept in ton staat, omgerekend moet worden. Die vraag staat nu bovenaan de
+  controle, per component met het recept en wat omrekenen zou doen: *Omrekenen*
+  of *Klopt zo*. Akkoord kan pas als over elke component beslist is. De keuze
+  geldt, zoals altijd, voor alle instanties en wordt meteen bewaard
+  (`/api/uom/decisions`); daarna worden de bestanden opnieuw gecontroleerd.
+- **Ontbrekende masterrecords.** Bij materialen die in de BOM of de forecast
+  staan maar niet in de masterdata, kan met *+ masterdata* meteen een minimaal
+  record worden toegevoegd, zoals vroeger vanuit de balk boven de planning.
+  Ook dat wordt meteen bewaard, waarna opnieuw gecontroleerd wordt.
+
+Annuleren zegt erbij dat zulke beslissingen bewaard blijven; de upload zelf is
+niet opgeslagen.
+
+## Na de controle: een schone lei
+
+Wat de planner in de controle heeft gezien en met Akkoord goedgekeurd, wordt
+daarna niet opnieuw getoond:
+
+- de melding na het opslaan noemt geen waarschuwingen meer;
+- de instantie bewaart wat gezien is (`metadata.acknowledged`): elke
+  laadwaarschuwing, met de tussenmap vervangen door de uploadmap waaruit de
+  bestanden voortaan gelezen worden; elk materiaal zonder (actief) masterrecord;
+  en, wanneer planningsmaanden zonder forecastkolom zijn afgevinkt, de melding
+  die elke berekening daarover geeft (`forecast_engine.uncovered_warning`, één
+  formulering voor beide);
+- de resultaten (`/api/results`) laten die weg uit de balken "Bij het inlezen"
+  en "Masterdata-check";
+- na de eenhedenbeslissingen in de controle staat er na de berekening geen
+  vraag over eenheden meer open.
+
+Wat later nieuw ontstaat, bijvoorbeeld na een andere import van masterdata of
+een berekening met een andere planningsmaand, wordt wel getoond. Een upload
+zonder controle (oudere pagina, script) toont alles zoals altijd.
 
 ## Hoe het werkt
 

@@ -25,7 +25,7 @@ from datetime import date, datetime, time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from modules.data_loader import EXTRACT_FILE_KEYS, FORECAST_SHEET_KEY
-from modules.forecast_engine import ForecastEngine
+from modules.forecast_engine import ForecastEngine, uncovered_warning
 from modules.forecast_table import CellError, label_name
 
 # Materials that are not planned are listed up to this many; the rest is
@@ -165,9 +165,15 @@ def forecast_check(loader, periods: Sequence[str], sources: Sequence[str]) -> di
 
 # The window of a sheet that the check shows. Far more than a forecast file
 # holds; a sheet that is larger is shown up to here and says so.
-VIEW_MAX_ROWS = 500
+VIEW_MAX_ROWS = 5000
 VIEW_MAX_COLS = 80
 VIEW_MAX_TEXT = 120
+# And at most this many cells in all: the forecast sheet comes with every
+# check and must not hold it up.
+VIEW_MAX_CELLS = 60000
+# A workbook asked for on its own (a tab of BOM, routing or stock, opened by
+# the planner): a stock dump of a few thousand rows of thirty columns fits.
+VIEW_MAX_CELLS_ALONE = 250000
 
 
 def _view_cell(value) -> list:
@@ -190,14 +196,16 @@ def _view_cell(value) -> list:
     return [shown, 's']
 
 
-def sheet_grid(sheet) -> dict:
+def sheet_grid(sheet, max_cells: Optional[int] = None) -> dict:
     """The cells of a sheet as the planner sees them in Excel, up to the window.
 
     Rows are [Excel row, [[0-based column, value, kind], ...]] and hold only
-    the cells that show something.
+    the cells that show something. `max_cells`: the budget, VIEW_MAX_CELLS
+    when not given.
     """
-    rows, width = [], 0
-    cut_cols = False
+    budget = VIEW_MAX_CELLS if max_cells is None else max_cells
+    rows, width, sent = [], 0, 0
+    cut_cols = cut_rows = False
     for r, line in enumerate(sheet.rows[:VIEW_MAX_ROWS]):
         cells = []
         for c, value in enumerate(line):
@@ -208,15 +216,20 @@ def sheet_grid(sheet) -> dict:
                 break
             cells.append([c, *_view_cell(value)])
         if cells:
+            if sent + len(cells) > budget:
+                cut_rows = True
+                break
+            sent += len(cells)
             rows.append([r + 1, cells])
             width = max(width, cells[-1][0] + 1)
+    cut_rows = cut_rows or any(any(v is not None for v in line) for line in sheet.rows[VIEW_MAX_ROWS:])
     return {
         'name': sheet.name,
         'hidden': bool(sheet.hidden),
         'rows': rows,
         'last_row': rows[-1][0] if rows else 0,
         'last_col': width,
-        'cut_rows': any(any(v is not None for v in line) for line in sheet.rows[VIEW_MAX_ROWS:]),
+        'cut_rows': cut_rows,
         'cut_cols': cut_cols,
         'hidden_rows': sorted(r + 1 for r in sheet.hidden_rows if r < VIEW_MAX_ROWS),
         'hidden_cols': sorted(c for c in sheet.hidden_cols if c < VIEW_MAX_COLS),
@@ -283,6 +296,216 @@ def forecast_view(sheets, table=None, loader=None, planning: Optional[dict] = No
     if table is not None and loader is not None:
         reading = reading_view(table, loader, planning)
     return {'grids': [sheet_grid(sheet) for sheet in sheets], 'reading': reading}
+
+
+# The columns each extract loader reads (modules/data_loader.py). The unit
+# column of the BOM is found by the loader itself and comes with its rows.
+EXTRACT_COLUMNS = {
+    'bom': ('Material', 'Component', 'Bill of Material', 'Plant', 'BILLOFMATERIALITEMQUANTITY',
+            'BOM Header Quantity in Base UoM', 'Material Name', 'Component Description',
+            'Co-product', 'PV', 'Alternative BOM'),
+    'routing': ('Material', 'Work Center', 'Plant', 'Base Quantity', 'Standard Value 01',
+                'Material Description', 'PV'),
+    'stock': ('Material', 'Plant', 'Unrestricted Stock', 'Total Value', 'Total Stock',
+              'Value of Unrestricted Stock'),
+}
+# The column that names the row's material: used to check that a row of the
+# loader is the row of the sheet it is drawn on.
+_KEY_COLUMN = {'bom': 'Material', 'routing': 'Material', 'stock': 'Material'}
+_KEY_FIELD = {'bom': 'parent', 'routing': 'material', 'stock': 'material'}
+
+
+def _same_text(cell, text) -> bool:
+    """A sheet cell and a value the loader read from it (via pandas) are the same text."""
+    def norm(value):
+        shown = str(value).strip()
+        return shown[:-2] if shown.endswith('.0') and shown[:-2].lstrip('-').isdigit() else shown
+    return cell is not None and norm(cell) == norm(text)
+
+
+def _material_status(loader, code) -> str:
+    material = loader.materials.get(code) if code else None
+    if material is None:
+        return 'unknown'
+    return 'active' if material.is_active else 'inactive'
+
+
+def _extract_row(kind, entry, loader, uom) -> dict:
+    """One row of an extract as the loader took it, with what follows from the master data."""
+    row = {'role': entry['role']}
+    for key in ('plant', 'parent', 'component', 'material', 'work_center', 'unit'):
+        if entry.get(key):
+            row[key] = entry[key]
+    if entry.get('factor') is not None and entry['factor'] != 1:
+        row['factor'] = entry['factor']             # the unit's factor; 1 is no conversion
+    if entry.get('coproduct'):
+        row['coproduct'] = True
+    if entry.get('added_to') is not None:
+        row['added_to'] = 2 + entry['added_to']     # the Excel row it was added to
+    if entry['role'] != 'read':
+        return row
+    if kind == 'bom':
+        row['parent_status'] = _material_status(loader, entry.get('parent'))
+        row['component_status'] = _material_status(loader, entry.get('component'))
+        component = entry.get('component')
+        if component in uom['open']:
+            row['uom'] = 'suspect'
+        elif component in uom['applied']:
+            row['uom'] = 'converted'
+            row['override'] = uom['applied'][component]
+        if component in uom['double']:
+            row['uom_double'] = True
+    elif kind == 'routing':
+        row['material_status'] = _material_status(loader, entry.get('material'))
+        row['machine_known'] = entry.get('work_center') in (getattr(loader, 'machines', None) or {})
+    elif kind == 'stock':
+        row['material_status'] = _material_status(loader, entry.get('material'))
+    return row
+
+
+def extract_reading(kind: str, record: Optional[dict], sheets, loader, uom: dict) -> Optional[dict]:
+    """How an extract loader read its sheet, to be placed on the sheet itself.
+
+    The loader read through pandas: header in the first row, column j of the
+    frame in column j of the sheet, row i under the header in row 2 + i. That
+    is checked, not assumed: a header cell that does not hold the column's
+    name, or a row whose material is not the one the loader read, and the
+    rows are not drawn (`aligned` False; the columns still are). The check
+    needs the sheet; without `sheets` (the check does not read the workbook
+    again, the page fetches it when the planner opens its tab) `aligned` is
+    None and the page makes the same check on the cells it gets: every row
+    carries the material it was read with, and `key_column` names its column.
+    """
+    if not record:
+        return None
+    aligned = None
+    if sheets is not None:
+        sheet = next((s for s in sheets if s.name == record['sheet']), None)
+        if sheet is None:
+            return None
+        aligned = _placed_on(sheet, kind, record)
+    names = record['columns']
+    rows, marks = [], []
+    for entry in record['rows']:
+        drawn = _extract_row(kind, entry, loader, uom)
+        drawn['row'] = 2 + entry['index']
+        rows.append(drawn)
+        marks.extend([drawn['row'], names.index(name), 'unreadable']
+                     for name in entry.get('unreadable') or [] if name in names)
+    placed = aligned is not False
+    return {
+        'sheet': record['sheet'],
+        'header_row': 1,
+        'columns': _extract_columns(kind, record),
+        'key_column': _KEY_COLUMN[kind],
+        'key_field': _KEY_FIELD[kind],
+        'aligned': aligned,
+        'rows': rows if placed else [],
+        'marks': marks if placed else [],
+    }
+
+
+def _extract_columns(kind: str, record: dict) -> List[dict]:
+    """The columns pandas read, and whether the loader uses them."""
+    used = set(EXTRACT_COLUMNS[kind])
+    used.update(entry['unit_column'] for entry in record['rows'] if entry.get('unit_column'))
+    return [{'col': col, 'name': name, 'used': name in used}
+            for col, name in enumerate(record['columns']) if not name.startswith('Unnamed:')]
+
+
+def _placed_on(sheet, kind: str, record: dict) -> bool:
+    """Whether the loader's header and rows are the sheet's: see extract_reading."""
+    names = record['columns']
+    header = sheet.rows[0] if sheet.rows else []
+    for col, name in enumerate(names):
+        if not name.startswith('Unnamed:') and not _same_text(header[col] if col < len(header) else None, name):
+            return False
+    if _KEY_COLUMN[kind] not in names:
+        return True
+    key_col = names.index(_KEY_COLUMN[kind])
+    for entry in record['rows']:
+        key = entry.get(_KEY_FIELD[kind])
+        if not key:
+            continue
+        line = sheet.rows[1 + entry['index']] if 1 + entry['index'] < len(sheet.rows) else []
+        if not _same_text(line[key_col] if key_col < len(line) else None, key):
+            return False
+    return True
+
+
+def uom_state(loader, dismissed) -> dict:
+    """The unit check of the BOM as the planner has to decide it.
+
+    `open`: suspects without a decision, with what converting would do;
+    `applied`: confirmed factors that were applied ({component: factor});
+    `double`: components that end up implausibly small after their factor.
+    """
+    open_suspects = [s.to_dict() for s in (getattr(loader, 'uom_suspects', None) or [])
+                     if not dismissed.get(s.component_material)]
+    return {
+        'open': {s['component_material']: s for s in open_suspects},
+        'applied': {component: factor for component, factor, rows
+                    in (getattr(loader, 'uom_overrides_applied', None) or []) if rows},
+        'double': list(getattr(loader, 'uom_double_warnings', None) or []),
+        'recipe_warnings': [w.to_dict() for w in (getattr(loader, 'uom_recipe_warnings', None) or [])],
+    }
+
+
+def extract_view(kind: str, sheets=None, loader=None, uom: Optional[dict] = None) -> dict:
+    """An extract as the planner sees it in Excel, and how the loader read it.
+
+    Without `sheets` the view holds the reading only (`grids` None): the page
+    fetches the cells when the planner opens the tab (sheet_grid through
+    /api/upload/sheet), so that a check does not carry, and does not wait
+    for, three workbooks the planner may never look at.
+    """
+    reading = None
+    if loader is not None and uom is not None:
+        record = (getattr(loader, 'extract_reading', None) or {}).get(kind)
+        reading = extract_reading(kind, record, sheets, loader, uom)
+    grids = [sheet_grid(sheet) for sheet in sheets] if sheets is not None else None
+    return {'grids': grids, 'reading': reading}
+
+
+def uom_payload(uom: Optional[dict]) -> Optional[dict]:
+    """The unit check as the check carries it: the open suspects as a list."""
+    if uom is None:
+        return None
+    return {'open': list(uom['open'].values()), 'applied': dict(uom['applied']),
+            'double': list(uom['double']), 'recipe_warnings': list(uom['recipe_warnings'])}
+
+
+def acknowledged_at_upload(loader, staging, upload_folder, planning: Optional[dict]) -> dict:
+    """What the planner saw and approved in the check, worded as the application words it later.
+
+    Every load warning of the reading, with the staging folder replaced by
+    the upload folder the files are read from from now on; every master data
+    finding; and, when planning months without a forecast column were ticked
+    off, the warning each calculation gives about them. Kept with the session
+    (metadata 'acknowledged'): what is in it is not shown again after the
+    upload (acknowledged_of), so the planner starts from a clean slate.
+    """
+    staging, folder = str(staging), str(upload_folder)
+    warnings = [[item['source'], item['message'].replace(staging, folder)]
+                for item in (getattr(loader, 'load_warnings', None) or [])]
+    file_periods = list(getattr(loader, 'forecast_periods', None) or [])
+    if planning and planning.get('uncovered') and file_periods:
+        warnings.append(['Forecast', uncovered_warning(planning['uncovered'], len(planning['periods']),
+                                                       file_periods)])
+    return {
+        'load_warnings': warnings,
+        'master_consistency': [[item['material'], item['issue']] for item
+                               in (getattr(loader, 'master_consistency_warnings', None) or [])],
+    }
+
+
+def acknowledged_of(sess) -> dict:
+    """What a session's planner approved at the upload, as sets to look up in."""
+    acknowledged = ((sess or {}).get('metadata') or {}).get('acknowledged') or {}
+    return {
+        'load_warnings': {tuple(item) for item in acknowledged.get('load_warnings') or []},
+        'master_consistency': {tuple(item) for item in acknowledged.get('master_consistency') or []},
+    }
 
 
 def counts(loader) -> dict:
@@ -413,6 +636,7 @@ def _fingerprint(check: dict) -> dict:
     """
     forecast = check.get('forecast') or {}
     master = check.get('master') or {}
+    uom = check.get('uom') or {}
     return {
         'accepted': check['accepted'],
         'refusals': check['refusals'],
@@ -431,6 +655,9 @@ def _fingerprint(check: dict) -> dict:
         # By content: the label and the version number of the master data are
         # bookkeeping, and the same content under another number reads the same.
         'master': [master.get(key) for key in ('kind', 'content', 'file', 'settings')],
+        # Which components still wait for a unit decision, and which factors apply.
+        'uom': [sorted(item['component_material'] for item in uom.get('open') or []),
+                sorted((uom.get('applied') or {}).items())],
     }
 
 
@@ -443,7 +670,8 @@ def digest_of(check: dict) -> str:
 def build_check(*, files: List[dict], refusals: List[str], staging, forecast_sheet: Optional[str],
                 sheets: Optional[List[dict]] = None, loader=None, planning: Optional[dict] = None,
                 warnings: Sequence[dict] = (), replaces: Sequence[dict] = (),
-                master: Optional[dict] = None, view: Optional[dict] = None) -> dict:
+                master: Optional[dict] = None, view: Optional[dict] = None,
+                extracts: Optional[dict] = None, uom: Optional[dict] = None) -> dict:
     """Put a check together and stamp it with its digest.
 
     Without `loader` the reading stopped before it was complete (the forecast
@@ -461,6 +689,8 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
         'replaces': list(replaces),
         'master': master,
         'view': view,
+        'extracts': dict(extracts or {}),
+        'uom': uom_payload(uom),
     }
     if loader is not None:
         check['counts'] = counts(loader)

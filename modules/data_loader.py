@@ -329,6 +329,22 @@ class DataLoader:
         if echo:
             print(f"  >> WAARSCHUWING [{source}]: {message}")
 
+    def _record_extract_row(self, extract: str, sheet: str, columns, index, role: str,
+                            **details) -> None:
+        """What an extract loader took one row of its sheet for.
+
+        For the upload check, which draws it over the sheet. `index` is the
+        row's position under the header row (the pandas index), `columns` the
+        header as pandas read it. Recording never changes what is read.
+        """
+        # getattr: loaders built without __init__ (store hydration, tests).
+        reading = getattr(self, 'extract_reading', None)
+        if reading is None:
+            reading = self.extract_reading = {}
+        entry = reading.setdefault(extract, {'sheet': sheet, 'columns': [str(c) for c in columns],
+                                             'rows': []})
+        entry['rows'].append(dict(index=int(index), role=role, **details))
+
     def _report_sap_number_warnings(self, where: str):
         if not self.sap_number_warnings:
             return
@@ -946,16 +962,23 @@ class DataLoader:
         df['Bill of Material'] = df['Bill of Material'].astype(str).str.zfill(8)
         print(f"  BOM (extract) columns: {list(df.columns)}")
         uom_col = self._find_bom_uom_column(df)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('bom', 'EXP_BOM', df.columns, index, role, **details)
+
+        for index, row in df.iterrows():
             parent = str(row.get('Material', '')).strip()
             component = str(row.get('Component', '')).strip()
             if not parent or not component or parent == 'nan' or component == 'nan':
+                record(index, 'no_material')
                 continue
             plant = str(row.get('Plant', '')).strip()
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
             qty = row.get('BILLOFMATERIALITEMQUANTITY', 0)
             if pd.isna(qty) or qty == 0:
+                record(index, 'no_quantity', parent=parent, component=component)
                 continue
             header_qty = row.get('BOM Header Quantity in Base UoM', 1)
             if pd.isna(header_qty) or header_qty == 0:
@@ -974,6 +997,9 @@ class DataLoader:
                 bill_of_material=str(row.get('Bill of Material', '')) if pd.notna(row.get('Bill of Material')) else None,
                 alternative_bom=str(row.get('Alternative BOM', '')) if pd.notna(row.get('Alternative BOM')) else None
             ))
+            record(index, 'read', parent=parent, component=component, unit=component_uom,
+                   factor=uom_factor, coproduct=bool(is_coproduct),
+                   unit_column=str(uom_col) if uom_col is not None else None)
         print(f"  BOM (extract): {len(self.bom)} items")
 
     def _load_routing_from_extract(self):
@@ -984,15 +1010,22 @@ class DataLoader:
         """
         df = pd.read_excel(self.extract_files['routing'], sheet_name='EXP_ROUTING', header=0)
         df['Material'] = df['Material'].astype(str)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('routing', 'EXP_ROUTING', df.columns, index, role, **details)
+
+        for index, row in df.iterrows():
             mat = str(row.get('Material', '')).strip()
             if not mat or mat == 'nan':
+                record(index, 'no_material')
                 continue
             wc = str(row.get('Work Center', '')).strip()
             if not wc:
+                record(index, 'no_work_center', material=mat)
                 continue
             plant = str(row.get('Plant', '')).strip()
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
             ri = RoutingItem(
                 plant=str(row.get('Plant', '')), material=mat,
@@ -1003,6 +1036,7 @@ class DataLoader:
                 production_version=str(row.get('PV', '')) if pd.notna(row.get('PV')) else None
             )
             self.routing.setdefault(mat, []).append(ri)
+            record(index, 'read', material=mat, work_center=wc)
         print(f"  Routing (extract): {sum(len(v) for v in self.routing.values())} items")
 
     def _load_stock_from_extract(self):
@@ -1013,18 +1047,36 @@ class DataLoader:
         """
         df = pd.read_excel(self.extract_files['stock'], sheet_name='SAPUI5 Export', header=0)
         df['Material'] = df['Material'].astype(str)
-        for _, row in df.iterrows():
+
+        def record(index, role, **details):
+            self._record_extract_row('stock', 'SAPUI5 Export', df.columns, index, role, **details)
+
+        first_row: Dict[str, int] = {}
+        for index, row in df.iterrows():
             mat = str(row.get('Material', '')).strip()
             if not mat or mat == 'nan':
+                record(index, 'no_material')
                 continue
             plant = str(row.get('Plant', '')).strip() if pd.notna(row.get('Plant')) else ''
             if self.config and self.config.site and plant and plant != self.config.site:
+                record(index, 'other_plant', plant=plant)
                 continue
-            total_qty = self._parse_sap_number(row.get('Unrestricted Stock'), 0, f"{mat} Unrestricted Stock")
-            total_value = self._parse_sap_number(row.get('Total Value'), 0, f"{mat} Total Value")
-            total_stock_qty = self._parse_sap_number(row.get('Total Stock'), 0, f"{mat} Total Stock")
-            value_unrestricted = self._parse_sap_number(row.get('Value of Unrestricted Stock'), 0,
-                                                       f"{mat} Value of Unrestricted Stock")
+            unreadable: List[str] = []
+
+            def number(column, row=row, mat=mat, unreadable=unreadable):
+                before = len(self.sap_number_warnings)
+                value = self._parse_sap_number(row.get(column), 0, f"{mat} {column}")
+                if len(self.sap_number_warnings) > before:
+                    unreadable.append(column)
+                return value
+
+            total_qty = number('Unrestricted Stock')
+            total_value = number('Total Value')
+            total_stock_qty = number('Total Stock')
+            value_unrestricted = number('Value of Unrestricted Stock')
+            record(index, 'read', material=mat, unreadable=unreadable,
+                   added_to=first_row.get(mat))
+            first_row.setdefault(mat, int(index))
 
             self.stock_levels[mat] = self.stock_levels.get(mat, 0) + total_qty
 
