@@ -397,46 +397,6 @@ def _write(path, content):
     return str(path)
 
 
-def test_replaced_files_are_the_same_named_files_a_session_still_reads(tmp_path):
-    upload_dir, staging = tmp_path / 'uploads', tmp_path / 'staging'
-    upload_dir.mkdir(), staging.mkdir()
-    staged = {role: _write(staging / f'{role}.xlsx', role.encode()) for role in ROLES}
-    saved = {role: str(upload_dir / f'{role}.xlsx') for role in ROLES}
-    _write(upload_dir / 'bom.xlsx', b'bom')                   # same bytes as the new one
-    _write(upload_dir / 'forecast.xlsx', b'older forecast')   # other bytes
-    _write(upload_dir / 'stock.xlsx', b'nobody reads this')
-    sessions = {
-        # The sheet choice is no path: a value that happens to look like one
-        # (here the stock file) does not make this session a reader of it.
-        's2': {'custom_name': 'Oktober', 'filename': 'bom.xlsx', 'file_path': '',
-               'extract_files': {'bom': saved['bom'], 'forecast': saved['forecast'].upper(),
-                                 FORECAST_SHEET_KEY: saved['stock']}},
-        's1': {'custom_name': None, 'filename': 'kopie.xlsx', 'file_path': '',
-               'extract_files': {'forecast': saved['forecast']}},
-        's3': {'custom_name': 'Werkboek', 'file_path': str(tmp_path / 'elders.xlsm')},
-        # Points at a routing file that is no longer on disk: nothing to replace.
-        's4': {'custom_name': 'Weg', 'file_path': '', 'extract_files': {'routing': saved['routing']}},
-    }
-
-    replaced = upload_check.replaced_files(staged, saved, sessions)
-
-    assert replaced == [
-        {'role': 'bom', 'filename': 'bom.xlsx', 'identical': True,
-         'session_ids': ['s2'], 'sessions': ['Oktober']},
-        {'role': 'forecast', 'filename': 'forecast.xlsx', 'identical': False,
-         'session_ids': ['s1', 's2'], 'sessions': ['kopie.xlsx', 'Oktober']}]
-
-
-def test_a_workbook_session_reading_the_same_file_counts_as_a_reader(tmp_path):
-    staged = {role: _write(tmp_path / f'new_{role}.xlsx', b'new') for role in ROLES}
-    saved = {role: _write(tmp_path / f'{role}.xlsx', b'old') for role in ROLES}
-    sessions = {'w': {'custom_name': 'Werkboek', 'file_path': saved['stock']}}
-
-    replaced = upload_check.replaced_files(staged, saved, sessions)
-
-    assert [(item['role'], item['session_ids']) for item in replaced] == [('stock', ['w'])]
-
-
 def _source(master_data, version=1, file_path=None):
     return SimpleNamespace(kind='store', label=f'app-masterdata (v{version})', version=version,
                            master_data=master_data, file_path=file_path)
@@ -476,8 +436,6 @@ def _check(**changes):
         refusals=[], staging='x', forecast_sheet=None,
         sheets=[{'name': 'Blad1', 'table': True}],
         warnings=[{'source': 'Forecast', 'message': 'let op'}],
-        replaces=[{'role': 'forecast', 'filename': 'fc.xlsx', 'identical': False,
-                   'session_ids': ['s1'], 'sessions': ['Oktober']}],
         master={'kind': 'store', 'label': 'app-masterdata (v3)', 'version': 3,
                 'content': 'c' * 64, 'settings': 's' * 64})
     base.update(changes)
@@ -505,11 +463,6 @@ def test_the_digest_is_the_sha256_of_what_the_approval_is_bound_to():
     dict(forecast_sheet='Blad2'),
     dict(warnings=[]),
     dict(warnings=[{'source': 'Forecast', 'message': 'iets anders'}]),
-    dict(replaces=[]),
-    dict(replaces=[{'role': 'forecast', 'filename': 'fc.xlsx', 'identical': True,
-                    'session_ids': ['s1'], 'sessions': ['Oktober']}]),
-    dict(replaces=[{'role': 'forecast', 'filename': 'fc.xlsx', 'identical': False,
-                    'session_ids': ['s1', 's2'], 'sessions': ['Oktober', 'Kopie']}]),
     # Other master data under the same version number, and other settings.
     dict(master={'kind': 'store', 'label': 'app-masterdata (v3)', 'version': 3,
                  'content': 'd' * 64, 'settings': 's' * 64}),
@@ -523,9 +476,6 @@ def test_a_change_in_what_is_read_or_stored_changes_the_digest(change):
 
 
 @pytest.mark.parametrize('change', [
-    # A session was renamed: the same files are replaced for the same sessions.
-    dict(replaces=[{'role': 'forecast', 'filename': 'fc.xlsx', 'identical': False,
-                    'session_ids': ['s1'], 'sessions': ['November']}]),
     # The same master data imported again: a new number, the same content.
     dict(master={'kind': 'store', 'label': 'app-masterdata (v4)', 'version': 4,
                  'content': 'c' * 64, 'settings': 's' * 64}),
@@ -572,8 +522,6 @@ def _set(check, path, value):
     ('planning', 'uncovered'), ('planning', 'requested'),
     ('warnings', 0, 'source'), ('warnings', 0, 'message'),
     ('consistency', 0, 'issue'),
-    ('replaces', 0, 'role'), ('replaces', 0, 'filename'), ('replaces', 0, 'identical'),
-    ('replaces', 0, 'session_ids'),
     ('master', 'kind'), ('master', 'content'), ('master', 'settings'), ('master', 'file'),
 ])
 def test_every_part_of_what_was_read_is_in_the_digest(path):
@@ -585,7 +533,7 @@ def test_every_part_of_what_was_read_is_in_the_digest(path):
     assert upload_check.digest_of(check) != before
 
 
-@pytest.mark.parametrize('path', [('replaces', 0, 'sessions'), ('sheets',), ('files', 0, 'size'),
+@pytest.mark.parametrize('path', [('sheets',), ('files', 0, 'size'),
                                   ('master', 'label'), ('master', 'version')])
 def test_what_is_for_the_screen_only_is_not_in_the_digest(path):
     """A session's name, the list of sheets to choose from, the size of a file
@@ -671,9 +619,23 @@ def preview(app, **kwargs):
 
 
 def stored_files(app):
+    """Every stored file below the upload folder, by its path relative to it.
+
+    Every accepted upload has a folder of its own in there. The staging
+    folders of requests that are still running are not stored files."""
     if not app.upload_path.exists():
         return {}
-    return {path.name: path.read_bytes() for path in app.upload_path.iterdir()}
+    found = {}
+    for path in sorted(app.upload_path.rglob('*')):
+        relative = path.relative_to(app.upload_path)
+        if path.is_file() and not relative.parts[0].startswith('_staging_'):
+            found[relative.as_posix()] = path.read_bytes()
+    return found
+
+
+def read_bytes(path):
+    with open(path, 'rb') as handle:
+        return handle.read()
 
 
 def sha256(path):
@@ -711,7 +673,7 @@ def test_a_preview_answers_with_what_was_read(app):
                                 'materials': 1, 'months': 5, 'first_period': '2025-11',
                                 'last_period': '2026-03'}]
     assert check['forecast_sheet'] is None
-    assert check['warnings'] == [] and check['replaces'] == []
+    assert check['warnings'] == []
     assert check['master']['kind'] == 'store' and check['master']['version'] == 1
     assert check['digest'] == upload_check.digest_of(check)
 
@@ -745,15 +707,29 @@ def test_the_same_files_give_the_same_digest_every_time(app):
 
 
 def test_the_planning_month_of_the_request_is_the_one_the_check_shows(app):
-    check = preview(app, planning_month='2026-02', months_forecast='4')
+    check = preview(app, planning_month='2026-03')
 
     planning = check['planning']
-    assert (planning['planning_month'], planning['requested']) == ('2026-02', True)
+    assert (planning['planning_month'], planning['requested']) == ('2026-03', True)
     assert planning['master_planning_month'] == '2026-01'
-    assert planning['periods'] == ['2026-02', '2026-03', '2026-04', '2026-05']
+    assert planning['periods'] == ['2026-03', '2026-04', '2026-05']
     assert planning['uncovered'] == ['2026-04', '2026-05']
-    assert [m['in_file'] for m in check['forecast']['months']] == [True, True, False, False]
+    assert [m['in_file'] for m in check['forecast']['months']] == [True, False, False]
     assert check['accepted'] is True       # months without a column are shown, not refused
+
+
+def test_the_check_shows_the_horizon_of_the_master_data_that_every_calculation_uses(app):
+    """Finding 5: the check approved the horizon of the request (here 6
+    months) and the session kept it, while a rebuild after a restart takes
+    the master data's horizon (3): the plan changed length at the restart."""
+    from ui.engine_rebuild import resolve_months_forecast
+
+    digest = preview(app, months_forecast='6')['digest']
+    body = post(app, approved=digest, months_forecast='6').get_json()
+
+    metadata = app.sessions[body['session_id']]['metadata']
+    assert body['months_forecast'] == metadata['months_forecast'] == 3
+    assert resolve_months_forecast({'months_forecast': metadata['months_forecast']}, {}) == 3
 
 
 def test_an_approved_check_becomes_the_session_that_was_shown(app):
@@ -769,9 +745,13 @@ def test_an_approved_check_becomes_the_session_that_was_shown(app):
     session = app.sessions[body['session_id']]
     assert app.get_active_session_id() == body['session_id']
     assert session['metadata']['planning_month'] == '2026-02'
+    folder = os.path.dirname(session['extract_files']['bom'])
+    assert os.path.dirname(folder) == str(app.upload_path)
+    assert os.path.basename(folder).startswith('upload_')
     assert session['extract_files'] == {
-        role: str(app.upload_path / f'{role}_extract.xlsx') for role in ROLES}
-    assert sorted(stored_files(app)) == sorted(f'{role}_extract.xlsx' for role in ROLES)
+        role: os.path.join(folder, f'{role}_extract.xlsx') for role in ROLES}
+    assert sorted(stored_files(app)) == sorted(
+        f'{os.path.basename(folder)}/{role}_extract.xlsx' for role in ROLES)
     assert app.save_calls == [[body['session_id']]]
 
 
@@ -827,7 +807,6 @@ def test_a_file_that_changed_after_the_check_is_not_stored(app):
 
 @pytest.mark.parametrize('fields', [
     dict(planning_month='2026-02'),
-    dict(months_forecast='2'),
     dict(months_actuals='7'),
 ])
 def test_other_planning_parameters_than_the_approved_ones_are_not_stored(app, fields):
@@ -878,21 +857,23 @@ def test_settings_that_changed_after_the_check_are_not_what_was_approved(app):
     assert post(app, approved=digest).status_code == 200
 
 
-def test_a_session_that_came_to_read_the_same_files_changes_what_was_approved(app):
+def test_an_upload_between_check_and_commit_changes_nothing_for_either(app):
     """Between the check and the commit another upload stored files under the
-    same names. This commit would replace what that session reads: the planner
-    has not seen that."""
+    same names. Each upload has a folder of its own: the approved commit is
+    stored as it was checked, and the other session keeps reading its own files."""
     digest = preview(app)['digest']
     assert post(app).status_code == 200
-    earlier = dict(app.sessions)
+    (earlier_id, earlier), = app.sessions.items()
+    paths = dict(earlier['extract_files'])
+    before = {role: read_bytes(paths[role]) for role in ROLES}
 
     response = post(app, approved=digest)
 
-    assert response.status_code == 409
     body = response.get_json()
-    assert body['error_kind'] == 'preview_changed' and app.sessions == earlier
-    assert [(item['role'], item['identical']) for item in body['preview']['replaces']] == [
-        (role, True) for role in ROLES]
+    assert response.status_code == 200, body
+    assert app.sessions[earlier_id]['extract_files'] == paths
+    assert {role: read_bytes(paths[role]) for role in ROLES} == before
+    assert app.sessions[body['session_id']]['extract_files']['forecast'] != paths['forecast']
 
 
 def test_a_request_that_is_both_a_preview_and_a_commit_is_refused(app):
@@ -1036,17 +1017,27 @@ def test_load_warnings_are_in_the_check_and_do_not_stand_in_the_way_of_approving
     assert post(app, files={'forecast': gap}, approved=check['digest']).status_code == 200
 
 
-def test_the_check_names_the_session_whose_file_the_upload_replaces(app):
-    assert post(app, custom_name='Oktober').status_code == 200
-    session_id = app.get_active_session_id()
+@pytest.mark.parametrize('approving', [True, False])
+def test_a_later_upload_under_the_same_names_leaves_an_earlier_session_its_own_files(
+        app, approving):
+    """N26: all uploads shared one folder, so an accepted upload took the place
+    of the same-named files of an earlier one, and the earlier session
+    calculated with the new forecast after its next rebuild or a restart."""
+    first = post(app, custom_name='Oktober').get_json()
+    paths = dict(app.sessions[first['session_id']]['extract_files'])
+    before = {role: read_bytes(paths[role]) for role in ROLES}
     other = forecast_workbook(app.tmp / 'other.xlsx', OTHER)
+    fields = ({'approved': preview(app, files={'forecast': other})['digest']}
+              if approving else {})
 
-    check = preview(app, files={'forecast': other})
+    second = post(app, files={'forecast': other}, **fields).get_json()
 
-    assert check['replaces'] == [
-        {'role': role, 'filename': f'{role}_extract.xlsx', 'identical': role != 'forecast',
-         'session_ids': [session_id], 'sessions': ['Oktober']}
-        for role in ROLES]
+    assert second['success'] is True, second
+    assert app.sessions[first['session_id']]['extract_files'] == paths
+    assert {role: read_bytes(paths[role]) for role in ROLES} == before
+    stored = app.sessions[second['session_id']]['extract_files']['forecast']
+    assert os.path.basename(stored) == os.path.basename(paths['forecast'])
+    assert stored != paths['forecast'] and read_bytes(stored) == read_bytes(other)
 
 
 def test_nothing_of_a_preview_stays_behind_in_the_upload_folder(app):
@@ -1087,38 +1078,6 @@ def test_a_session_that_cannot_be_saved_leaves_files_and_sessions_as_they_were(
     assert stored_files(app) == files and app.save_calls == saves
 
 
-def test_an_earlier_file_that_cannot_be_put_back_after_a_failed_save_is_kept_and_named(
-        app, monkeypatch):
-    """Saving the session fails and, on the way back, the earlier forecast
-    cannot be moved into place again. Its only copy is in the staging folder:
-    that folder must stay and the error must say where it is."""
-    assert post(app).status_code == 200
-    earlier = (app.upload_path / 'forecast_extract.xlsx').read_bytes()
-    other = forecast_workbook(app.tmp / 'other.xlsx', OTHER)
-    app.failures['save'] = OSError('schijf vol')
-    real_replace = os.replace
-
-    def replace(src, dst):
-        if os.path.basename(str(src)) == '_previous_3':      # the forecast, fourth of the set
-            raise PermissionError('in gebruik door een ander proces')
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(os, 'replace', replace)
-
-    response = post(app, files={'forecast': other})
-
-    assert response.status_code == 400
-    error = response.get_json()['error']
-    assert 'schijf vol' in error and 'kon niet worden teruggezet' in error
-    assert 'forecast_extract.xlsx' in error
-    kept = [p for p in app.upload_path.iterdir() if p.name.startswith('_staging_')]
-    assert len(kept) == 1 and str(kept[0]) in error
-    assert (kept[0] / '_previous_3').read_bytes() == earlier
-    # The folder carries a note that says what it is, for whoever finds it later.
-    assert (kept[0] / '_niet_teruggezet.txt').read_text(encoding='utf-8') == error
-    assert len(app.sessions) == 1
-
-
 def test_the_session_is_only_registered_once_the_files_are_in_place(app, monkeypatch):
     """A file that cannot be moved in: no session may exist, not even for the
     moment before the error is answered."""
@@ -1157,40 +1116,6 @@ def test_the_files_go_back_also_when_the_active_session_cannot_be_restored(app):
     assert app.get_active_session_id() == active
 
 
-def test_the_only_copy_of_an_earlier_file_is_kept_also_when_no_note_can_be_written(app, monkeypatch):
-    """Saving fails, the earlier forecast cannot be put back, and the note
-    that says so cannot be written either (a full disk). The folder with the
-    only copy of that file stays all the same."""
-    from pathlib import Path
-
-    assert post(app).status_code == 200
-    earlier = (app.upload_path / 'forecast_extract.xlsx').read_bytes()
-    other = forecast_workbook(app.tmp / 'other.xlsx', OTHER)
-    app.failures['save'] = OSError('schijf vol')
-    real_replace, real_write = os.replace, Path.write_text
-
-    def replace(src, dst):
-        if os.path.basename(str(src)) == '_previous_3':
-            raise PermissionError('in gebruik door een ander proces')
-        return real_replace(src, dst)
-
-    def write_text(self, *args, **kwargs):
-        if self.name == '_niet_teruggezet.txt':
-            raise OSError('schijf vol')
-        return real_write(self, *args, **kwargs)
-
-    monkeypatch.setattr(os, 'replace', replace)
-    monkeypatch.setattr(Path, 'write_text', write_text)
-
-    response = post(app, files={'forecast': other})
-
-    assert response.status_code == 400
-    kept = [p for p in app.upload_path.iterdir() if p.name.startswith('_staging_')]
-    assert len(kept) == 1 and str(kept[0]) in response.get_json()['error']
-    assert (kept[0] / '_previous_3').read_bytes() == earlier
-    assert not (kept[0] / '_niet_teruggezet.txt').exists()
-
-
 def test_a_new_file_that_cannot_be_taken_out_again_is_named(app, monkeypatch):
     """The third file cannot be moved in and, on the way back, the first one
     cannot be removed. It stays in the upload folder: the error says so."""
@@ -1215,40 +1140,8 @@ def test_a_new_file_that_cannot_be_taken_out_again_is_named(app, monkeypatch):
     error = response.get_json()['error']
     assert 'kon niet uit de uploadmap worden verwijderd: bom_extract.xlsx' in error
     assert 'in gebruik door een ander proces' in error
-    assert sorted(stored_files(app)) == ['bom_extract.xlsx']
+    assert [name.split('/')[-1] for name in stored_files(app)] == ['bom_extract.xlsx']
     assert app.sessions == {}
-
-
-def test_a_new_file_over_which_the_earlier_one_is_put_back_is_not_called_left_behind(
-        app, monkeypatch):
-    """The new BOM cannot be removed, but the earlier BOM is moved back over
-    it. The upload folder is as it was: there is nothing to report but the
-    failure itself."""
-    assert post(app).status_code == 200
-    files = stored_files(app)
-    other = forecast_workbook(app.tmp / 'other.xlsx', OTHER)
-    real_replace, real_remove = os.replace, os.remove
-
-    def replace(src, dst):
-        staged = '_staging_' in str(src) and not os.path.basename(str(src)).startswith('_previous_')
-        if staged and str(dst).endswith('stock_extract.xlsx'):
-            raise PermissionError('in gebruik door een ander proces')
-        return real_replace(src, dst)
-
-    def remove(path):
-        if str(path).endswith('bom_extract.xlsx'):
-            raise PermissionError('nog open')
-        return real_remove(path)
-
-    monkeypatch.setattr(os, 'replace', replace)
-    monkeypatch.setattr(os, 'remove', remove)
-
-    response = post(app, files={'forecast': other})
-
-    assert response.status_code == 400
-    error = response.get_json()['error']
-    assert 'in gebruik door een ander proces' in error and 'verwijderd' not in error
-    assert stored_files(app) == files and len(app.sessions) == 1
 
 
 def test_an_answer_that_cannot_be_put_together_fails_before_anything_is_stored(app, monkeypatch):
@@ -1267,41 +1160,19 @@ def test_an_answer_that_cannot_be_put_together_fails_before_anything_is_stored(a
     assert app.sessions == {} and stored_files(app) == {} and app.save_calls == []
 
 
-def test_an_extract_named_like_the_master_workbook_is_refused(app, monkeypatch):
-    """The master workbook lives in the upload folder. An extract stored under
-    its name would replace it: for the session whose reading was just checked
-    against it, and for every session that calculates from it."""
-    import ui.routes.workflow as workflow
-    from ui.master_source import MasterSource
-
-    app.upload_path.mkdir(exist_ok=True)
-    master = app.upload_path / 'forecast_extract.xlsx'
-    master.write_bytes(b'het masterbestand')
-    monkeypatch.setattr(workflow, 'resolve_for_new_session', lambda _config: MasterSource(
-        'legacy_file', str(master), None, 'legacy masterbestand (forecast_extract.xlsx)'))
-
-    for fields in ({}, {'preview': '1'}):
-        response = post(app, **fields)
-
-        assert response.status_code == 400
-        assert 'dezelfde naam als het masterbestand' in response.get_json()['error']
-        assert stored_files(app) == {'forecast_extract.xlsx': b'het masterbestand'}
-        assert app.sessions == {}
-
-
 def test_the_planning_parameters_of_the_upload_are_kept_with_the_session(app):
     """A session has no parameters until it is calculated. What was approved
     at upload is kept in its metadata, so that a reload of the page before the
     first calculation can put it back into the fields."""
-    digest = preview(app, planning_month='2026-02', months_forecast='2', months_actuals='5')['digest']
+    digest = preview(app, planning_month='2026-02', months_actuals='5')['digest']
 
-    body = post(app, approved=digest, planning_month='2026-02', months_forecast='2',
-                months_actuals='5').get_json()
+    body = post(app, approved=digest, planning_month='2026-02', months_actuals='5').get_json()
 
     metadata = app.sessions[body['session_id']]['metadata']
+    # The horizon is the master data's (3 months), as every calculation and rebuild takes it.
     assert (metadata['planning_month'], metadata['months_actuals'], metadata['months_forecast']) == (
-        '2026-02', 5, 2)
-    assert (body['planning_month'], body['months_actuals'], body['months_forecast']) == ('2026-02', 5, 2)
+        '2026-02', 5, 3)
+    assert (body['planning_month'], body['months_actuals'], body['months_forecast']) == ('2026-02', 5, 3)
 
 
 def test_staging_folders_left_by_an_earlier_request_are_swept_unless_they_hold_an_earlier_file(app):
@@ -1357,29 +1228,6 @@ def test_the_folder_of_a_request_that_is_still_running_is_never_swept(app, monke
     assert body.get('success') is True, body
     assert len(app.sessions) == 2
     assert not list(app.upload_path.glob('_staging_*'))       # and afterwards it is gone
-
-
-def test_an_entry_of_the_upload_folder_whose_target_is_gone_is_set_aside_like_a_file(
-        app, monkeypatch):
-    """A link whose target is gone does not 'exist' when asked, yet it is an
-    entry of the folder. A file moved in over it would take its place without
-    a copy, and rolling the upload back would leave the folder without it."""
-    assert post(app).status_code == 200
-    files = stored_files(app)
-    other = forecast_workbook(app.tmp / 'other.xlsx', OTHER)
-    real_exists = os.path.exists
-
-    def exists(path):
-        stored = str(path).endswith('forecast_extract.xlsx') and '_staging_' not in str(path)
-        return False if stored else real_exists(path)
-
-    monkeypatch.setattr(os.path, 'exists', exists)
-    app.failures['save'] = OSError('schijf vol')
-
-    response = post(app, files={'forecast': other})
-
-    assert response.status_code == 400
-    assert stored_files(app) == files
 
 
 # ---------------------------------------------------------------------------

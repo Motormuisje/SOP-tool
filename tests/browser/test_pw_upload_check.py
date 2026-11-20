@@ -577,25 +577,15 @@ def test_a_refused_commit_keeps_the_pop_up_open_with_the_reason(browser_page):
     assert len(upload.sent) == 2
 
 
-def test_a_file_replaced_for_another_instance_and_the_load_warnings_are_shown(browser_page):
+def test_the_load_warnings_and_the_master_data_findings_are_shown(browser_page):
     page = browser_page
     noted = check(
         warnings=[{"source": "Forecast", "message": "3 volumecel(len) bevatten geen getal."}],
-        replaces=[
-            {"role": "forecast", "filename": "forecast.xlsx", "identical": False,
-             "session_ids": ["s1"], "sessions": ["Oktober <oud>"]},
-            {"role": "bom", "filename": "bom.xlsx", "identical": True,
-             "session_ids": ["s1"], "sessions": ["Oktober <oud>"]}],
         consistency=[{"material": "150000543", "material_name": "Grondstof", "issue": "missing",
                       "referenced_in": ["BOM"]}])
     open_check(page, [(200, {"preview": noted})], month="2026-10")
 
     body = page.locator("#uploadCheckBody")
-    expect(body).to_contain_text(
-        "Het bestand forecast.xlsx vervangt het gelijknamige bestand van instantie "
-        "'Oktober <oud>'. Die rekent bij de volgende herberekening of herstart met het nieuwe bestand.")
-    # The same bytes under the same name change nothing for the other instance.
-    expect(page.locator("[data-uc-replaces]")).to_have_count(1)
     expect(body).to_contain_text("Forecast: 3 volumecel(len) bevatten geen getal.")
     expect(body).to_contain_text(
         "BOM en forecast verwijzen naar 1 materiaal dat niet actief in de masterdata staan.")
@@ -1909,3 +1899,89 @@ def test_an_extract_that_could_not_be_fetched_says_so_and_can_be_asked_again(bro
     page.locator("#uploadCheckSheetError button").click()
     expect(page.locator("#uploadCheckGrid")).to_have_attribute("data-file", "bom")
     assert len(sheets.sent) == 2
+
+
+# ---------------------------------------------------------------------------
+# Findings of the handoff review (November 2026)
+# ---------------------------------------------------------------------------
+
+def test_a_unit_decision_whose_answer_is_lost_is_not_called_unsaved(browser_page):
+    """The server saved the conversion and its answer was lost on the way. The
+    pop-up said 'Niet bewaard', while the factor applies to every calculation
+    from then on. Now it says that the outcome is not known and checks again."""
+    result = browser_page.evaluate("""async () => {
+        const check = {
+            accepted: true, digest: 'd', files: [],
+            uom: {open: [{component_material: 'ADD', proposed_factor: 0.001,
+                          max_ratio: 10, recipes: ['P']}]}
+        };
+        Object.assign(uploadCheck, {open: true, busy: false, unsettled: '',
+                                    decided: false, error: '', check});
+        let savedFactor = null;
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (url, options) => {
+            if (url !== '/api/uom/decisions') return originalFetch(url, options);
+            savedFactor = JSON.parse(options.body).decisions[0].factor;   // saved ...
+            throw new TypeError('Response connection lost');            // ... answer lost
+        };
+        _uploadCheckSend = async () => ({ok: true, data: {preview: {...check, uom: {open: []}}}});
+        await uploadCheckUomDecide('ADD', 'convert');
+        return {savedFactor, message: uploadCheck.error, decided: uploadCheck.decided};
+    }""")
+
+    assert result["savedFactor"] == 0.001
+    assert "Niet bewaard:" not in result["message"]
+    assert "niet zeker" in result["message"] and result["decided"] is True
+
+
+def test_a_stored_upload_finishes_although_the_session_list_does_not_come(browser_page):
+    """After a stored upload the page waited for /api/sessions without a
+    deadline: a list that never came kept the page busy for good."""
+    page = browser_page
+    page.evaluate("""() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => url === '/api/sessions'
+            ? new Promise(() => {})
+            : originalFetch(url, options);
+        const stored = {success: true, session_id: 'new-session', filename: 'forecast.xlsx',
+                        planning_month: '2026-10', months_actuals: 0, months_forecast: 3,
+                        summary: {materials: 1, bom_items: 1, machines: 1}};
+        Object.assign(uploadCheck, {
+            open: true, busy: false, unsettled: '',
+            check: {accepted: true, digest: 'approved'},
+            settleDeadlineMs: 20,
+            onAccepted: (data, note) => _finishMultiUpload(
+                data, {name: 'forecast.xlsx'}, {name: 'bom.xlsx'}, note)
+        });
+        _uploadCheckOpenCommit = async () => 'commit-1';
+        _uploadCheckSend = async () => ({ok: true, data: stored});
+        window.uploadFinished = false;
+        confirmUploadCheck().then(() => { window.uploadFinished = true; });
+    }""")
+
+    page.wait_for_function("!uploadCheck.open")
+    page.wait_for_function("window.uploadFinished && !uploadCheck.busy && !isBusy()", timeout=3000)
+
+
+def test_a_sheet_cut_off_at_the_window_keeps_the_reading_on_the_rows_it_shows(browser_page):
+    """A stock extract longer than the window: the rows below it were not
+    sent, the check found them missing and drew no reading at all."""
+    assert browser_page.evaluate("""() => {
+        const entries = Array.from({length: 5000}, (_, i) => ({
+            row: i + 2, material: String(600000000 + i), role: 'read', material_status: 'active'}));
+        const reading = {sheet: 'Stock', header_row: 1, aligned: null,
+                         key_column: 'Material', key_field: 'material',
+                         columns: [{col: 0, name: 'Material', used: true}],
+                         rows: entries, marks: []};
+        const grid = {name: 'Stock', last_row: 5000, last_col: 1, cut_rows: true, cut_cols: false,
+                      rows: [[1, [[0, 'Material', 's']]],
+                             ...entries.slice(0, 4999).map(e => [e.row, [[0, e.material, 's']]])]};
+        uploadCheck.showSkipped = false;
+        const html = _ucExtractGridHtml('stock', {reading}, grid);
+        return html.includes('<tr data-r="2" class="uc-r-planned">');
+    }""")
+
+
+def test_one_kilogram_per_ton_in_a_bom_cell_is_not_shown_as_zero(browser_page):
+    assert browser_page.evaluate("() => _ucCellText(0.001, 'n')") == "0,001"
+    assert browser_page.evaluate("() => _ucCellText(2906.4, 'n')") == "2.906,4"

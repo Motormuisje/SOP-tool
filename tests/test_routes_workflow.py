@@ -63,6 +63,7 @@ def workflow_error_app(tmp_path):
         sessions=sessions,
         get_active_session_id=lambda: active["session_id"],
         save_calls=save_calls,
+        upload_path=upload_path,
     )
 
 
@@ -456,6 +457,34 @@ def test_upload_single_dataloader_exception_returns_400(workflow_error_app, monk
 
     assert response.status_code == 400
     assert "corrupt workbook" in response.get_json()["error"]
+
+
+@pytest.mark.no_fixture
+def test_a_refused_workbook_leaves_the_same_named_source_of_a_session_as_it_was(workflow_error_app):
+    """The workbook is saved before it is read. Saved under the name of the
+    workbook an existing session reads, a refused upload used to replace that
+    session's source; it then failed on its next rebuild or restart."""
+    from openpyxl import Workbook
+
+    first = workflow_error_app.client.post(
+        "/api/upload", data={"file": (io.BytesIO(b"not a workbook"), "consolidation.xlsx")},
+        content_type="multipart/form-data")
+    assert first.status_code == 400
+    uploads = [p for p in workflow_error_app.upload_path.rglob("*") if p.is_file()]
+    assert uploads == []          # a refused upload leaves nothing behind
+
+    source = workflow_error_app.upload_path / "consolidation.xlsx"
+    Workbook().save(source)       # an earlier session's workbook, as older versions stored it
+    original = source.read_bytes()
+    workflow_error_app.sessions["old"] = {"id": "old", "file_path": str(source)}
+
+    response = workflow_error_app.client.post(
+        "/api/upload", data={"file": (io.BytesIO(b"corrupt replacement"), "consolidation.xlsx")},
+        content_type="multipart/form-data")
+
+    assert response.status_code == 400
+    assert source.read_bytes() == original
+    assert [p for p in workflow_error_app.upload_path.rglob("*") if p.is_file()] == [source]
 
 
 # ---------------------------------------------------------------------------
@@ -1193,7 +1222,8 @@ def test_multi_upload_traversal_extract_filename_stays_inside_upload_dir(
     assert response.get_json()["success"] is True
     assert not (tmp_path / "bom.xlsx").exists()
     assert not (tmp_path.parent / "bom.xlsx").exists()
-    assert (upload_path / "bom.xlsx").exists()
+    # Stored in the folder of its upload, inside the upload folder.
+    assert [p.parent.parent for p in upload_path.rglob("bom.xlsx")] == [upload_path]
     _assert_all_files_inside(upload_path)
 
 

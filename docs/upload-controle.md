@@ -21,7 +21,7 @@ opgeslagen.
 | Forecast | Blad, kopregel en materiaalkolom; aantal materialen en maanden; som van alle volumes; hoeveel materialen gepland worden; welke kolommen van het blad het plan leest. Daaronder het forecastbestand zelf, met de lezing erover getekend (zie hierna). Per planningsmaand de som in het bestand en het deel dat gepland wordt. De materialen die niet gepland worden (niet in de masterdata of inactief) met hun volume. |
 | Overige bestanden | Bestandsnaam en aantal regels van BOM, routing en stock; de masterdata waartegen gelezen is. BOM, routing en stock staan ook als blad in de controle, onder hun eigen tab (zie hierna). |
 | Beslissingen | Bovenaan, wanneer nodig: componenten waarvan de eenheid in twijfel is. Zie "Beslissen in de controle". |
-| Meldingen | Laadwaarschuwingen die niet bij een getoond bestand horen; verwijzingen naar materialen die niet actief in de masterdata staan, met *+ masterdata* voor wat ontbreekt; een gelijknamig bestand van een andere instantie dat door deze upload wordt vervangen. |
+| Meldingen | Laadwaarschuwingen die niet bij een getoond bestand horen; verwijzingen naar materialen die niet actief in de masterdata staan, met *+ masterdata* voor wat ontbreekt. |
 | Weigeringen | Waarom de set niet kan worden opgeslagen. De knop Akkoord is dan uitgeschakeld. |
 
 Twee situaties vragen iets van de planner:
@@ -197,23 +197,25 @@ velden typt blijft staan wanneer dezelfde instantie opnieuw wordt gekozen.
 
 ## Opslaan is alles of niets
 
+Elke aanvaarde upload krijgt een eigen map in de uploadmap
+(`upload_<datum-tijd>_<kenmerk>`). Een bestand komt dus nooit in de plaats van
+een gelijknamig bestand dat een eerdere instantie leest: die rekent ook na een
+herstart met haar eigen bestanden (BUGS.md N26). Dat geldt ook voor de upload
+van één werkmap. Bij het verwijderen van een instantie blijven haar bestanden
+staan: een gedupliceerde instantie leest dezelfde bestanden.
+
 De instantie en het antwoord worden samengesteld voordat er een bestand
 verplaatst wordt: na het opslaan kan niets meer mislukken. Mislukt het
 registreren of het wegschrijven van de instantie nadat de bestanden zijn
 geplaatst, dan wordt de instantie weer verwijderd, de actieve instantie
-hersteld en worden de bestanden teruggezet zoals ze waren. Het terugzetten van
-de bestanden gebeurt altijd, wat er onderweg ook nog misgaat.
-
-Kan een eerder bestand niet worden teruggezet, dan blijft de tussenmap met de
-enige kopie ervan bestaan en noemt de foutmelding die map. Een nieuw bestand
-dat niet meer uit de uploadmap te verwijderen is wordt ook genoemd.
-
-Een extract met dezelfde bestandsnaam als het masterbestand wordt geweigerd:
-het zou het masterbestand in de uploadmap vervangen.
+hersteld en worden de nieuwe bestanden met hun map weggehaald. Een nieuw
+bestand dat niet meer te verwijderen is, wordt in de foutmelding genoemd;
+geen instantie leest het.
 
 Tussenmappen die een eerder verzoek heeft achtergelaten (een afgebroken proces)
 worden bij een volgende upload opgeruimd wanneer ze ouder zijn dan een uur,
-behalve wanneer er een eerder bestand in staat. De map van een verzoek dat nog
+behalve een map die een oudere versie van de tool bewaarde omdat er de enige
+kopie van een eerder bestand in stond. De map van een verzoek dat nog
 loopt wordt nooit opgeruimd, hoe oud ze ook is: de server houdt bij welke
 uploads hij op dat moment behandelt.
 

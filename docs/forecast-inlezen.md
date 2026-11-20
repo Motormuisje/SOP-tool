@@ -44,13 +44,17 @@ ze deed, met een waarschuwing):
 
 - hetzelfde materiaal staat op meer dan één regel met verschillende volumes (BUGS.md M7);
 - onder de tabel staat opnieuw een rij met maandkoppen die geen herhaling van de kopregel is;
+  ook een rij met de titel van de materiaalkolom (`Product Number Name`, `Material name`, ...)
+  telt als kopregel, met hoeveel maanden ook;
+- boven de kopregel die de vorige lezer koos (`Plant Name`, `Product Number Name`) staat nog
+  een tabel met materialen en volumes;
 - geen enkel materiaal uit het bestand is bekend en actief in de masterdata met een volume.
 
 De oplossing staat telkens in de melding. Twee vaste uitwegen: geef het juiste
 blad de naam `Blad1` en de juiste kolom de kop `Product Number Name`.
 
-Een geweigerde upload laat niets achter: de vier bestanden worden pas in de
-uploadmap gezet als de set is aanvaard, en dan alle vier of geen enkel.
+Een geweigerde upload laat niets achter: de vier bestanden worden pas in een
+eigen map in de uploadmap gezet als de set is aanvaard, en dan alle vier of geen enkel.
 
 ## Wat de tool meldt
 

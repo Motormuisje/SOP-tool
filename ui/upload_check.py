@@ -24,7 +24,7 @@ import os
 from datetime import date, datetime, time
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from modules.data_loader import EXTRACT_FILE_KEYS, FORECAST_SHEET_KEY
+from modules.data_loader import FORECAST_SHEET_KEY
 from modules.forecast_engine import ForecastEngine, uncovered_warning
 from modules.forecast_table import CellError, label_name
 
@@ -524,52 +524,6 @@ def missing_data_refusal(missing: Sequence[str]) -> str:
             f"en kolommen aanwezig zijn.")
 
 
-def same_file(a, b) -> bool:
-    """True when two paths name the same file (the file system decides about case)."""
-    return os.path.normcase(os.path.abspath(str(a))) == os.path.normcase(os.path.abspath(str(b)))
-
-
-def _paths_read_by(sess: dict) -> List[str]:
-    """The files a session reads again on every rebuild."""
-    extract_files = sess.get('extract_files') or {}
-    paths = [extract_files[key] for key in EXTRACT_FILE_KEYS if extract_files.get(key)]
-    if sess.get('file_path'):
-        paths.append(sess['file_path'])
-    return paths
-
-
-def replaced_files(staged_paths: Dict[str, str], saved_paths: Dict[str, str],
-                   sessions: dict) -> List[dict]:
-    """Files in the upload folder that this upload replaces and a session still reads.
-
-    All uploads share one folder, so a file with the name of an earlier one
-    takes its place; the session that read the earlier file calculates with
-    the new one after its next rebuild. `identical` is true when the bytes are
-    the same, in which case nothing changes for that session.
-    """
-    found = []
-    for role in EXTRACT_FILE_KEYS:
-        destination = saved_paths.get(role)
-        if not destination or not os.path.exists(destination):
-            continue
-        # A snapshot: sessions may be added or removed by another request meanwhile.
-        readers = sorted(
-            session_id for session_id, sess in list(sessions.items())  # NOSONAR(S7504) deliberate snapshot
-            if any(same_file(path, destination) for path in _paths_read_by(sess)))
-        if not readers:
-            continue
-        found.append({
-            'role': role,
-            'filename': os.path.basename(destination),
-            'identical': file_sha256(destination) == file_sha256(staged_paths[role]),
-            'session_ids': readers,
-            'sessions': [sessions[session_id].get('custom_name')
-                         or sessions[session_id].get('filename') or session_id
-                         for session_id in readers if session_id in sessions],
-        })
-    return found
-
-
 def _content_hash(value) -> str:
     """sha256 of a JSON-like value, the same for the same content."""
     try:
@@ -650,8 +604,6 @@ def _fingerprint(check: dict) -> dict:
         'planning': check.get('planning'),
         'warnings': [[item['source'], item['message']] for item in check.get('warnings') or []],
         'consistency': check.get('consistency'),
-        'replaces': [[item['role'], item['filename'], item['identical'], item['session_ids']]
-                     for item in check.get('replaces') or []],
         # By content: the label and the version number of the master data are
         # bookkeeping, and the same content under another number reads the same.
         'master': [master.get(key) for key in ('kind', 'content', 'file', 'settings')],
@@ -669,7 +621,7 @@ def digest_of(check: dict) -> str:
 
 def build_check(*, files: List[dict], refusals: List[str], staging, forecast_sheet: Optional[str],
                 sheets: Optional[List[dict]] = None, loader=None, planning: Optional[dict] = None,
-                warnings: Sequence[dict] = (), replaces: Sequence[dict] = (),
+                warnings: Sequence[dict] = (),
                 master: Optional[dict] = None, view: Optional[dict] = None,
                 extracts: Optional[dict] = None, uom: Optional[dict] = None) -> dict:
     """Put a check together and stamp it with its digest.
@@ -686,7 +638,6 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
         'sheets': list(sheets or []),
         'warnings': [{'source': item['source'], 'message': without_path(item['message'], staging)}
                      for item in warnings],
-        'replaces': list(replaces),
         'master': master,
         'view': view,
         'extracts': dict(extracts or {}),

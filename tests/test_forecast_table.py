@@ -661,6 +661,54 @@ def test_a_second_table_under_a_marked_header_is_read_as_before_and_blocks_an_up
     assert 'rij 3' in table.blocking[0].problem and 'tweede tabel' in table.blocking[0].problem
 
 
+def test_a_second_header_with_only_two_months_blocks_an_upload():
+    """A row that carries the title of the material column names no material,
+    whatever the number of months next to it. Read as a material row, the
+    rows under it got the months of the first header (50 and 60 in October
+    and November instead of December and January)."""
+    table = read([
+        ['Product Number Name', '2026/M10', '2026/M11'],
+        ['600004440 - Ca-Carb I150 PO', 2906, 2302],
+        ['Product Number Name', '2026/M12', '2027/M01'],
+        ['600004441 - Other material', 50, 60],
+    ])
+
+    assert codes(table) == ['600004440', '600004441']       # read as before
+    assert table.row_roles[3] == 'other_header'
+    assert len(table.blocking) == 1 and 'rij 3' in table.blocking[0].problem
+
+
+def test_a_table_above_a_marked_header_is_not_lost_without_a_word():
+    """The previous reader's marker ('Product Number Name') points at the
+    second table. The first table, with its title 'Material name', was not
+    read and nothing said so."""
+    table = read([
+        ['Material name ', '2026/M10', '2026/M11', '2026/M12'],
+        ['600004440 - Ca-Carb I150 PO', 2906, 2302, 100],
+        [],
+        ['Product Number Name', '2027/M01', '2027/M02', '2027/M03'],
+        ['600004441 - Other material', 50, 60, 70],
+    ])
+
+    assert codes(table) == ['600004441']                     # read as before
+    assert len(table.blocking) == 1
+    assert 'boven de kopregel in rij 4' in table.blocking[0].problem
+    assert 'rij 1' in table.blocking[0].problem
+
+
+def test_a_row_of_months_above_a_marked_header_with_nothing_under_it_is_no_table():
+    """A title block with months above the marked header holds no material
+    rows: it is not a second table."""
+    table = read([
+        ['Demand forecast', '2026/M10', '2026/M11', '2026/M12'],
+        [],
+        ['Product Number Name', '2026/M10', '2026/M11', '2026/M12'],
+        ['600004440 - Ca-Carb I150 PO', 2906, 2302, 100],
+    ])
+
+    assert codes(table) == ['600004440'] and table.blocking == []
+
+
 @pytest.mark.parametrize('body', [[], [['Totaal', 1, 2, 3]]])
 def test_a_table_without_material_rows_is_refused(body):
     with pytest.raises(ForecastLayoutError, match="kolom 'Material name' bevat geen materiaalnummers"):

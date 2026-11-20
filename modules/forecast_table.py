@@ -279,6 +279,10 @@ def _period_cells(row: Sequence[object], min_col: int = 0) -> List[Tuple[int, st
     return cells
 
 
+def _holds_number(row: Sequence[object], min_col: int = 0) -> bool:
+    return any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in row[min_col:])
+
+
 def _header_cells(row: Sequence[object], min_col: int = 0) -> List[Tuple[int, str]]:
     """The month cells of a row that reads as a header on its own, else [].
 
@@ -286,9 +290,7 @@ def _header_cells(row: Sequence[object], min_col: int = 0) -> List[Tuple[int, st
     happen to be shown as dates still carries numbers and a material label.
     """
     cells = _period_cells(row, min_col)
-    if len(cells) < MIN_STRUCTURAL_PERIODS:
-        return []
-    if any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in row[min_col:]):
+    if len(cells) < MIN_STRUCTURAL_PERIODS or _holds_number(row, min_col):
         return []
     return cells
 
@@ -422,15 +424,22 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
             continue
         r = first_row + offset
         label = _text(_cell(row, material_col))
+        in_material_column = ' '.join(label.casefold().split())
         as_header = _header_cells(row, min_col)
-        if as_header:
-            in_material_column = ' '.join(label.casefold().split())
-            if as_header == period_columns and in_material_column == material_title:
+        # The title of a material column in the material column names no
+        # material: that row is a header, also with fewer months than
+        # _header_cells wants (read as a material row, the rows under it got
+        # the months of the first header).
+        titled = (not as_header and _is_material_title(in_material_column)
+                  and not _holds_number(row, min_col))
+        if as_header or titled:
+            months = as_header or _period_cells(row, min_col)
+            if months == period_columns and in_material_column == material_title:
                 scan.roles[r] = 'header_repeat'
                 continue                      # the header repeated inside the table
             if scan.other_header_row is None:
                 scan.other_header_row = r + 1
-            if not label or _is_material_title(in_material_column):
+            if titled or not label or _is_material_title(in_material_column):
                 scan.roles[r] = 'other_header'
                 continue                      # the header of another table
             # Months in the volume cells of a row that names a material: such a
@@ -741,6 +750,30 @@ def _marked_header(sheet: Sheet) -> Tuple[Optional[Tuple[int, int]], List[str]]:
     return None, notes
 
 
+def _candidate_headers(rows: Sequence[Sequence[object]], stop: Optional[int] = None) -> List[int]:
+    """The rows (above `stop`) that read as a header on their own (_header_cells)."""
+    return [r for r, row in enumerate(rows[:stop]) if _header_cells(row)]
+
+
+def _tables_above(sheet: Sheet, stop: int,
+                  formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]]) -> List[int]:
+    """The header rows of tables above row `stop` that can be read on their own.
+
+    A row of months with nothing under it (a title block, an overview) is no
+    table: only a header with material rows and volumes under it counts.
+    """
+    candidates = _candidate_headers(sheet.rows, stop)
+    found = []
+    for index, header_row in enumerate(candidates):
+        end = candidates[index + 1] if index + 1 < len(candidates) else stop
+        try:
+            _read_table(sheet, header_row, 0, [], formula_cells, stop_row=end)
+        except ForecastLayoutError:
+            continue
+        found.append(header_row)
+    return found
+
+
 def _read_sheet(sheet: Sheet,
                 formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]]
                 ) -> Optional[ForecastTable]:
@@ -751,12 +784,24 @@ def _read_sheet(sheet: Sheet,
     """
     marked, notes = _marked_header(sheet)
     if marked is not None:
-        return _read_table(sheet, marked[0], marked[1], notes, formula_cells)
+        table = _read_table(sheet, marked[0], marked[1], notes, formula_cells)
+        above = _tables_above(sheet, marked[0], formula_cells)
+        if above:
+            # Read as before (an existing session keeps restoring), but no
+            # basis for a new one: the rows above the marker were never read.
+            table.blocking.append(Blocking(
+                problem=(f"Op blad '{sheet.name}' staat boven de kopregel in rij {marked[0] + 1} "
+                         f"nog een tabel met maandkolommen (kopregel in rij "
+                         f"{_listed(r + 1 for r in above)})."),
+                loaded_as=(f"Alleen de tabel vanaf rij {marked[0] + 1} is gelezen; de regels "
+                           f"erboven niet."),
+                fix="Laat één forecasttabel op het blad staan."))
+        return table
 
     # No marker: every row with enough month cells is a candidate header. Each
     # is judged with the rows down to the next candidate, so a row of months
     # above the real header (an overview, a title block) has nothing under it.
-    candidates = [r for r, row in enumerate(sheet.rows) if _header_cells(row)]
+    candidates = _candidate_headers(sheet.rows)
     if not candidates:
         return None
     # A row that holds a '<code> - <name>' cell is a material row whose volume

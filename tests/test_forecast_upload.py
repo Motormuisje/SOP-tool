@@ -5,6 +5,7 @@ what the planner gets: a diagnosis instead of an empty plan, a summary of what
 was taken in, and a refusal that leaves earlier work untouched.
 """
 
+import pathlib
 from types import SimpleNamespace
 
 import openpyxl
@@ -70,9 +71,9 @@ def upload(app, extracts, forecast=None):
             handle.close()
 
 
-def calculate(app, months_forecast=3):
+def calculate(app, months_forecast=3, planning_month=None):
     response = app.client.post('/api/calculate', json={
-        'planning_month': None, 'months_actuals': 1, 'months_forecast': months_forecast})
+        'planning_month': planning_month, 'months_actuals': 1, 'months_forecast': months_forecast})
     assert response.status_code == 200, response.get_json()
     return app.sessions[app.get_active_session_id()]['engine']
 
@@ -147,20 +148,27 @@ def test_a_refused_upload_leaves_nothing_behind(app):
     assert list(app.upload_path.iterdir()) == []
 
 
+def _files_below(folder):
+    """Every file below `folder`, by its path relative to it."""
+    return {path.relative_to(folder).as_posix(): path.read_bytes()
+            for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
 def test_a_refused_upload_does_not_replace_the_files_of_an_earlier_session(app):
-    """Every upload is stored under its file name. A refused upload used to
-    overwrite the same-named forecast that an earlier session still reads when
-    it is rebuilt after a restart."""
+    """A refused upload used to overwrite the same-named forecast that an
+    earlier session still reads when it is rebuilt after a restart."""
     assert upload(app, app.extracts).status_code == 200
-    stored = app.upload_path / 'forecast_extract.xlsx'
-    accepted = stored.read_bytes()
+    (session,) = app.sessions.values()
+    stored = _files_below(app.upload_path)
     broken = forecast_workbook(app.tmp / 'broken.xlsx', UNREADABLE)
 
     assert upload(app, app.extracts, forecast=broken).status_code == 400
 
-    assert stored.read_bytes() == accepted
-    assert sorted(p.name for p in app.upload_path.iterdir()) == [
+    assert _files_below(app.upload_path) == stored
+    assert sorted(name.split('/')[-1] for name in stored) == [
         'bom_extract.xlsx', 'forecast_extract.xlsx', 'routing_extract.xlsx', 'stock_extract.xlsx']
+    assert all(app.sessions[session['id']]['extract_files'][role] == session['extract_files'][role]
+               for role in ('bom', 'routing', 'stock', 'forecast'))
     assert len(app.sessions) == 1
 
 
@@ -170,20 +178,20 @@ def test_an_upload_that_cannot_be_stored_completely_changes_nothing(app, monkeyp
     """The third of the four files cannot be written (open in Excel, say). The
     two files moved before it used to stay: over the files of the earlier
     session, which then rebuilt from a mixed set. Without an earlier upload
-    they stay behind as loose files."""
+    they stayed behind as loose files."""
     import os
 
     app.upload_path.mkdir(exist_ok=True)
     if earlier_upload:
         assert upload(app, app.extracts).status_code == 200
-    stored = {p.name: p.read_bytes() for p in app.upload_path.iterdir()}
+    stored = _files_below(app.upload_path)
+    folders = sorted(p.name for p in app.upload_path.iterdir())
     other = forecast_workbook(app.tmp / 'other.xlsx',
                               [STANDARD[0], ['M1 - Parent', 1.0, 2.0, 3.0, 4.0, 5.0]])
     real_replace = os.replace
 
     def replace(src, dst):
-        if '_staging_' in str(src) and str(dst).endswith('stock_extract.xlsx') \
-                and not os.path.basename(str(src)).startswith('_previous_'):
+        if '_staging_' in str(src) and str(dst).endswith('stock_extract.xlsx'):
             raise PermissionError('in gebruik door een ander proces')
         return real_replace(src, dst)
 
@@ -192,38 +200,10 @@ def test_an_upload_that_cannot_be_stored_completely_changes_nothing(app, monkeyp
     response = upload(app, app.extracts, forecast=other)
 
     assert response.status_code == 400
-    assert {p.name: p.read_bytes() for p in app.upload_path.iterdir()} == stored
+    assert _files_below(app.upload_path) == stored
+    # Not even the empty folder of the failed upload stays behind.
+    assert sorted(p.name for p in app.upload_path.iterdir()) == folders
     assert len(app.sessions) == (1 if earlier_upload else 0)
-
-
-def test_an_earlier_file_that_cannot_be_put_back_is_kept_and_named(app, monkeypatch):
-    """Storing fails halfway and putting the earlier file back fails too (both
-    locked by another program). The staging folder then holds the only copy of
-    that earlier file: it must stay, and the error must say where it is."""
-    import os
-
-    assert upload(app, app.extracts).status_code == 200
-    earlier_bom = (app.upload_path / 'bom_extract.xlsx').read_bytes()
-    real_replace = os.replace
-
-    def replace(src, dst):
-        name = os.path.basename(str(src))
-        if str(dst).endswith('stock_extract.xlsx') and not name.startswith('_previous_'):
-            raise PermissionError('in gebruik door een ander proces')
-        if name == '_previous_0':
-            raise PermissionError('in gebruik door een ander proces')
-        return real_replace(src, dst)
-
-    monkeypatch.setattr(os, 'replace', replace)
-
-    response = upload(app, app.extracts)
-
-    assert response.status_code == 400
-    error = response.get_json()['error']
-    assert 'kon niet worden teruggezet' in error and 'bom_extract.xlsx' in error
-    kept = [p for p in app.upload_path.iterdir() if p.name.startswith('_staging_')]
-    assert len(kept) == 1 and str(kept[0]) in error
-    assert (kept[0] / '_previous_0').read_bytes() == earlier_bom
 
 
 def test_one_file_chosen_for_two_fields_is_refused(app):
@@ -245,12 +225,14 @@ def test_one_file_chosen_for_two_fields_is_refused(app):
     assert list(app.upload_path.iterdir()) == []
 
 
-def test_an_accepted_upload_is_stored_under_the_upload_folder(app):
+def test_an_accepted_upload_is_stored_in_a_folder_of_its_own_under_the_upload_folder(app):
     body = upload(app, app.extracts).get_json()
 
     stored = app.sessions[body['session_id']]['extract_files']
-    assert stored['forecast'] == str(app.upload_path / 'forecast_extract.xlsx')
-    assert all((app.upload_path / f'{key}_extract.xlsx').is_file() for key in stored)
+    folder = app.upload_path / pathlib.Path(stored['forecast']).parent.name
+    assert folder.parent == app.upload_path and folder.name.startswith('upload_')
+    assert stored['forecast'] == str(folder / 'forecast_extract.xlsx')
+    assert all((folder / f'{key}_extract.xlsx').is_file() for key in stored)
 
 
 def test_a_material_with_two_different_rows_is_refused_at_upload(app):
@@ -306,15 +288,26 @@ def test_warnings_of_the_forecast_reader_are_shown_at_upload(app):
 def test_planning_months_without_a_forecast_column_are_reported(app):
     assert upload(app, app.extracts).status_code == 200
 
-    covered = calculate(app, months_forecast=3)
-    beyond = calculate(app, months_forecast=6)
+    covered = calculate(app)                               # 2026-01 t/m 2026-03
+    beyond = calculate(app, planning_month='2026-03')      # 2026-03 t/m 2026-05
 
     assert forecast_warnings(covered) == []
     assert forecast_warnings(beyond) == [
-        "Het forecastbestand heeft geen kolom voor 3 van de 6 planningsmaanden (2026-04, "
-        "2026-05, 2026-06); het bestand loopt van 2025-11 t/m 2026-03. Voor die maanden "
+        "Het forecastbestand heeft geen kolom voor 2 van de 3 planningsmaanden (2026-04, "
+        "2026-05); het bestand loopt van 2025-11 t/m 2026-03. Voor die maanden "
         "rekent het plan met forecast 0."]
     assert demand(beyond)['M1']['2026-04'] == 0.0
+
+
+def test_a_calculation_takes_the_horizon_a_rebuild_will_take(app):
+    """Finding 5: a calculation used the horizon of the request (6) and a
+    rebuild after a restart the master data's (3)."""
+    assert upload(app, app.extracts).status_code == 200
+
+    engine = calculate(app, months_forecast=6)
+
+    assert len(engine.data.periods) == 3
+    assert app.sessions[app.get_active_session_id()]['parameters']['months_forecast'] == 3
 
 
 def _forecast_engine(periods, columns, first, align, months_actuals=1):
