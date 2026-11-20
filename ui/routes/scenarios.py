@@ -12,6 +12,7 @@ from ui.serializers import row_payload
 from modules.models import LineType
 from ui.replay import recalculate_fte_results
 from ui.state_snapshot import apply_machine_overrides, restore_machines_from_snapshot
+from ui.workbench_state import master_content as engine_master_content
 from ui.workbench_state import snapshot as workbench_snapshot
 
 # Line types whose pending edits live in sess['capacity_overrides'] —
@@ -224,6 +225,7 @@ def create_scenarios_blueprint(
             # say whether a scenario rests on older master data.
             'periods': list(getattr(getattr(current_engine, 'data', None), 'periods', None) or []),
             'master_version': _engine_master_version(current_engine),
+            'master_content': engine_master_content(current_engine),
             'unlimited_machines': _engine_unlimited_machines(current_engine),
             'results': results_snapshot,
             'value_results': value_snapshot,
@@ -512,6 +514,7 @@ def create_scenarios_blueprint(
                     'edit_count': edits,
                     'periods': list(getattr(current_engine.data, 'periods', None) or []),
                     'master_version': _engine_master_version(current_engine),
+                    'master_content': engine_master_content(current_engine),
                     'unlimited_machines': _engine_unlimited_machines(current_engine),
                     'results': results, 'value_results': values,
                     'pending_edits': json.loads(json.dumps((sess or {}).get('pending_edits') or {})),

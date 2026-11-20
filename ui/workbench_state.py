@@ -6,6 +6,9 @@ run for this engine, which master-data version do its numbers come from, and
 what does it show right now.
 """
 
+import hashlib
+import json
+
 from ui import master_store
 
 # Shown by every route that refuses to run the workbench on another site's
@@ -63,6 +66,44 @@ def master_version(engine):
     return getattr(source, 'version', None)
 
 
+def _content_hash(value) -> str:
+    """sha256 of a JSON-like value, the same for the same content."""
+    try:
+        canonical = json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':'),
+                               default=str)
+    except TypeError:
+        # Keys of mixed types cannot be sorted; the order they were built in
+        # is the same for the same content within one run of the application.
+        canonical = repr(value)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def master_content(engine):
+    """A hash of the master data THIS engine was calculated from; None without one.
+
+    A fresh import of master data starts counting at version 1 again, so two
+    different masters can carry the same number: the content tells them apart.
+    """
+    source = getattr(engine, '_resolved_master_source', None)
+    master = getattr(source, 'master_data', None)
+    return None if master is None else _content_hash(master)
+
+
+def workbench_inputs(engine):
+    """A hash of what the workbench calculates from on this engine.
+
+    Its datasets and parameters as the engine holds them, so norms that were
+    read again into a running engine count as well.
+    """
+    data = getattr(engine, 'data', None)
+    if data is None:
+        return None
+    from modules.master_data import FTE_DATASET_ATTRS
+    inputs = {attr: getattr(data, attr, None) for attr in sorted(FTE_DATASET_ATTRS.values())}
+    inputs['fte_params'] = getattr(data, 'fte_params', None)
+    return _content_hash(inputs)
+
+
 def current_result(engine):
     """The workbench result of this engine, computed on demand if never built."""
     result = getattr(engine, 'fte_results', None)
@@ -74,7 +115,8 @@ def current_result(engine):
 
 def snapshot(engine):
     """What the workbench shows for this engine, in the shape a scenario stores:
-    its horizon summary and the master-data version it was calculated from.
+    its horizon summary, the master-data version it was calculated from and a
+    hash of its inputs (versions can repeat after a fresh import).
 
     None when the workbench is not available for this engine (other site's
     master data, or an engine without a workbench): a scenario then records
@@ -90,4 +132,5 @@ def snapshot(engine):
     periods = list(getattr(getattr(engine, 'data', None), 'periods', None) or [])
     if list(result.periods) != periods:
         return None
-    return {'summary': result.summary(), 'master_version': master_version(engine)}
+    return {'summary': result.summary(), 'master_version': master_version(engine),
+            'inputs': workbench_inputs(engine)}

@@ -652,17 +652,22 @@ def test_scenario_van_voor_fase_1b_zet_de_omstel_wat_als_leeg(scenarios_route_ap
 # ── The workbench block a scenario records ───────────────────────────────────
 
 
-def _attach_workbench(app, hours_per_period=100.0, master_version=3):
+def _attach_workbench(app, hours_per_period=100.0, master_version=3, rate=60000.0):
     """Give the route's stand-in engine a real workbench result (one mill
     group, one machine, a labour rate), on the horizon of that result."""
     from modules.models import LaborRate
     from tests.test_fte_engine import PERIODS, _mill_setup, _run
 
-    rates = {'default': LaborRate(function_group='default', cost_per_fte_per_year=60000.0)}
+    rates = {'default': LaborRate(function_group='default', cost_per_fte_per_year=rate)}
     data, plan = _mill_setup(hours_per_period=hours_per_period, labor_rates=rates)
     app.engine.fte_results = _run(data, plan)
     app.engine.data.periods = list(PERIODS)
     app.engine.data.fte_master_version = master_version
+    # The workbench's inputs on the engine, as a real engine holds them.
+    from modules.master_data import FTE_DATASET_ATTRS
+    for attr in FTE_DATASET_ATTRS.values():
+        setattr(app.engine.data, attr, getattr(data, attr, None))
+    app.engine.data.fte_params = getattr(data, 'fte_params', None)
     return app.engine.fte_results
 
 
@@ -675,7 +680,9 @@ def test_save_records_what_the_workbench_shows_and_the_scenario_store_keeps_it(s
     assert shown['fte_avg'] > 0 and shown['labor_cost_total'] > 0
 
     sid = app.client.post("/api/scenarios/save", json={"name": "Met werkbank"}).get_json()["scenario_id"]
-    assert app.scenarios[sid]["fte_workbench"] == {"summary": shown, "master_version": 3}
+    recorded = app.scenarios[sid]["fte_workbench"]
+    assert {k: v for k, v in recorded.items() if k != "inputs"} == {"summary": shown, "master_version": 3}
+    assert len(recorded["inputs"]) == 64      # what the figures were calculated from, by content
 
     # The scenario store on disk is what the app reads back at startup.
     save_scenarios_to_disk(app.scenarios, tmp_path / "scenarios_store.json")
@@ -693,7 +700,9 @@ def test_a_saved_scenario_keeps_its_workbench_figures_when_the_live_plan_moves_o
     app = scenarios_route_app
     saved_fte = _attach_workbench(app, hours_per_period=100.0, master_version=3).summary()["fte_avg"]
     sid = app.client.post("/api/scenarios/save", json={"name": "Toen"}).get_json()["scenario_id"]
-    live_fte = _attach_workbench(app, hours_per_period=200.0, master_version=5).summary()["fte_avg"]
+    # Master data moved on: another labour rate (the FTE do not depend on it).
+    live_fte = _attach_workbench(app, hours_per_period=200.0, master_version=5,
+                                 rate=70000.0).summary()["fte_avg"]
     assert live_fte == pytest.approx(2 * saved_fte)
 
     body = app.client.post("/api/scenarios/kpis", json={"scenario_ids": [sid], "include_current": True}).get_json()

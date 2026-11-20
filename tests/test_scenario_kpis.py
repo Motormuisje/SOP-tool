@@ -458,3 +458,56 @@ def test_older_scenarios_are_ranked_without_the_current_unlimited_machines(scena
 
     for column in body['columns']:
         assert [m['machine'] for m in column['exceptions']['top_machines']] == ['PML01'], column['name']
+
+
+def test_the_workbench_sees_other_master_data_under_a_version_number_used_again(monkeypatch):
+    """A fresh import of master data starts counting at version 1 again. Two
+    scenarios on different masters that both say 'v1' were taken for the same
+    master data: their FTE and labour costs differed and the comparison gave
+    no master-data reason for it."""
+    from types import SimpleNamespace as NS
+
+    from ui import master_store
+    from ui.workbench_state import snapshot
+
+    periods = ["2026-10"]
+
+    def saved(operators):
+        combo = dict(combination_id="pair", name="Pair", machine_codes=["M1", "M2"],
+                     operators=operators, throughput_factor=1, throughput_factor_by_machine={},
+                     function_group="operators", is_active=True)
+        master = {"config": {"site": "NLX1"}, "machine_combinations": {"pair": combo}}
+        monkeypatch.setattr(master_store, "get_current_master_record",
+                            lambda: {"version": 1, "master": master})
+        engine = NS(
+            data=NS(config=NS(site="NLX1"), periods=periods, fte_master_version=1,
+                    machine_combinations={"pair": NS(**combo)}),
+            _resolved_master_source=NS(kind="store", label="Master", version=1,
+                                       master_data=master, file_path=None),
+            fte_results=NS(periods=periods, summary=lambda: {
+                "fte_avg": operators, "labor_cost_total": 5000 * operators,
+                "uncosted_fte_avg": 0}),
+        )
+        return {"periods": periods, "master_version": 1, "active_combinations": ["pair"],
+                "fte_norm_overrides": {}, "fte_workbench": snapshot(engine)}
+
+    other = compare([saved(1), saved(2)])["columns"][1]
+
+    assert other["input_changes"] == []
+    assert other["workbench_master_differs"] is True
+
+
+def test_the_same_master_data_under_another_version_number_is_no_difference():
+    """Imported again with the same content: a new number, the same data."""
+    base = {"periods": ["2026-10"], "master_version": 3, "master_content": "c" * 64,
+            "fte_workbench": {"summary": {}, "master_version": 3, "inputs": "i" * 64}}
+    again = copy.deepcopy(base)
+    again["master_version"] = 4
+    again["fte_workbench"]["master_version"] = 4
+    renamed = compare([base, again])["columns"][1]
+    assert renamed["master_version_differs"] is False
+    assert renamed["workbench_master_differs"] is False
+
+    older = {"periods": ["2026-10"], "master_version": 3}        # saved before the content was recorded
+    newer = {"periods": ["2026-10"], "master_version": 4}
+    assert compare([older, newer])["columns"][1]["master_version_differs"] is True

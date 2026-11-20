@@ -336,9 +336,25 @@ def _workbench_status(column: dict) -> str:
     return 'vastgelegd'
 
 
-def _workbench_version(column: dict):
+def _workbench_field(column: dict, key: str):
     block = column.get('fte_workbench')
-    return block.get('master_version') if isinstance(block, dict) else None
+    return block.get(key) if isinstance(block, dict) else None
+
+
+def _workbench_version(column: dict):
+    return _workbench_field(column, 'master_version')
+
+
+def _identity_differs(mine_content, base_content, mine_version, base_version) -> bool:
+    """Whether two columns rest on other master data.
+
+    By content when both recorded it: a fresh import of master data starts
+    counting at version 1 again, so the same number can stand for other data.
+    By version number for scenarios saved before the content was recorded.
+    """
+    if mine_content is not None and base_content is not None:
+        return mine_content != base_content
+    return mine_version is not None and base_version is not None and mine_version != base_version
 
 
 def input_changes(scenario: dict, base: dict) -> List[str]:
@@ -389,18 +405,18 @@ def compare(columns: List[dict]) -> dict:
             # Known = the scenario recorded the master-data version it was
             # calculated on. The UI says so when it differs from the base.
             'master_version_known': column.get('master_version') is not None,
-            'master_version_differs': (index > 0 and column.get('master_version') is not None
-                                       and base_column.get('master_version') is not None
-                                       and column.get('master_version') != base_column.get('master_version')),
+            'master_version_differs': index > 0 and _identity_differs(
+                column.get('master_content'), base_column.get('master_content'),
+                column.get('master_version'), base_column.get('master_version')),
             'unlimited_assumed': bool(column.get('unlimited_assumed')),
             'workbench': _workbench_status(column),
             # The workbench can re-read staffing norms and labour rates into a
             # running engine, so its version is its own. A difference with the
             # base means the workbench figures also differ by master data.
             'workbench_master_version': _workbench_version(column),
-            'workbench_master_differs': (index > 0 and _workbench_version(column) is not None
-                                         and _workbench_version(base_column) is not None
-                                         and _workbench_version(column) != _workbench_version(base_column)),
+            'workbench_master_differs': index > 0 and _identity_differs(
+                _workbench_field(column, 'inputs'), _workbench_field(base_column, 'inputs'),
+                _workbench_version(column), _workbench_version(base_column)),
             'horizon_recorded': _valid_periods(column.get('periods')) is not None,
             'input_changes': input_changes(column, base_column) if index > 0 else [],
             **data,
