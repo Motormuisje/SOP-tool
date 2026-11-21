@@ -530,7 +530,11 @@ def test_totals_are_left_out_without_a_warning():
 
     assert codes(table) == ['600000001']
     assert table.totals_skipped == 3
-    assert table.warnings == []
+    # The unlabelled row is a total by where it stands only, and its last
+    # month (99) is not the sum above it (13): said, for the planner to judge
+    # (a merged material cell leaves such a row; docs/wizard-aanpassingen.md).
+    [warning] = table.warnings
+    assert warning.startswith('Rij 8 is als totaalregel overgeslagen') and 'in 1 maand(en)' in warning
 
 
 def test_a_row_named_with_a_totals_word_is_skipped_and_named_for_the_loader():

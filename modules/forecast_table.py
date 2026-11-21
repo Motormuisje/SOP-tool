@@ -592,30 +592,67 @@ def _duplicate_findings(rows: Sequence[ForecastRow]) -> Tuple[List[Blocking], Li
     return blocking, warnings
 
 
-def _unlabelled_findings(scan: _Scan, period_cols: Set[int], material_name: str
+def _not_adding_up(raw_row: Sequence[object], period_columns: List[Tuple[int, str]], scan: _Scan,
+                   excel_row: int) -> List[Tuple[str, float, float]]:
+    """The months in which the row is not the sum of the material rows above it:
+    (month, value in the row, sum of the rows)."""
+    off = []
+    for col, key in period_columns:
+        value, _bad = _number(_cell(raw_row, col))
+        if value is None:
+            continue
+        total = sum(cells.get(col, 0.0) for row, cells in zip(scan.rows, scan.row_cells)
+                    if row.excel_row < excel_row)
+        if abs(value - total) > max(1e-6, 1e-9 * abs(total)):
+            off.append((key, value, total))
+    return off
+
+
+def _amount(value: float) -> str:
+    text = f'{value:,.1f}'
+    return text.replace(',', '_').replace('.', ',').replace('_', '.')
+
+
+def _unlabelled_findings(scan: _Scan, period_columns: List[Tuple[int, str]], material_name: str
                          ) -> Tuple[int, List[str]]:
     """Rows with volumes but no material: (number that are totals, warnings).
 
     Such a row is a total when another cell says so, or when it stands under
     the last material row and carries no text at all. Anything else is a row
-    whose material is missing, and that is reported.
+    whose material is missing, and that is reported. A row taken for a total
+    only by where it stands and that does not add up like one is reported with
+    the months that differ: it may be a row whose material cell is empty (a
+    merged cell over two customer rows keeps its value in the first row only),
+    or a total that no longer matches its rows. The planner decides
+    (docs/wizard-aanpassingen.md); refusing it is a client decision.
     """
+    period_cols = {c for c, _k in period_columns}
     last_material_row = scan.rows[-1].excel_row
-    totals, orphans = 0, []
+    totals, orphans, doubtful = 0, [], []
+    warnings = []
     for excel_row, raw_row in scan.unlabelled:
         texts = [text for text in (_text(v) for c, v in enumerate(raw_row) if c not in period_cols)
                  if text]
-        if any(_is_total(text) for text in texts) or (excel_row > last_material_row and not texts):
+        by_text = any(_is_total(text) for text in texts)
+        if by_text or (excel_row > last_material_row and not texts):
             totals += 1
             scan.roles[excel_row - 1] = 'total'
+            off = [] if by_text else _not_adding_up(raw_row, period_columns, scan, excel_row)
+            if off:
+                key, value, total = off[0]
+                warnings.append(
+                    f"Rij {excel_row} is als totaalregel overgeslagen (geen materiaal, onder de laatste "
+                    f"materiaalregel), maar is in {len(off)} maand(en) niet de som van de regels erboven "
+                    f"(bijvoorbeeld {key}: {_amount(value)} in de rij, {_amount(total)} opgeteld). Hoort "
+                    f"de rij bij een materiaal (een samengevoegde cel), wijs het materiaal dan aan; is het "
+                    f"een totaal dat niet meer klopt, controleer dan de regels erboven.")
         else:
             orphans.append(excel_row)
             scan.roles[excel_row - 1] = 'orphan'
-    if not orphans:
-        return totals, []
-    return totals, [
-        f"{len(orphans)} rij(en) hebben volumes maar geen materiaalnummer in kolom "
-        f"'{material_name}' en zijn niet ingelezen (rij {_listed(orphans)})."]
+    if orphans:
+        warnings.insert(0, f"{len(orphans)} rij(en) hebben volumes maar geen materiaalnummer in kolom "
+                           f"'{material_name}' en zijn niet ingelezen (rij {_listed(orphans)}).")
+    return totals, warnings
 
 
 def _cell_findings(scan: _Scan, uncached: Sequence[Tuple[int, int]]) -> List[str]:
@@ -934,8 +971,7 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
             loaded_as=(f"De {scan.rows_under_other_header} regel(s) vanaf die rij zijn gelezen met "
                        f"de maanden van de kopregel in rij {header_row + 1}."),
             fix="Laat één forecasttabel op het blad staan."))
-    unlabelled_totals, unlabelled_warnings = _unlabelled_findings(
-        scan, {c for c, _k in period_columns}, material.name)
+    unlabelled_totals, unlabelled_warnings = _unlabelled_findings(scan, period_columns, material.name)
     warnings = (list(notes) + duplicate_warnings + unlabelled_warnings
                 + _cell_findings(scan, uncached)
                 + _month_findings(sheet, header, period_columns, material.col, scan.rows)
