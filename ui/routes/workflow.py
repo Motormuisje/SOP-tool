@@ -18,6 +18,8 @@ from flask import Blueprint, jsonify, render_template, request
 from werkzeug.utils import secure_filename
 
 from modules.data_loader import FORECAST_SHEET_KEY
+from modules.forecast_adjustments import ADJUSTMENTS_KEY, AdjustmentError, Adjustments
+from modules.forecast_adjustments import parse_json as parse_adjustments
 from modules.forecast_table import ForecastLayoutError, forecast_workbook_view, load_sheets
 from modules.planning_engine import PlanningEngine
 from ui import upload_check
@@ -366,6 +368,13 @@ class _MultiUpload:
     # at most, by which the page can ask what became of it ('' for a client
     # that sends none: such an upload is stored as it always was).
     commit_id: str = ''
+    # What the planner adjusted in the reading of the forecast, bound to the
+    # staged forecast file once it is there (docs/wizard-aanpassingen.md).
+    adjustments: Adjustments = field(default_factory=Adjustments)
+
+    @property
+    def adjustments_payload(self) -> Optional[dict]:
+        return self.adjustments.to_payload()
 
     def master_identity(self) -> dict:
         return upload_check.master_identity(self.src, self.config_overrides)
@@ -405,6 +414,10 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
     commit_id = (request.form.get('commit_id') or '').strip()
     if commit_id and not _COMMIT_ID.fullmatch(commit_id):
         return jsonify({'error': 'Ongeldig kenmerk van de upload (commit_id).'}), 400
+    try:
+        adjustments = parse_adjustments(request.form.get(ADJUSTMENTS_KEY))
+    except AdjustmentError as exc:
+        return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
 
     _sweep_stale_staging(out_upload_dir)
     # The four files are read from a staging folder first and only moved into
@@ -426,6 +439,7 @@ def _upload_multi_file(out_upload_dir, requested_name, requested_planning_month,
         requested_forecast=requested_forecast,
         global_config=global_config,
         commit_id=commit_id,
+        adjustments=adjustments,
     )
     with _live_lock:
         _live_staging.add(str(upload.staging))
@@ -533,6 +547,11 @@ def _read_and_decide(upload, services):
     refused = _stage_files(upload, services)
     if refused is not None:
         return refused
+    if upload.adjustments and not upload.adjustments.file_sha256:
+        # Bound to the file they are first applied to: the same adjustments are
+        # never read against another forecast file (the reader refuses that).
+        upload.adjustments = upload.adjustments.bound_to(
+            upload.forecast_sheet, upload_check.file_sha256(upload.staged_paths['forecast']))
 
     try:
         files = upload_check.describe_files(upload.sent) if upload.checking else []
@@ -546,7 +565,7 @@ def _read_and_decide(upload, services):
                 files=files, refusals=[str(exc)], staging=upload.staging,
                 forecast_sheet=upload.forecast_sheet, sheets=options,
                 view=upload_check.forecast_view(sheets),
-                master=upload.master_identity())
+                master=upload.master_identity(), adjustments=upload.adjustments)
             return _answer_refused_check(check, upload, str(exc), 'forecast_layout')
         import traceback
         print(f'[upload-multi] load error: {traceback.format_exc()}')
@@ -609,7 +628,8 @@ def _load_staged(upload, services):
         loader = DataLoader(
             excel_file=upload.src.file_path,
             extract_files=upload_check.session_extract_files(upload.staged_paths,
-                                                             upload.forecast_sheet),
+                                                             upload.forecast_sheet,
+                                                             upload.adjustments_payload),
             config_overrides=upload.config_overrides,
             master_data=upload.src.master_data,
         )
@@ -706,7 +726,8 @@ def _forecast_workbook(upload):
     without this view.
     """
     try:
-        return forecast_workbook_view(upload.staged_paths['forecast'], upload.forecast_sheet)
+        return forecast_workbook_view(upload.staged_paths['forecast'], upload.forecast_sheet,
+                                      upload.adjustments)
     except Exception:
         return [], [], None
 
@@ -731,7 +752,7 @@ def _build_check(upload, loader, files, blocking, missing, params):
         planning=planning, view=upload_check.forecast_view(sheets, table, loader, planning),
         extracts=extracts, uom=uom,
         warnings=_upload_warnings(upload, loader),
-        master=upload.master_identity())
+        master=upload.master_identity(), adjustments=upload.adjustments)
 
 
 def _extract_views(loader):
@@ -800,7 +821,8 @@ def _commit_multi_file(upload, loader, params, services, check=None):
         loader,
         planning_month,
         extract_files=upload_check.session_extract_files(upload.saved_paths,
-                                                         upload.forecast_sheet),
+                                                         upload.forecast_sheet,
+                                                         upload.adjustments_payload),
         months_actuals=months_actuals,
         months_forecast=months_forecast,
         upload_commit_id=upload.commit_id or None,
