@@ -480,7 +480,7 @@ app.register_blueprint(create_workflow_blueprint(
 
 
 def _replay_pending_edits(sess, engine):
-    replay_pending_edits(
+    return replay_pending_edits(
         sess,
         engine,
         apply_volume_change,

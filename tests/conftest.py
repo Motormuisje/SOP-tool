@@ -109,13 +109,16 @@ def flask_test_app(tmp_path):
             raise failures["save"]
         save_calls.append(list(sessions.keys()))
 
-    def install_clean_engine_baseline(sess, engine):
+    def install_clean_engine_baseline(sess, engine, clear_machine_overrides=True):
+        # Same signature as the application's (ui/app.py).
         sess["reset_baseline"] = snapshot_engine_state(
             engine,
             lambda machine, data: float(getattr(machine, "shift_hours_override", None) or 0.0),
         )
 
     global_config = {}
+    # A test may put the replay of plan edits in here (ui/replay.py): fn(sess, engine).
+    replay = {"fn": None}
 
     def build():
         flask_app = Flask(__name__)
@@ -130,7 +133,7 @@ def flask_test_app(tmp_path):
             lambda: dict(config_overrides),
             lambda: NoopCycleManager(),
             install_clean_engine_baseline,
-            lambda sess, engine: None,
+            lambda sess, engine: replay["fn"](sess, engine) if replay["fn"] else None,
             save_sessions_to_disk,
             lambda: flask_app.app_context(),
         ))
@@ -144,6 +147,7 @@ def flask_test_app(tmp_path):
         failures=failures,
         config_overrides=config_overrides,
         upload_path=upload_path,
+        replay=replay,
     )
 
     def restart():
