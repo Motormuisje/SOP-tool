@@ -412,18 +412,24 @@ class _Scan:
 
 def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
                period_columns: List[Tuple[int, str]], material_col: int,
-               material_title: str) -> _Scan:
+               material_title: str, forced: Optional[Dict[int, str]] = None) -> _Scan:
     """Read every row under the header. `first_row` is the 0-based row of body[0].
 
     `material_title` is the normalised title of the material column ('' when
-    it has none).
+    it has none). `forced` maps a 0-based row to the material the planner said
+    it holds (forecast_adjustments 'read_row'): such a row is read as that
+    material whatever its label says, a total or nothing at all.
     """
     scan = _Scan()
+    forced = forced or {}
     for offset, row in enumerate(body):
         if not row:
             continue
         r = first_row + offset
         label = _text(_cell(row, material_col))
+        if r in forced:
+            _scan_forced_row(scan, r, row, label, forced[r], period_columns)
+            continue
         in_material_column = ' '.join(label.casefold().split())
         as_header = _header_cells(row, min_col)
         # The title of a material column in the material column names no
@@ -487,6 +493,53 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
             if value < 0:
                 scan.marks[(r, col)] = 'negative'
     return scan
+
+
+def _scan_forced_row(scan: _Scan, r: int, row: Sequence[object], label: str, code: str,
+                     period_columns: List[Tuple[int, str]]) -> None:
+    """A row the planner said holds `code`: read like a material row, no questions asked."""
+    cells: Dict[int, float] = {}
+    for col, key in period_columns:
+        value, is_unreadable = _number(_cell(row, col))
+        if value is not None:
+            cells[col] = value
+        elif is_unreadable:
+            scan.unreadable.append((r + 1, key, _cell(row, col)))
+            scan.marks[(r, col)] = 'unreadable'
+        else:
+            scan.blank_cells.append((r, col))
+    values = {key: cells[col] for col, key in period_columns if col in cells}
+    name = label_name(label)
+    scan.rows.append(ForecastRow(code=code, label=f'{code} - {name}' if name else code,
+                                 values=values, excel_row=r + 1))
+    scan.row_cells.append(cells)
+    scan.roles[r] = 'material'
+    for col, value in cells.items():
+        if value < 0:
+            scan.marks[(r, col)] = 'negative'
+
+
+def _combine_rows(rows: Sequence[ForecastRow], codes: Set[str]) -> List[ForecastRow]:
+    """The rows with every material in `codes` summed into its first row.
+
+    Per month the sum of the rows that hold a number; a month no row holds
+    stays without forecast. The planner chose this ('combine'), for a file
+    that lists one material per customer or per plant.
+    """
+    out: List[ForecastRow] = []
+    first: Dict[str, ForecastRow] = {}
+    for row in rows:
+        if row.code in codes:
+            if row.code in first:
+                target = first[row.code]
+                for key, value in row.values.items():
+                    target.values[key] = target.values.get(key, 0.0) + value
+                continue
+            row = ForecastRow(code=row.code, label=row.label, values=dict(row.values),
+                              excel_row=row.excel_row)
+            first[row.code] = row
+        out.append(row)
+    return out
 
 
 def _duplicate_findings(rows: Sequence[ForecastRow]) -> Tuple[List[Blocking], List[str]]:
@@ -624,21 +677,130 @@ def _structure_findings(sheet: Sheet, header: Sequence[object], body: Sequence[S
     return warnings
 
 
+def _misfit(text: str) -> ForecastLayoutError:
+    """The refusal for an adjustment that does not fit the file it is applied to."""
+    return ForecastLayoutError(f"Forecast niet ingelezen. Aanpassing past niet op dit bestand: {text}")
+
+
+def _adjusted_period_columns(header: Sequence[object], min_col: int, adjustments,
+                             sheet: Sheet, header_row: int) -> List[Tuple[int, str]]:
+    """The month columns of the header, with the planner's column answers applied."""
+    columns = dict(_period_cells(header, min_col))
+    for col, month in adjustments.column_months.items():
+        if col < min_col:
+            raise _misfit(f"kolom {_column_letter(col)} ligt links van de tabel op blad "
+                          f"'{sheet.name}' (kopregel in rij {header_row + 1}).")
+        if month is None:
+            columns.pop(col, None)
+        else:
+            columns[col] = month
+    return sorted(columns.items())
+
+
+def _check_row_targets(adjustments, header_row: int, end: int, sheet: Sheet) -> None:
+    """Every row an adjustment names must lie in the table: under the header, up to `end`."""
+    targets = ([(row, 'telt niet mee') for row in adjustments.ignored_rows]
+               + [(row, 'gelezen als materiaal') for row in adjustments.read_rows]
+               + [(row, f'cel {_column_letter(col)}{row}') for row, col in adjustments.cells])
+    for row, what in sorted(targets):
+        if not header_row + 2 <= row <= end:
+            raise _misfit(f"rij {row} ({what}) ligt niet in de tabel op blad '{sheet.name}' "
+                          f"(kopregel in rij {header_row + 1}, laatste rij {end}).")
+    for row, col in sorted(adjustments.cells):
+        if row in adjustments.ignored_rows:
+            raise _misfit(f"cel {_column_letter(col)}{row} ligt in rij {row}, die niet meetelt.")
+
+
+def _forced_material_column(header: Sequence[object], col: int, period_cols: Set[int],
+                            sheet: Sheet) -> _Column:
+    if col in period_cols:
+        raise _misfit(f"kolom {_column_letter(col)} is als materiaalkolom gekozen, maar is ook "
+                      f"een maandkolom op blad '{sheet.name}'.")
+    return _Column(col=col, header=_text(_cell(header, col)), codes={}, shaped=0)
+
+
+def _adjusted_body(sheet: Sheet, header_row: int, end: int, adjustments
+                   ) -> List[List[object]]:
+    """The rows under the header with the planner's cells filled in and ignored rows empty.
+
+    A copy: the sheet itself stays as it was in the file (and is shown so).
+    """
+    body = [list(row) for row in sheet.rows[header_row + 1:end]]
+    for row in adjustments.ignored_rows:
+        body[row - header_row - 2] = []
+    for (row, col), value in adjustments.cells.items():
+        line = body[row - header_row - 2]
+        if len(line) <= col:
+            line.extend([None] * (col + 1 - len(line)))
+        line[col] = value
+    return body
+
+
+def _mark_adjusted(scan: _Scan, adjustments) -> None:
+    """Record the planner's rows and cells in the reading, and refuse a cell that has no effect."""
+    for row in adjustments.ignored_rows:
+        scan.roles[row - 1] = 'ignored'
+    adjusted = set()
+    for (row, col) in sorted(adjustments.cells):
+        if scan.roles.get(row - 1) != 'material':
+            raise _misfit(f"cel {_column_letter(col)}{row} ligt in rij {row}, die geen "
+                          f"materiaalregel is; geef de rij eerst een materiaal of laat de cel staan.")
+        scan.marks[(row - 1, col)] = 'adjusted'
+        adjusted.add((row - 1, col))
+    # A cell the planner left empty on purpose is no blank to explain.
+    scan.blank_cells = [cell for cell in scan.blank_cells if cell not in adjusted]
+
+
 def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str],
                 formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]],
-                stop_row: Optional[int] = None) -> ForecastTable:
+                stop_row: Optional[int] = None, adjustments=None) -> ForecastTable:
     """Read the rows under `header_row` (up to `stop_row`, else to the end).
+
+    `adjustments` (modules/forecast_adjustments.Adjustments) are the planner's
+    answers for this file: the month of a column, the material column, rows
+    that do not count or that hold a given material, summed materials and
+    volume cells. They are applied here, on a copy; one that does not fit the
+    table refuses the file.
 
     Raises ForecastLayoutError when there is no material column, no material
     row, or not a single volume.
     """
     header = sheet.rows[header_row]
-    body = sheet.rows[header_row + 1:stop_row]
-    period_columns = _period_cells(header, min_col)
-    material = _material_column(sheet, header_row, header, body, min_col, period_columns)
+    end = len(sheet.rows) if stop_row is None else min(stop_row, len(sheet.rows))
+    if adjustments:
+        period_columns = _adjusted_period_columns(header, min_col, adjustments, sheet, header_row)
+        _check_row_targets(adjustments, header_row, end, sheet)
+        body = _adjusted_body(sheet, header_row, end, adjustments)
+        forced = {row - 1: code for row, code in adjustments.read_rows.items()}
+    else:
+        period_columns = _period_cells(header, min_col)
+        body = sheet.rows[header_row + 1:end]
+        forced = {}
+    period_cols = {c for c, _k in period_columns}
+    if adjustments and adjustments.material_column is not None:
+        material = _forced_material_column(header, adjustments.material_column, period_cols, sheet)
+    elif adjustments:
+        # Judged on the months the header shows itself, less the columns the
+        # planner said not to read: a column the planner gave a month stays a
+        # candidate, so that naming the material column a month is caught below.
+        dropped = {col for col, month in adjustments.column_months.items() if month is None}
+        shown = [(c, k) for c, k in _period_cells(header, min_col) if c not in dropped]
+        material = _material_column(sheet, header_row, header, body, min_col, shown)
+    else:
+        material = _material_column(sheet, header_row, header, body, min_col, period_columns)
+    if adjustments:
+        for col, month in adjustments.column_months.items():
+            if month is not None and col == material.col:
+                raise _misfit(f"kolom {_column_letter(col)} is de materiaalkolom en kan geen "
+                              f"maand {month} zijn.")
+        for row, col in sorted(adjustments.cells):
+            if col not in period_cols:
+                raise _misfit(f"cel {_column_letter(col)}{row} ligt niet in een maandkolom.")
     described = f"blad '{sheet.name}', kolom '{material.name}'"
     scan = _scan_body(body, header_row + 1, min_col, period_columns, material.col,
-                      ' '.join(material.header.casefold().split()))
+                      ' '.join(material.header.casefold().split()), forced=forced)
+    if adjustments:
+        _mark_adjusted(scan, adjustments)
 
     if not scan.rows:
         raise ForecastLayoutError(
@@ -667,7 +829,10 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
             f"Forecast niet ingelezen. Op {described} staat onder de maandkolommen geen enkel "
             f"volume.{reason}")
 
-    blocking, duplicate_warnings = _duplicate_findings(scan.rows)
+    rows = scan.rows
+    if adjustments and adjustments.combined:
+        rows = _combine_rows(rows, adjustments.combined)
+    blocking, duplicate_warnings = _duplicate_findings(rows)
     if scan.other_header_row is not None and scan.rows_under_other_header:
         blocking.append(Blocking(
             problem=(f"Op blad '{sheet.name}' staat in rij {scan.other_header_row} opnieuw een rij "
@@ -685,7 +850,7 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                                       scan.rows))
     return ForecastTable(sheet=sheet.name, header_row=header_row + 1, material_header=material.name,
                          material_column=material.col, period_columns=period_columns,
-                         rows=scan.rows, warnings=warnings, blocking=blocking,
+                         rows=rows, warnings=warnings, blocking=blocking,
                          totals_skipped=len(scan.totals_labels) + unlabelled_totals,
                          totals_labels=scan.totals_labels,
                          unreadable_cells=len(scan.unreadable) + len(uncached),
@@ -775,16 +940,33 @@ def _tables_above(sheet: Sheet, stop: int,
 
 
 def _read_sheet(sheet: Sheet,
-                formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]]
-                ) -> Optional[ForecastTable]:
+                formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]],
+                adjustments=None) -> Optional[ForecastTable]:
     """The forecast table on this sheet; None when the sheet has no month header.
 
     Raises ForecastLayoutError when the sheet has a month header but no table
-    can be read under it with certainty.
+    can be read under it with certainty. With `adjustments` that name the
+    header row, that row is the header and nothing is searched; `last_row`
+    ends the table there.
     """
+    last = adjustments.last_row if adjustments else None
+    if adjustments and adjustments.header_row is not None:
+        header_row = adjustments.header_row - 1
+        if header_row >= len(sheet.rows):
+            raise _misfit(f"de kopregel (rij {adjustments.header_row}) ligt onder de laatste rij "
+                          f"van blad '{sheet.name}' (rij {len(sheet.rows)}).")
+        if last is not None and last <= adjustments.header_row:
+            raise _misfit(f"de tabel stopt na rij {last}, boven of op de kopregel "
+                          f"(rij {adjustments.header_row}).")
+        return _read_table(sheet, header_row, 0, [], formula_cells, stop_row=last,
+                           adjustments=adjustments)
     marked, notes = _marked_header(sheet)
     if marked is not None:
-        table = _read_table(sheet, marked[0], marked[1], notes, formula_cells)
+        if last is not None and last <= marked[0] + 1:
+            raise _misfit(f"de tabel stopt na rij {last}, boven of op de kopregel "
+                          f"(rij {marked[0] + 1}).")
+        table = _read_table(sheet, marked[0], marked[1], notes, formula_cells, stop_row=last,
+                            adjustments=adjustments)
         above = _tables_above(sheet, marked[0], formula_cells)
         if above:
             # Read as before (an existing session keeps restoring), but no
@@ -801,7 +983,7 @@ def _read_sheet(sheet: Sheet,
     # No marker: every row with enough month cells is a candidate header. Each
     # is judged with the rows down to the next candidate, so a row of months
     # above the real header (an overview, a title block) has nothing under it.
-    candidates = _candidate_headers(sheet.rows)
+    candidates = _candidate_headers(sheet.rows, last)
     if not candidates:
         return None
     # A row that holds a '<code> - <name>' cell is a material row whose volume
@@ -811,11 +993,15 @@ def _read_sheet(sheet: Sheet,
     candidates = without_material or candidates
     complete: List[Tuple[int, ForecastTable]] = []
     errors: List[ForecastLayoutError] = []
+    # Each candidate is judged with the planner's answers about the columns
+    # (which one names the materials, which month a column holds); the answers
+    # about rows belong to the table that is finally read.
+    probe = adjustments.columns_only() if adjustments else None
     for index, header_row in enumerate(candidates):
-        stop = candidates[index + 1] if index + 1 < len(candidates) else None
+        stop = candidates[index + 1] if index + 1 < len(candidates) else last
         try:
             complete.append((header_row, _read_table(sheet, header_row, 0, notes, formula_cells,
-                                                     stop_row=stop)))
+                                                     stop_row=stop, adjustments=probe)))
         except ForecastLayoutError as exc:
             errors.append(exc)
     if not complete:
@@ -827,7 +1013,8 @@ def _read_sheet(sheet: Sheet,
             f"Forecast niet ingelezen. Blad '{sheet.name}' bevat meer dan één tabel met "
             f"maandkolommen (kopregels in rij {_listed(r + 1 for r, _t in complete)}). Laat één "
             f"forecasttabel op het blad staan.")
-    return _read_table(sheet, complete[0][0], 0, notes, formula_cells)
+    return _read_table(sheet, complete[0][0], 0, notes, formula_cells, stop_row=last,
+                       adjustments=adjustments)
 
 
 # ---------------------------------------------------------------------------
@@ -836,7 +1023,7 @@ def _read_sheet(sheet: Sheet,
 
 def read_forecast_table(sheets: Sequence[Sheet],
                         formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]] = None,
-                        sheet: Optional[str] = None) -> ForecastTable:
+                        sheet: Optional[str] = None, adjustments=None) -> ForecastTable:
     """Find and read the forecast table in a workbook.
 
     The sheet named 'Blad1' is the forecast when it holds one. Another sheet is
@@ -846,7 +1033,20 @@ def read_forecast_table(sheets: Sequence[Sheet],
     `sheet` is the planner's own choice, made when the workbook was uploaded:
     that sheet is read and no other, whatever the others are called or hold.
     The name must match exactly; a choice is never guessed at.
+
+    `adjustments` (modules/forecast_adjustments.Adjustments) are the planner's
+    answers for this file. They were made on one sheet and are applied to that
+    sheet only: it is read as if chosen. A sheet choice that names another
+    sheet contradicts them and refuses the file.
     """
+    if adjustments:
+        target = adjustments.sheet if adjustments.sheet is not None else sheet
+        if sheet is not None and target != sheet:
+            raise _misfit(f"de aanpassingen zijn gemaakt op blad '{target}', maar gekozen is blad "
+                          f"'{sheet}'.")
+        if target is None:
+            raise _misfit("bij de aanpassingen staat niet op welk blad ze gemaakt zijn.")
+        return _read_chosen_sheet(sheets, target, formula_cells, adjustments)
     if sheet is not None:
         return _read_chosen_sheet(sheets, sheet, formula_cells)
 
@@ -902,8 +1102,8 @@ def _note_hidden(table: ForecastTable, sheet: Sheet) -> ForecastTable:
 
 
 def _read_chosen_sheet(sheets: Sequence[Sheet], name: str,
-                       formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]]
-                       ) -> ForecastTable:
+                       formula_cells: Optional[Callable[[str], Set[Tuple[int, int]]]],
+                       adjustments=None) -> ForecastTable:
     """Read the table from the sheet the planner chose, and from no other."""
     chosen = next((s for s in sheets if s.name == name), None)
     if chosen is None:
@@ -911,7 +1111,7 @@ def _read_chosen_sheet(sheets: Sequence[Sheet], name: str,
         raise ForecastLayoutError(
             f"Forecast niet ingelezen. Het gekozen blad '{name}' staat niet in het "
             f"forecastbestand (bladen: {present}). Kies het blad opnieuw.")
-    table = _read_sheet(chosen, formula_cells)     # raises its own diagnosis
+    table = _read_sheet(chosen, formula_cells, adjustments)     # raises its own diagnosis
     if table is None:
         raise ForecastLayoutError(
             f"Forecast niet ingelezen. Het gekozen blad '{chosen.name}' bevat geen kopregel met "
@@ -1052,9 +1252,29 @@ def _formula_lookup(path) -> Callable[[str], Set[Tuple[int, int]]]:
     return formula_cells
 
 
-def read_forecast_workbook(path, sheet: Optional[str] = None) -> ForecastTable:
-    """Read the forecast table from a workbook on disk (`sheet`: see read_forecast_table)."""
-    return read_forecast_table(load_sheets(path), _formula_lookup(path), sheet=sheet)
+def _check_bound_file(path, adjustments) -> None:
+    """Adjustments made on one file are never applied to another."""
+    if not adjustments or not adjustments.file_sha256:
+        return
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for block in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(block)
+    if digest.hexdigest() != adjustments.file_sha256:
+        import os
+        raise ForecastLayoutError(
+            f"Forecast niet ingelezen. De aanpassingen horen bij een ander forecastbestand dan "
+            f"'{os.path.basename(str(path))}'. Verwijder de aanpassingen, of kies het bestand "
+            f"waarop ze gemaakt zijn.")
+
+
+def read_forecast_workbook(path, sheet: Optional[str] = None, adjustments=None) -> ForecastTable:
+    """Read the forecast table from a workbook on disk (`sheet`, `adjustments`: see
+    read_forecast_table). Adjustments bound to another file refuse it."""
+    _check_bound_file(path, adjustments)
+    return read_forecast_table(load_sheets(path), _formula_lookup(path), sheet=sheet,
+                               adjustments=adjustments)
 
 
 def forecast_workbook_sheets(path) -> List[dict]:
@@ -1062,20 +1282,22 @@ def forecast_workbook_sheets(path) -> List[dict]:
     return sheet_options(load_sheets(path), _formula_lookup(path))
 
 
-def forecast_workbook_view(path, sheet: Optional[str] = None
+def forecast_workbook_view(path, sheet: Optional[str] = None, adjustments=None
                            ) -> Tuple[List[Sheet], List[dict], Optional[ForecastTable]]:
     """What the upload check shows of a forecast workbook, from one reading of the file.
 
-    (sheets, sheet_options, table): every sheet as it is, what each holds, and
-    the table the reader takes from the workbook (`sheet`: see
-    read_forecast_table). The table is None when the reader refuses the
-    workbook; the diagnosis is the loader's to give.
+    (sheets, sheet_options, table): every sheet as it is (never with the
+    adjustments filled in: the page shows those over the file), what each
+    holds, and the table the reader takes from the workbook (`sheet`,
+    `adjustments`: see read_forecast_table). The table is None when the reader
+    refuses the workbook; the diagnosis is the loader's to give.
     """
     sheets = load_sheets(path)
     formula_cells = _formula_lookup(path)
     options = sheet_options(sheets, formula_cells)
     try:
-        table = read_forecast_table(sheets, formula_cells, sheet=sheet)
+        _check_bound_file(path, adjustments)
+        table = read_forecast_table(sheets, formula_cells, sheet=sheet, adjustments=adjustments)
     except ForecastLayoutError:
         table = None
     return sheets, options, table

@@ -16,6 +16,7 @@ the month mapping comes from the forecast engine, the periods from the
 planning configuration and the volumes from what the loader read.
 """
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -25,6 +26,7 @@ from datetime import date, datetime, time
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from modules.data_loader import FORECAST_SHEET_KEY
+from modules.forecast_adjustments import ADJUSTMENTS_KEY
 from modules.forecast_engine import ForecastEngine, uncovered_warning
 from modules.forecast_table import CellError, label_name
 
@@ -597,6 +599,8 @@ def _fingerprint(check: dict) -> dict:
         'refusals': check['refusals'],
         'files': [[item['role'], item['filename'], item['sha256']] for item in check['files']],
         'sheet': check.get('forecast_sheet'),
+        # The planner's adjustments of the forecast, without the lines shown for them.
+        'adjustments': _adjustments_fingerprint(check.get('forecast_adjustments')),
         'counts': check.get('counts'),
         'summary': forecast.get('summary'),
         'months': forecast.get('months'),
@@ -614,6 +618,14 @@ def _fingerprint(check: dict) -> dict:
     }
 
 
+def _adjustments_fingerprint(view: Optional[dict]):
+    if not view:
+        return None
+    return {'sheet': view.get('sheet'), 'file_sha256': view.get('file_sha256'),
+            'items': [{key: value for key, value in item.items() if key != 'text'}
+                      for item in view.get('items') or []]}
+
+
 def digest_of(check: dict) -> str:
     canonical = json.dumps(_fingerprint(check), sort_keys=True, ensure_ascii=True,
                            separators=(',', ':'), default=str)
@@ -624,7 +636,8 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
                 sheets: Optional[List[dict]] = None, loader=None, planning: Optional[dict] = None,
                 warnings: Sequence[dict] = (),
                 master: Optional[dict] = None, view: Optional[dict] = None,
-                extracts: Optional[dict] = None, uom: Optional[dict] = None) -> dict:
+                extracts: Optional[dict] = None, uom: Optional[dict] = None,
+                adjustments=None) -> dict:
     """Put a check together and stamp it with its digest.
 
     Without `loader` the reading stopped before it was complete (the forecast
@@ -636,6 +649,7 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
         'refusals': [without_path(text, staging) for text in refusals],
         'files': files,
         'forecast_sheet': forecast_sheet,
+        'forecast_adjustments': adjustments_view(adjustments),
         'sheets': list(sheets or []),
         'warnings': [{'source': item['source'], 'message': without_path(item['message'], staging)}
                      for item in warnings],
@@ -657,9 +671,23 @@ def build_check(*, files: List[dict], refusals: List[str], staging, forecast_she
     return check
 
 
-def session_extract_files(saved_paths: Dict[str, str], forecast_sheet: Optional[str]) -> dict:
-    """The dict a session stores: the four paths plus the planner's sheet choice."""
+def session_extract_files(saved_paths: Dict[str, str], forecast_sheet: Optional[str],
+                          adjustments: Optional[dict] = None) -> dict:
+    """The dict a session stores: the four paths plus the planner's sheet choice and
+    the adjustments of the forecast (modules/forecast_adjustments.py), as payload."""
     extract_files = dict(saved_paths)
     if forecast_sheet:
         extract_files[FORECAST_SHEET_KEY] = forecast_sheet
+    if adjustments:
+        extract_files[ADJUSTMENTS_KEY] = copy.deepcopy(adjustments)
     return extract_files
+
+
+def adjustments_view(adjustments) -> Optional[dict]:
+    """The adjustments as the check carries them: the payload, with one line per item."""
+    payload = adjustments.to_payload() if adjustments else None
+    if payload is None:
+        return None
+    for item, entry in zip(adjustments.items, payload['items']):
+        entry['text'] = item.describe()
+    return payload

@@ -1182,11 +1182,19 @@ class DataLoader:
         an inactive material is skipped and a later row for the same material
         replaces the earlier one.
         """
-        from modules.forecast_table import label_name, read_forecast_workbook
+        from modules.forecast_adjustments import ADJUSTMENTS_KEY, AdjustmentError, parse
+        from modules.forecast_table import ForecastLayoutError, label_name, read_forecast_workbook
         # A sheet the planner chose at upload travels with the file paths, so
-        # every rebuild of the session reads the same sheet again.
+        # every rebuild of the session reads the same sheet again; so do the
+        # adjustments the planner made in the check (docs/wizard-aanpassingen.md).
         chosen_sheet = self.extract_files.get(FORECAST_SHEET_KEY) or None
-        table = read_forecast_workbook(self.extract_files['forecast'], sheet=chosen_sheet)
+        try:
+            adjustments = parse(self.extract_files.get(ADJUSTMENTS_KEY))
+        except AdjustmentError as exc:
+            raise ForecastLayoutError(f'Forecast niet ingelezen. {exc}') from exc
+        self.forecast_adjustments = adjustments
+        table = read_forecast_workbook(self.extract_files['forecast'], sheet=chosen_sheet,
+                                       adjustments=adjustments)
         period_columns = table.period_columns
         if period_columns:
             self.forecast_first_period = period_columns[0][1]
