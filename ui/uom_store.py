@@ -158,10 +158,13 @@ def get_notes() -> Dict[str, dict]:
 
 
 def _factor_of(decision):
+    """The factor of a 'convert' decision (0.001, kg to tonnes, when it names none), or
+    None when it is no number greater than 0 and other than 1. isfinite: NaN passes a
+    `<= 0` test (NaN <= 0 is False) and would poison every plan through quantity_per."""
     raw = decision.get('factor', 0.001)
     try:
         factor = float(raw if raw is not None else 0.001)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(factor) or factor <= 0 or factor == 1:
         return None
@@ -226,16 +229,11 @@ def record_decisions(decisions) -> dict:
             continue
         if action == 'convert':
             # Valideer VOOR er iets gemuteerd wordt: een expliciet
-            # meegegeven 0/negatief/1 mag geen bestaande override stil
-            # verwijderen en al helemaal niet stil 0.001 worden.
-            raw = decision.get('factor', 0.001)
-            try:
-                factor = float(raw if raw is not None else 0.001)
-            except (TypeError, ValueError):
-                continue
-            # isfinite: NaN glipt door <=0-checks (NaN <= 0 is False) en zou
-            # via quantity_per *= NaN de hele planning vergiftigen.
-            if not math.isfinite(factor) or factor <= 0 or factor == 1:
+            # meegegeven 0/negatief/1/NaN mag geen bestaande override stil
+            # verwijderen en al helemaal niet stil 0.001 worden. Eén regel
+            # met decision_problems (_factor_of): wat die weigert, slaat dit over.
+            factor = _factor_of(decision)
+            if factor is None:
                 continue
             overrides.pop(component, None)
             dismissed.pop(component, None)

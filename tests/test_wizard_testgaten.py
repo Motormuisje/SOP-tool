@@ -332,6 +332,45 @@ def test_a_repair_under_a_repeated_header_is_judged_with_that_part_of_the_table(
                              'M2': {'2026-01': 10.0}}
 
 
+# ---------------------------------------------------------------------------
+# Summed rows say where their volumes went
+# ---------------------------------------------------------------------------
+
+def test_a_summed_row_says_which_row_it_was_added_to():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 10.0, 20.0, 30.0],
+            ['M2 - Child', 5.0, 5.0, 5.0],
+            ['M1 - Parent', 1.0, 2.0, 3.0],
+            ['M1 - Parent', 0.5, None, None]]
+
+    table = read(rows, adjust({'kind': 'combine', 'code': 'M1'}))
+
+    assert values(table)['M1'] == {'2026-01': 11.5, '2026-02': 22.0, '2026-03': 33.0}
+    assert table.row_roles == {1: 'header', 2: 'material', 3: 'material', 4: 'combined', 5: 'combined'}
+    assert table.combined_rows == {4: 2, 5: 2}
+
+
+def test_without_summing_no_row_is_combined():
+    table = read(DUPLICATE_MONTH)
+
+    assert 'combined' not in table.row_roles.values() and table.combined_rows == {}
+
+
+def test_the_check_shows_a_summed_row_with_its_material_and_the_row_it_went_to(app):
+    workbook = forecast_workbook(app.tmp / 'per_klant.xlsx', [
+        ['Product Number Name', '2025/M11', '2025/M12', '2026/M01', '2026/M02', '2026/M03'],
+        ['M1 - Parent', 90.0, 95.0, 100.0, 110.0, 120.0],
+        ['M1 - Parent', 1.0, 1.0, 1.0, 1.0, 1.0]])
+
+    check = preview(app, files={'forecast': workbook},
+                    forecast_adjustments=form({'kind': 'combine', 'code': 'M1'}))
+
+    rows = {entry['row']: entry for entry in check['view']['reading']['rows']}
+    assert rows[3] == {'row': 3, 'role': 'combined', 'code': 'M1', 'name': 'Parent', 'by': 2}
+    assert rows[2]['role'] == 'planned'
+    assert {m['period']: m['total_file'] for m in check['forecast']['months']}['2026-01'] == 101.0
+
+
 def test_the_probe_of_a_candidate_takes_only_its_own_rows():
     adjustments = adjust({'kind': 'material_column', 'col': 0}, {'kind': 'column_month', 'col': 2, 'month': None},
                          cell(3, 1, 1.0), cell(9, 1, 1.0), {'kind': 'ignore_row', 'row': 4},

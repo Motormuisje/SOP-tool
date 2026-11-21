@@ -178,6 +178,9 @@ def test_a_component_gets_another_unit_with_its_label(check_page, prepared):
     page.fill('#ucUnitDivisor', '1.200')
     page.fill('#ucUnitLabel', 'IBC van 1.200 kg')
     page.locator('#ucMenu button[data-default]').click()
+    # '1.200' reads two ways (1200 in Dutch, 1.2 in English): said once, confirmed by saving again.
+    expect(page.locator('#ucMenuError')).to_contain_text('Gelezen als deler 1200')
+    page.locator('#ucMenu button[data-default]').click()
 
     decided = page.locator(f'#uploadCheckUnitDecided tr[data-component="{component}"]')
     expect(decided).to_contain_text('gedeeld door 1.200')
