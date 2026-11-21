@@ -234,6 +234,26 @@ instantie (haar eigen uploadmap), met haar aanpassingen en planningsmaand.
   ander venster, ontbrekend bestand, gedupliceerde instantie.
 - `tests/browser/test_pw_wizard_aanpassen.py`: de knoppen van de pagina met een
   echte server.
+- `tests/test_wizard_randgevallen.py`: elke tak die de dekking niet haalde en
+  elk mutatiegat in de nieuwe code.
+- `tests/test_wizard_fuzz.py`: een onafhankelijk orakel (volumes, aantal
+  gelezen regels per materiaal, blokkades) op 400 willekeurige tabellen,
+  crashfuzz (alles eindig en binnen 10^15) en verminkte verzoeken.
+- `tests/test_wizard_metamorfisch.py`, `tests/test_wizard_stress.py`,
+  `tests/test_wizard_toestanden.py`: invarianten bij verschuiven en
+  herschikken, gelijktijdige verzoeken, willekeurige reeksen van stappen van
+  een planner tegen een model.
+- `tests/test_wizard_excel_corpus.py`: echte xlsx-bestanden (samengevoegde,
+  verborgen en formulecellen, datums, 3.000 regels).
+- `tests/test_wizard_testgaten.py` en `tests/test_wizard_integratie.py`: de
+  scenario's van de testgatenreview (vierde ronde hieronder).
+- `tests/test_eenheden_randgevallen.py`: de grenzen van de eenhedencontrole en
+  de opslag.
+- `tests/test_rekenkern_invarianten.py`: voorraadbalans en totale vraag =
+  forecast + afgeleide vraag in elke cel, ook na willekeurige bewerkingen.
+- `tests/browser/test_pw_wizard_js.py` en
+  `tests/browser/test_pw_wizard_transport.py`: de hulpfuncties van de pagina,
+  en de pagina als het netwerk niet meewerkt.
 
 ## Review van 21-11-2026 (tweede model, hoogste denkniveau)
 
@@ -269,7 +289,9 @@ Open, als besluit voor de klant en Apex:
 - **Strenger bij dubbelzinnigheid.** Identieke dubbele regels (twee klanten met
   hetzelfde volume), dubbele maandkolommen, cellen zonder getal en tekst als
   `1.234` blokkeren een nieuwe upload in plaats van een waarschuwing te geven.
-  De echte bestanden van september 2026 hebben geen van deze gevallen.
+  De echte bestanden van september 2026 hebben geen van deze gevallen. (Wat de
+  planner zelf typt in de controle: zie de vierde ronde, de pagina vraagt
+  bevestiging.)
 - **Duurzame commit en herstel na een crash** bij *Toepassen*, en een
   bewerking die een gewijzigde forecast overschrijft melden (planbewerkingen
   zijn absolute waarden).
@@ -298,3 +320,51 @@ Open, als besluit voor de klant en Apex:
 | D3: als het blad van de instantie niet vast te stellen was, viel de bladbeperking weg | Dan zijn aanpassingen in die controle niet mogelijk; de controle zegt waarom |
 | D4: aanpassingen zonder tijd uit een eerdere versie zouden niet meer laden | Niet van toepassing: de functie heeft deze tak nooit verlaten en geen enkele datamap bevat opgeslagen aanpassingen (nagegaan op 21-11-2026) |
 | D5: een antwoord waarvan de kop wel maar de inhoud niet op tijd kwam, gold als geslaagd | Geldt als geen antwoord; *Toepassen* meldt dan dat de uitkomst onzeker is |
+
+### Vierde ronde: testgatenreview en testcampagne (21-11-2026, avond)
+
+Een tweede model las alle tests en noemde wat ze níet bewijzen; daarnaast
+mutatietests, een onafhankelijk orakel en integratietests die de getallen
+nagaan in plaats van de opgeslagen gegevens. Gevonden en hersteld, elk met een
+test die op de oude code faalt:
+
+| Bevinding | Herstel |
+|---|---|
+| Alleen celcorrecties (zonder *Lees als materiaal*) in de kopregel van een tweede tabel maakten van die kopregel een materiaalregel; de tabel eronder werd met de maanden van de eerste gelezen (april werd januari) en de blokkade verdween | Of een rij een kopregel is, wordt bij elke rij op het bestand beoordeeld; een cel in een kopregel wordt geweigerd |
+| Een materiaalkolom links van een `@`-anker las codes die bij geen regel van de tabel horen | Geweigerd |
+| Een maand in andere cijfers (`２０２６-０１`) werd als maand aanvaard en bewaard zoals getypt: een maand die het plan niet kent | Alleen de cijfers 0–9, in de aanpassing en in de kop van het bestand |
+| Twee eindige volumes konden samen oneindig worden; een geheel getal van 400 cijfers of duizenden geneste haken gaf een crash in plaats van een weigering | Een volume boven 10^15 (ook als som) blokkeert; een aangepaste waarde moet ertussen liggen; geneste haken en grote getallen geven een weigering, ook op de controle- en eenhedenroutes (4xx in plaats van een serverfout) |
+| Een herstelde cel telde niet mee bij het zoeken van een kopregel zonder markering: het herstel werkte daar niet | De kopregel wordt beoordeeld met de antwoorden over de rijen en cellen eronder |
+| Een planbewerking die binnenkwam terwijl *Berekenen* of *Toepassen* een nieuwe engine bouwde, stond alleen in de oude engine; mislukte de herbouw, dan ging ze verloren terwijl het antwoord 200 was | Elke bewerking (cel, waarde, ongedaan maken, bulk, import, reset, machineparameters) wacht op een lopende herbouw en past toe op de engine die geldt |
+| *Alleen deze regel telt* na *Optellen* liet het optellen staan; met één regel over weigerde de lezer dat | Het optellen van dat materiaal vervalt mee |
+| Een opgetelde regel stond als lege regel in de controle | Eigen rol: *opgeteld bij rij N*, met het materiaal; cellen erin blijven aanpasbaar |
+| Een cel die ongewijzigd werd opgeslagen, werd afgerond op zes decimalen | Houdt het exacte getal |
+| `1.234` is in het Nederlands 1234 en in het Engels 1,234 (`1,234` andersom): een factor 1.000, ook als deler van een eenheid | De pagina zegt eerst hoe ze het getal leest; nogmaals opslaan bevestigt |
+
+Nagegaan zonder fout, met test: een eenheidsfactor komt precies één keer in de
+afgeleide vraag (berekenen, opnieuw, herstart, toepassen) en verdwijnt weer na
+intrekken; *Toepassen* herhaalt de echte planbewerkingen en noemt precies de
+bewerking die niet meer past; de controle en het toepassen lezen de eigen
+bestanden van de instantie, ook als een andere instantie met dezelfde
+bestandsnamen actief is; mislukte opslag herstelt de hele instantie; een crash
+tussen het schrijven en het vervangen van de opslag laat één volledige versie;
+een nieuwe upload erft geen aanpassingen; een duplicaat via de echte route
+houdt de zijne; het bestand is byte-gelijk na elke stap; teksten van de
+planner blijven tekst; een antwoord dat na een geslaagde toepassing verloren
+gaat, wordt als onzeker gemeld en opnieuw proberen overschrijft niets; zolang
+een antwoord uitstaat, kan de controle niet gesloten of gewijzigd worden.
+
+Mutatietests (eigen motor, één fout per keer): de overlevers in de lezer, de
+aanpassingen, de routes, de eenhedencontrole en de opslag zijn gedekt of
+equivalent (een `return None` die al `None` gaf, opvulling van een melding,
+een onbereikbare verdedigende weigering, de volgorde van een woordenboek).
+
+Erbij als besluit voor de klant en Apex:
+
+- **Standaardforecast en een expres ingevulde 0.** *Forecast standaardvolumes*
+  in de stand *aanvullen* vult elke maand met 0 of minder, ook een 0 die de
+  planner in de controle typte (en een 0 in het bestand). Vastgelegd in een
+  test; een andere regel is een keuze.
+- **Planbewerkingen boven een gecorrigeerde cel.** Een bewerking is een absolute
+  waarde en blijft staan als de bron eronder verandert; vastgelegd in een
+  test. Melden is een keuze (al open).
