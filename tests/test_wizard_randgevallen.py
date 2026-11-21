@@ -472,3 +472,103 @@ def test_an_adjustment_without_a_reason_stores_no_empty_reason():
     stored = adjust({'kind': 'ignore_row', 'row': 3}).to_payload()
 
     assert 'reason' not in stored['items'][0]
+
+
+# ---------------------------------------------------------------------------
+# Second batch of gaps found by mutation testing
+# ---------------------------------------------------------------------------
+
+def test_a_formula_cell_left_empty_on_purpose_is_no_formula_to_explain(tmp_path):
+    from tests.test_wizard_excel_corpus import workbook
+    from modules.forecast_table import read_forecast_workbook
+    months = ['2025/M11', '2025/M12', '2026/M01']
+    path = workbook(tmp_path / 'formule_leeg.xlsx', [['Product Number Name'] + months,
+                                                    ['M1 - Parent', 10.0, '=B2*2', 30.0]])
+
+    table = read_forecast_workbook(path, adjustments=adjust(
+        {'kind': 'cell', 'row': 2, 'col': 2, 'value': None, 'reason': 'geen forecast in december'}))
+
+    assert '2025-12' not in values(table)['M1'] and table.cell_marks[(2, 2)] == 'adjusted'
+    assert not any('formule zonder opgeslagen uitkomst' in w for w in table.warnings)
+
+
+def test_a_row_of_months_without_a_title_cannot_be_named_a_material():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 1.0, 2.0, 3.0],
+            [None, '2027/M01', '2027/M02', '2027/M03'],
+            [None, 4.0, 5.0, 6.0]]
+
+    with pytest.raises(ForecastLayoutError, match='rij 3 is in het bestand een kopregel'):
+        read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M9'}))
+
+
+def test_a_named_row_whose_volumes_are_all_text_is_read_not_refused():
+    rows = TABLE + [[None, '1.234,5', 'veel', 'n.v.t.', '12 t', '-']]
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
+
+    assert values(table)['M7'] == {} and table.row_roles[3] == 'material'
+    assert table.cell_marks[(3, 1)] == 'unreadable'
+
+
+def test_the_check_of_an_instance_without_master_data_says_so(app, monkeypatch):
+    import ui.master_source as master_source
+    session_id = committed(app)
+    monkeypatch.setattr(master_source, 'resolve_for_session', lambda _sess: None)
+
+    response = app.client.post('/api/upload/review', json={'session_id': session_id})
+
+    assert response.status_code == 400 and 'masterdata' in json.dumps(response.get_json()).lower()
+
+
+def test_applying_the_adjustments_the_instance_has_changes_nothing(app):
+    session_id = committed(app, forecast_adjustments=json.dumps(payload(CORRECTION)))
+    calculate(app)
+    sess = app.sessions[session_id]
+    engine, saves = sess['engine'], len(app.save_calls)
+    opened = review(app, session_id)
+
+    body = apply(app, session_id, opened, opened['preview']['forecast_adjustments'] and {
+        key: value for key, value in opened['preview']['forecast_adjustments'].items()}).get_json()
+
+    assert body['changed'] is False and body['calculated'] is True and body['skipped_edits'] == []
+    assert sess['engine'] is engine and len(app.save_calls) == saves
+
+
+def test_an_instance_whose_engine_cannot_be_built_is_left_as_it_was(app, monkeypatch):
+    import ui.engine_rebuild as engine_rebuild
+    session_id = committed(app)
+    calculate(app)
+    sess = app.sessions[session_id]
+    engine, files = sess['engine'], dict(sess['extract_files'])
+    opened = review(app, session_id)
+    monkeypatch.setattr(engine_rebuild, 'build_clean_engine_for_session', lambda *_a, **_k: None)
+
+    response = apply(app, session_id, opened, payload(CORRECTION))
+
+    assert response.status_code == 500 and response.get_json()['error'].startswith('Niets gewijzigd')
+    assert sess['engine'] is engine and sess['extract_files'] == files
+
+
+def test_the_planners_machine_changes_survive_an_apply(app):
+    """Applying a forecast correction must not throw away the planner's machine
+    edits (OEE, availability): a configuration change keeps them, and so does this."""
+    session_id = committed(app)
+    calculate(app)
+    sess = app.sessions[session_id]
+    sess['machine_overrides'] = {'PBA01': {'oee': 0.5}}
+    opened = review(app, session_id)
+
+    response = apply(app, session_id, opened, payload(CORRECTION))
+
+    assert response.status_code == 200
+    assert sess['machine_overrides'] == {'PBA01': {'oee': 0.5}}
+
+
+def test_the_adjustments_a_check_shows_can_be_sent_back_as_they_are():
+    shown = adjust({'kind': 'ignore_row', 'row': 3}).to_payload()
+    shown['items'][0]['text'] = 'rij 3 telt niet mee'
+
+    again = parse(shown)
+
+    assert again.ignored_rows == {3} and 'text' not in again.to_payload()['items'][0]
