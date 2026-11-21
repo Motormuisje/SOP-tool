@@ -162,7 +162,6 @@ er wordt opgeslagen en hoe het gelezen wordt:
   maandtotalen;
 - wat de lezer van de forecast vond en wat niet gepland wordt;
 - elke laadwaarschuwing en elke weigering;
-- welke instanties een bestand lezen dat wordt vervangen;
 - de inhoud van de masterdata en de instellingen waarmee gelezen is.
 
 Niet in de vingerafdruk: wat alleen een naam of een nummer is, zoals de naam
@@ -303,8 +302,6 @@ heeft opgeleverd. Welke kenmerken openstaan staat alleen in het geheugen.
 - Wat aanvaard wordt en hoe er gerekend wordt. Alle andere weigeringen van de
   forecastlezer blijven weigeringen (zie [forecast-inlezen.md](forecast-inlezen.md)).
 - De upload van één werkboek: die heeft geen controle vooraf.
-- Gelijknamige bestanden van een andere instantie worden nog steeds vervangen
-  (BUGS.md N26). De controle maakt het zichtbaar, maar lost het niet op.
 
 ## Tests
 
