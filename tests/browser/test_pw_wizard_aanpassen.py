@@ -237,3 +237,83 @@ def test_D5_an_answer_whose_body_does_not_come_in_time_is_no_answer(check_page, 
         finally { window.fetch = real; } }""")
 
     assert answer['ok'] is False and answer['failure']
+
+
+def test_two_windows_on_one_instance_cannot_overwrite_each_other(check_page, prepared):
+    """Window A applies; window B, opened on the same check before that, is
+    told the instance changed and stores nothing (review: apply race)."""
+    page = check_page
+    accept_name(page)
+    open_check(page, prepared)
+    page.locator('#uploadCheckOk').click()
+    expect(page.locator('#uploadCheckModal')).to_be_hidden(timeout=TIMEOUT * 1000)
+    session_id = active_session_id(prepared)
+    other = page.context.new_page()
+    other.on('dialog', lambda dialog: dialog.accept('B. Planner') if dialog.type == 'prompt' else dialog.accept())
+    other.goto(prepared['base'], wait_until='networkidle')
+    for window in (page, other):
+        window.locator('#openCheckBtn').click()
+        expect(window.locator('#uploadCheckModal')).to_be_visible()
+
+    for window, value in ((page, '11'), (other, '22')):
+        first_plan_cell(window).click()
+        window.fill('#ucMenuValue', value)
+        window.fill('#ucMenuReason', f'venster {value}')
+        window.locator('#ucMenu button[data-default]').click()
+        expect(window.locator('#uploadCheckOk')).to_be_enabled()
+    page.locator('#uploadCheckOk').click()
+    expect(page.locator('#uploadCheckModal')).to_be_hidden(timeout=TIMEOUT * 1000)
+    other.locator('#uploadCheckOk').click()
+
+    expect(other.locator('#uploadCheckError')).to_contain_text('gewijzigd sinds deze controle', timeout=TIMEOUT * 1000)
+    stored = server_session(prepared, session_id)['extract_files']['forecast_adjustments']
+    assert [i['value'] for i in stored['items']] == [11.0]
+    other.close()
+
+
+def test_a_forecast_the_reader_refuses_is_repaired_through_the_page(check_page, prepared, tmp_path):
+    """Month headers the reader does not know ('okt-26'): refused. The planner
+    names the header row and the month of every column by clicking, and the
+    check accepts the file without it being changed."""
+    import openpyxl
+    from tests.browser.test_pw_upload_check_e2e import add_months
+    start = prepared['start']
+    months = [add_months(start, i) for i in range(3)]
+    path = tmp_path / 'forecast_eigen_koppen.xlsx'
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Blad1'
+    ws.append(['Artikel'] + [f'm{i + 1}' for i in range(3)])
+    ws.append([f"{prepared['product']} - {prepared['product_name']}", 10.0, 20.0, 30.0])
+    wb.save(str(path))
+    page = check_page
+    accept_name(page)
+    page.set_input_files('#multiBomFile', prepared['files']['bom'])
+    page.set_input_files('#multiRoutingFile', prepared['files']['routing'])
+    page.set_input_files('#multiStockFile', prepared['files']['stock'])
+    page.set_input_files('#multiForecastFile', str(path))
+    page.fill('#planningMonth', start)
+    page.evaluate('uploadMultiFiles()')
+    expect(page.locator('#uploadCheckModal')).to_be_visible()
+    expect(page.locator('[data-uc-refusal]').first).to_contain_text('Forecast niet ingelezen')
+    expect(page.locator('#uploadCheckOk')).to_be_disabled()
+
+    page.locator('#uploadCheckGrid tbody tr[data-r="1"] td.uc-g-rownum').click()
+    page.locator('#ucMenu button', has_text='Dit is de kopregel').click()
+    for col, month in zip((1, 2, 3), months):
+        page.locator(f'#uploadCheckGrid thead th[data-c="{col}"]').first.click()
+        page.fill('#ucMenuMonth', month)
+        page.locator('#ucMenu button[data-default]').click()
+        expect(page.locator('#uploadCheckAdjustList')).to_contain_text(f'{month}')
+
+    expect(page.locator('#uploadCheckGrid tbody tr[data-r="2"] td.uc-g-role')).to_have_text('gepland')
+    expect(page.locator('[data-uc-refusal]')).to_have_count(0)
+    # Three months in the file, a longer horizon: the months without a forecast are acknowledged.
+    expect(page.locator('#uploadCheckHint')).to_contain_text('maanden zonder forecast')
+    page.locator('#uploadCheckAck').check()
+    expect(page.locator('#uploadCheckOk')).to_be_enabled()
+    page.locator('#uploadCheckOk').click()
+    expect(page.locator('#uploadCheckModal')).to_be_hidden(timeout=TIMEOUT * 1000)
+    stored = server_session(prepared, active_session_id(prepared))['extract_files']['forecast_adjustments']
+    assert sorted(i['kind'] for i in stored['items']) == ['column_month', 'column_month', 'column_month', 'header_row']
+    assert page.js_errors == []

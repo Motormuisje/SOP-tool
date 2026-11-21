@@ -449,3 +449,26 @@ def test_a_month_left_of_an_anchored_table_names_the_header_row():
         read(rows, adjust({'kind': 'column_month', 'col': 0, 'month': '2026-01'}))
 
     assert '(kopregel in rij 2)' in str(refused.value)
+
+
+def test_exactly_the_maximum_number_of_adjustments_is_accepted():
+    from modules.forecast_adjustments import MAX_ITEMS
+    items = [dict(AUDIT, kind='ignore_row', row=row) for row in range(1, MAX_ITEMS + 1)]
+
+    assert len(parse({'version': 1, 'sheet': 'Blad1', 'items': items}).items) == MAX_ITEMS
+
+
+def test_a_payload_of_exactly_the_maximum_size_is_read_and_one_byte_more_refused():
+    head, tail = '{"version": 1, "items": []', '}'
+    exactly = head + ' ' * (2_000_000 - len(head) - len(tail)) + tail
+    assert len(exactly) == 2_000_000
+
+    assert not parse_json(exactly)
+    with pytest.raises(AdjustmentError, match='te groot'):
+        parse_json(exactly[:-1] + ' }')
+
+
+def test_an_adjustment_without_a_reason_stores_no_empty_reason():
+    stored = adjust({'kind': 'ignore_row', 'row': 3}).to_payload()
+
+    assert 'reason' not in stored['items'][0]
