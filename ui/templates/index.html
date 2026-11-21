@@ -18830,6 +18830,13 @@ function _ucParseNumber(text) {
     return Number.isFinite(n) ? n : NaN;
 }
 
+// The sheet of an instance's forecast (review mode), when the check can tell.
+function _ucReviewSheet(check) {
+    const reading = check.view && check.view.reading;
+    return (reading && reading.sheet) || (check.forecast_adjustments && check.forecast_adjustments.sheet)
+        || check.forecast_sheet || '';
+}
+
 function uploadCheckGridClick(event) {
     if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
     if (_ucShownFile(uploadCheck.check) !== 'forecast') return;
@@ -18838,6 +18845,13 @@ function uploadCheckGridClick(event) {
     const check = uploadCheck.check;
     const grid = _ucShownGrid(check);
     if (!grid) return;
+    if (uploadCheck.mode === 'review') {
+        const sheet = _ucReviewSheet(check);
+        if (sheet && grid.name !== sheet) {
+            notify(`In de controle van een instantie staat het blad vast: de forecast komt van blad '${sheet}'.`, 'warning', 6000);
+            return;
+        }
+    }
     const tr = target.parentElement;
     const row = tr && tr.dataset && tr.dataset.r ? Number(tr.dataset.r) : 0;
     const col = target.dataset && target.dataset.c !== undefined ? Number(target.dataset.c) : null;
@@ -18860,7 +18874,7 @@ function _ucRowMenu(event, check, grid, row) {
     if (!reading || row > reading.header_row) {
         html += _ucMenuButton('De tabel stopt na deze rij', () => _ucAdjust({ kind: 'last_row', row }));
     }
-    if (reading && row > reading.header_row) {
+    if (!reading || row > reading.header_row) {
         const own = _ucAdjFor(`row:${row}`);
         if (own && own.kind === 'ignore_row') html += _ucMenuButton('Telt weer mee', () => _ucAdjust({ kind: 'ignore_row', row }, true));
         else html += _ucMenuButton('Telt niet mee', () => _ucAdjust({ kind: 'ignore_row', row }));
@@ -18868,7 +18882,7 @@ function _ucRowMenu(event, check, grid, row) {
         html += `<div class="uc-menu-form"><label>Lees als materiaal <input id="ucMenuCode" class="uc-input" style="width:150px" `
             + `value="${escapeHtml(code)}" placeholder="materiaalnummer"></label> `
             + `<button type="button" class="uc-tab-read" data-default="1" onclick="${_ucAction(() => _ucReadRow(row))}">Lees zo</button></div>`;
-        const same = entry && entry.code ? _ucRowsOf(reading, entry.code) : [];
+        const same = entry && entry.code && reading ? _ucRowsOf(reading, entry.code) : [];
         if (same.length > 1) {
             html += _ucMenuButton(`Optellen: de ${same.length} regels van ${escapeHtml(entry.code)}`,
                                   () => _ucAdjust({ kind: 'combine', code: entry.code }));
@@ -18890,8 +18904,11 @@ function _ucReadRow(row) {
 function _ucOnlyThisRow(row, rows) {
     if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
     const by = _commentUser(), at = _ucNowText();
-    let items = _ucAdjItems().filter(item => !rows.includes(item.row) || item.kind === 'cell');
-    rows.filter(other => other !== row).forEach(other => items.push({ kind: 'ignore_row', row: other, by, at }));
+    const others = rows.filter(other => other !== row);
+    // The other rows stop counting: their own answers (a material, cells) go
+    // with them. The selected row keeps every answer it has.
+    let items = _ucAdjItems().filter(item => !(others.includes(item.row) && item.kind !== 'header_row' && item.kind !== 'last_row'));
+    others.forEach(other => items.push({ kind: 'ignore_row', row: other, by, at }));
     const grid = _ucShownGrid(uploadCheck.check);
     _ucSetAdjustments(items, grid ? grid.name : null);
 }
@@ -18929,16 +18946,20 @@ function _ucCellMenu(event, check, grid, row, col) {
     const entry = index ? index.rows.get(row) : null;
     const column = index ? index.columns.get(col) : null;
     const material = entry && ['planned', 'unknown', 'inactive', 'overridden'].includes(entry.role);
-    if (!reading || !column || !material) { _ucRowMenu(event, check, grid, row); return; }
-    _ucMenuActions = [];
     const line = _ucCellsOf(grid).get(row);
     const cell = line ? line.get(col) : null;
     const own = _ucAdjFor(`cell:${row}:${col}`);
+    // Without a reading (the file was refused) a cell with something in it can
+    // still be corrected: the server says whether it lies in the table.
+    const repair = !reading && (cell || own);
+    if (!repair && (!reading || !column || !material)) { _ucRowMenu(event, check, grid, row); return; }
+    _ucMenuActions = [];
     let start = '';
     if (own) start = own.value === null ? '' : _ucCellText(own.value, 'n');
     else if (cell && cell[1] === 'n') start = _ucCellText(cell[0], 'n');
     else if (cell && cell[1] === 's') start = String(cell[0]);
-    let html = `<div class="uc-menu-title">Cel ${_ucColumnName(col)}${row}: ${escapeHtml(_ucMonthName(column.period))}, materiaal ${escapeHtml(entry.code)}</div>`
+    const where = repair ? '' : `: ${escapeHtml(_ucMonthName(column.period))}, materiaal ${escapeHtml(entry.code)}`;
+    let html = `<div class="uc-menu-title">Cel ${_ucColumnName(col)}${row}${where}</div>`
         + `<div class="uc-note">In het bestand: ${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : 'leeg'}</div>`
         + `<div class="uc-menu-form"><label>Waarde <input id="ucMenuValue" class="uc-input" style="width:120px" value="${escapeHtml(start)}"></label></div>`
         + `<div class="uc-menu-form"><label>Reden <input id="ucMenuReason" class="uc-input" style="width:260px" `
@@ -18946,6 +18967,7 @@ function _ucCellMenu(event, check, grid, row, col) {
         + `<button type="button" class="uc-tab-read" style="margin-left:0" data-default="1" onclick="${_ucAction(() => _ucCellSave(row, col, false))}">Opslaan</button>`
         + `<button type="button" class="uc-tab-read" onclick="${_ucAction(() => _ucCellSave(row, col, true))}">Leeg laten</button>`;
     if (own) html += `<button type="button" class="uc-tab-read" onclick="${_ucAction(() => _ucAdjust({ kind: 'cell', row, col }, true))}">Ongedaan</button>`;
+    if (repair) html += _ucMenuButton(`Rij ${row}: kopregel, materiaal, telt niet mee …`, () => _ucRowMenu(event, check, grid, row));
     _ucOpenMenu(event, html);
 }
 
@@ -19093,7 +19115,8 @@ function _ucDialogTexts() {
     set('uploadCheckTitle', review ? `Controle van de instantie '${(uploadCheck.review && uploadCheck.review.name) || ''}'`
         : 'Controle van de upload');
     set('uploadCheckSubtitle', review
-        ? 'Gelezen uit de eigen bestanden van deze instantie. Kijken slaat niets op; een aanpassing geldt pas na Toepassen.'
+        ? 'Gelezen uit de eigen bestanden van deze instantie. Kijken slaat niets op; een aanpassing van de forecast geldt pas na '
+          + 'Toepassen. Een beslissing over eenheden geldt meteen, voor alle instanties.'
         : 'Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.');
     set('uploadCheckOk', review ? 'Toepassen op deze instantie' : 'Akkoord, instantie aanmaken');
     set('uploadCheckCancel', review ? '\u2715 Sluiten' : '\u2715 Annuleren');
@@ -19103,20 +19126,27 @@ function _ucReviewChanged() {
     return !!uploadCheck.review && JSON.stringify(_ucAdjItems()) !== uploadCheck.review.stored;
 }
 
-async function _ucReviewPost(url, body) {
+async function _ucReviewPost(url, body, ms) {
+    // Stopping to wait says nothing about what the server did: an apply whose
+    // answer does not come is reported as uncertain.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms || uploadCheck.settleDeadlineMs);
     try {
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                       body: JSON.stringify(body) });
+                                       body: JSON.stringify(body), signal: controller.signal });
         const data = await res.json().catch(() => ({}));
         return { ok: res.ok, status: res.status, data };
     } catch (err) {
         return { ok: false, status: 0, data: {}, failure: (err && err.message) || String(err) };
+    } finally {
+        clearTimeout(timer);
     }
 }
 
 async function _ucReviewSend() {
     const answer = await _ucReviewPost('/api/upload/review', {
-        session_id: uploadCheck.review.session_id, forecast_adjustments: uploadCheck.adjustments });
+        session_id: uploadCheck.review.session_id, forecast_adjustments: uploadCheck.adjustments },
+        uploadCheck.uploadDeadlineMs);
     if (!answer.ok) {
         return { ok: false, error: answer.data.error || (answer.failure ? 'De server antwoordt niet: ' + answer.failure : 'HTTP ' + answer.status) };
     }
@@ -19130,7 +19160,7 @@ async function openInstanceCheck() {
     setBusy(true, 'Controle openen...');
     let answer;
     try {
-        answer = await _ucReviewPost('/api/upload/review', { session_id: sessionId });
+        answer = await _ucReviewPost('/api/upload/review', { session_id: sessionId }, uploadCheck.uploadDeadlineMs);
     } finally {
         setBusy(false);
     }
@@ -19180,7 +19210,7 @@ async function _ucApplyReview() {
         try {
             answer = await _ucReviewPost('/api/upload/review/apply', {
                 session_id: review.session_id, forecast_adjustments: uploadCheck.adjustments,
-                approved: uploadCheck.check.digest, state: review.state });
+                approved: uploadCheck.check.digest, state: review.state }, uploadCheck.uploadDeadlineMs);
         } finally {
             setBusy(false);
         }

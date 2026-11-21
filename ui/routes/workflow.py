@@ -1,6 +1,7 @@
 """Top-level UI, upload, and calculation routes."""
 
 import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -185,34 +186,44 @@ def create_workflow_blueprint(
         edits; the edits that no longer apply are named in the answer.
         """
         data = request.get_json(silent=True) or {}
-        found = _review_session(sessions, data.get('session_id'))
-        if not isinstance(found, dict):
-            return found
-        if data.get('state') != _review_state(found):
-            return jsonify({'error': _REVIEW_CHANGED, 'error_kind': 'instance_changed'}), 409
-        try:
-            upload = _review_upload(found, data, global_config)
-            check = _review_check(upload, found, global_config)
-        except AdjustmentError as exc:
-            return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
-        except Exception as exc:
-            return jsonify(classify_upload_exception(exc, 'controle van de instantie')), 400
-        if check['digest'] != (data.get('approved') or ''):
-            return jsonify({'error': _PREVIEW_CHANGED, 'error_kind': 'preview_changed',
-                            'preview': check}), 409
-        if not check['accepted']:
-            return jsonify({'error': ' '.join(check['refusals']), 'error_kind': 'refused',
-                            'preview': check}), 400
-        try:
-            outcome = _apply_review(found, upload, global_config, install_clean_engine_baseline,
-                                    replay_pending_edits, save_sessions_to_disk, app_context)
-        except Exception as exc:
-            import traceback
-            print(f'[review-apply] {traceback.format_exc()}')
-            return jsonify({'error': f'Niets gewijzigd: de instantie kon niet opnieuw worden '
-                                     f'berekend ({exc}).', 'error_kind': 'apply_failed'}), 500
-        return jsonify(dict(outcome, success=True, session_id=found['id'],
-                            review=_review_info(found)))
+        from ui import uom_store
+        from ui.locks import engine_rebuild_lock
+        # One critical section from the state check to the stored result: two
+        # applies of the same opened check cannot both pass the check and then
+        # overwrite each other.
+        with engine_rebuild_lock:
+            found = _review_session(sessions, data.get('session_id'))
+            if not isinstance(found, dict):
+                return found
+            if data.get('state') != _review_state(found):
+                return jsonify({'error': _REVIEW_CHANGED, 'error_kind': 'instance_changed'}), 409
+            generation = uom_store.generation()
+            try:
+                upload = _review_upload(found, data, global_config)
+                check = _review_check(upload, found, global_config)
+            except AdjustmentError as exc:
+                return jsonify({'error': str(exc), 'error_kind': 'adjustments'}), 400
+            except Exception as exc:
+                return jsonify(classify_upload_exception(exc, 'controle van de instantie')), 400
+            if check['digest'] != (data.get('approved') or ''):
+                return jsonify({'error': _PREVIEW_CHANGED, 'error_kind': 'preview_changed',
+                                'preview': check}), 409
+            if not check['accepted']:
+                return jsonify({'error': ' '.join(check['refusals']), 'error_kind': 'refused',
+                                'preview': check}), 400
+            try:
+                outcome = _apply_review(found, upload, global_config, install_clean_engine_baseline,
+                                        replay_pending_edits, save_sessions_to_disk, app_context,
+                                        lambda: uom_store.generation() != generation)
+            except _DependencyChanged:
+                return jsonify({'error': _DEPENDENCY_CHANGED, 'error_kind': 'dependency_changed'}), 409
+            except Exception as exc:
+                import traceback
+                print(f'[review-apply] {traceback.format_exc()}')
+                return jsonify({'error': f'Niets gewijzigd: de instantie kon niet opnieuw worden '
+                                         f'berekend ({exc}).', 'error_kind': 'apply_failed'}), 500
+            return jsonify(dict(outcome, success=True, session_id=found['id'],
+                                review=_review_info(found)))
 
     @bp.route('/api/calculate', methods=['POST'])
     def run_calculations():
@@ -328,6 +339,16 @@ def create_workflow_blueprint(
 
 _REVIEW_CHANGED = ('De instantie is gewijzigd sinds deze controle werd geopend (bijvoorbeeld in '
                    'een ander venster). Er is niets opgeslagen; open de controle opnieuw.')
+_DEPENDENCY_CHANGED = ('Terwijl de instantie opnieuw werd berekend, is een beslissing over eenheden '
+                       'gewijzigd. Er is niets opgeslagen; controleer opnieuw en pas dan toe.')
+# What a review rests on, besides its files: a change to any of these in
+# another window makes an opened check stale.
+_REVIEW_STATE_KEYS = ('extract_files', 'parameters', 'pending_edits', 'machine_overrides',
+                      'value_aux_overrides')
+
+
+class _DependencyChanged(Exception):
+    """A unit decision changed while an apply was being built."""
 _EXTRACT_ROLES = ('bom', 'routing', 'stock', 'forecast')
 
 
@@ -349,15 +370,31 @@ def _review_session(sessions, session_id):
 
 
 def _review_state(sess) -> str:
-    """What the instance's reading rests on now: its files, sheet and adjustments."""
-    canonical = json.dumps(sess.get('extract_files') or {}, sort_keys=True, ensure_ascii=True,
-                           default=str)
+    """What the instance rests on now: its files, sheet and adjustments, its parameters,
+    plan edits and overrides. Another window that changed any of it makes a check stale."""
+    canonical = json.dumps({key: sess.get(key) for key in _REVIEW_STATE_KEYS}, sort_keys=True,
+                           ensure_ascii=True, default=str)
     return hashlib.sha256(canonical.encode('ascii')).hexdigest()
 
 
 def _review_info(sess) -> dict:
     return {'session_id': sess['id'], 'name': sess.get('custom_name') or sess.get('filename'),
             'calculated': sess.get('parameters') is not None, 'state': _review_state(sess)}
+
+
+def _review_sheet(extract_files, forecast_path):
+    """The sheet an instance's forecast is read from: chosen at upload, the sheet of its
+    adjustments, or the one the reader takes by itself. None when it cannot be told."""
+    if extract_files.get(FORECAST_SHEET_KEY):
+        return extract_files[FORECAST_SHEET_KEY]
+    stored = extract_files.get(ADJUSTMENTS_KEY) or {}
+    if stored.get('sheet'):
+        return stored['sheet']
+    try:
+        from modules.forecast_table import read_forecast_workbook
+        return read_forecast_workbook(forecast_path).sheet
+    except Exception:
+        return None
 
 
 def _review_params(sess):
@@ -387,6 +424,12 @@ def _review_upload(sess, data, global_config) -> '_MultiUpload':
     sheet = extract_files.get(FORECAST_SHEET_KEY) or None
     if adjustments and not adjustments.file_sha256:
         adjustments = adjustments.bound_to(sheet, upload_check.file_sha256(paths['forecast']))
+    if adjustments:
+        effective = _review_sheet(extract_files, paths['forecast'])
+        if effective is not None and adjustments.sheet not in (None, effective):
+            raise AdjustmentError(
+                f"In de controle van een instantie staat het blad vast: de forecast komt van blad "
+                f"'{effective}', de aanpassingen zijn gemaakt op blad '{adjustments.sheet}'.")
     month, actuals, horizon = _review_params(sess)
     return _MultiUpload(
         staging=folder, out_upload_dir=folder.parent, folder=folder,
@@ -429,8 +472,24 @@ def _review_check(upload, sess, global_config) -> dict:
     return _build_check(upload, loader, files, blocking, missing, params)
 
 
+def _session_snapshot(sess) -> dict:
+    """A copy of the session that a failed apply restores: deep, except the engine
+    objects, which an apply replaces and never changes."""
+    snapshot = {}
+    for key, value in sess.items():
+        if key in ('engine', 'clean_engine'):
+            snapshot[key] = value
+            continue
+        try:
+            snapshot[key] = copy.deepcopy(value)
+        except Exception:
+            snapshot[key] = value
+    return snapshot
+
+
 def _apply_review(sess, upload, global_config, install_clean_engine_baseline,
-                  replay_pending_edits, save_sessions_to_disk, app_context) -> dict:
+                  replay_pending_edits, save_sessions_to_disk, app_context,
+                  dependency_changed=lambda: False) -> dict:
     """Give the instance the reading of `upload`; calculate it again when it was calculated.
 
     The new engine is built before the instance changes. What changes after
@@ -448,15 +507,17 @@ def _apply_review(sess, upload, global_config, install_clean_engine_baseline,
                 'skipped_edits': []}
     with engine_rebuild_lock:
         calculated = sess.get('parameters') is not None
+        snapshot = _session_snapshot(sess)
         engine = None
         if calculated:
-            trial = dict(sess, extract_files=new_files)
+            # Built from copies: whatever the build touches is not the live session.
+            trial = _session_snapshot(sess)
+            trial['extract_files'] = new_files
             engine = build_clean_engine_for_session(trial, global_config)
             if engine is None:
                 raise ValueError('de instantie heeft geen masterdata of parameters om mee te rekenen')
-        snapshot = {key: (dict(value) if isinstance(value, dict) else
-                          list(value) if isinstance(value, list) else value)
-                    for key, value in sess.items()}
+        if dependency_changed():
+            raise _DependencyChanged()
         try:
             # A new dict: a duplicated instance shares the old one and keeps it.
             sess['extract_files'] = new_files

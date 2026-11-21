@@ -192,3 +192,35 @@ def test_a_component_gets_another_unit_with_its_label(check_page, prepared):
     assert component not in store['overrides']
     page.locator('#uploadCheckCancel').click()
     assert page.js_errors == []
+
+
+def test_only_this_row_keeps_the_material_the_planner_gave_that_row(check_page, prepared):
+    """Row 3 was named M1; 'only this row' on it must keep that and ignore row 2
+    (review: the selected row's own read_row used to be dropped)."""
+    page = check_page
+    accept_name(page)
+    open_check(page, prepared)
+    items = page.evaluate("""() => {
+        _recheckUpload = async () => {};                  // the server's answer is not the point here
+        uploadCheck.adjustments = { version: 1, sheet: 'Blad1', file_sha256: null, items: [
+            { kind: 'read_row', row: 3, code: 'M1', by: 'J. Planner', at: '2026-11-21T18:00:00' },
+            { kind: 'cell', row: 2, col: 1, value: 5, reason: 'x', by: 'J. Planner', at: '2026-11-21T18:00:00' }] };
+        _ucOnlyThisRow(3, [2, 3]);
+        return uploadCheck.adjustments.items.map(i => [i.kind, i.row, i.code || null]); }""")
+
+    assert sorted(items, key=str) == sorted([['read_row', 3, 'M1'], ['ignore_row', 2, None]], key=str)
+
+
+def test_a_review_whose_answer_never_comes_leaves_the_page_usable(check_page, prepared):
+    page = check_page
+    open_check(page, prepared)
+    page.locator('#uploadCheckOk').click()
+    expect(page.locator('#uploadCheckModal')).to_be_hidden(timeout=TIMEOUT * 1000)
+    page.route('**/api/upload/review', lambda route: None)        # taken, never answered
+    page.evaluate('uploadCheck.uploadDeadlineMs = 800')
+
+    page.locator('#openCheckBtn').click()
+
+    expect(page.locator('#appNotice')).to_contain_text('De controle kon niet worden geopend', timeout=10000)
+    assert page.evaluate('isBusy()') is False
+    expect(page.locator('#uploadCheckModal')).to_be_hidden()

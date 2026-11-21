@@ -23,7 +23,7 @@ from tests.test_upload_check import post, preview
 pytestmark = pytest.mark.no_fixture
 
 CORRECTION = {'kind': 'cell', 'row': 2, 'col': 3, 'value': 1000.0, 'reason': 'januari volgens sales',
-              'by': 'J. Planner'}
+              'by': 'J. Planner', 'at': '2026-11-21T18:00:00'}
 
 
 def committed(app, **fields):
@@ -50,7 +50,8 @@ def apply(app, session_id, opened, adjustments, **extra):
 
 
 def payload(*items):
-    return {'version': 1, 'sheet': 'Blad1', 'items': list(items)}
+    audit = {'by': 'J. Planner', 'at': '2026-11-21T18:00:00'}
+    return {'version': 1, 'sheet': 'Blad1', 'items': [dict(audit, **item) for item in items]}
 
 
 def test_the_check_of_an_instance_is_read_from_its_own_files(app):
@@ -231,3 +232,99 @@ def test_an_instance_whose_file_is_gone_says_which(app):
     body = response.get_json()
     assert response.status_code == 400 and body['error_kind'] == 'files_missing'
     assert 'stock (stock_extract.xlsx)' in body['error']
+
+
+# ---------------------------------------------------------------------------
+# Findings of the implementation review of 2026-11-21
+# ---------------------------------------------------------------------------
+
+def test_two_applies_of_one_opened_check_cannot_both_go_through(app, monkeypatch):
+    """Both requests used to pass the state check before either took the lock;
+    the second then overwrote the first."""
+    import threading
+    import ui.routes.workflow as workflow
+
+    session_id = committed(app)
+    opened = review(app, session_id)
+    first, second = payload(CORRECTION), payload(dict(CORRECTION, value=5.0))
+    approved = {
+        id(first): review(app, session_id, forecast_adjustments=first)['preview']['digest'],
+        id(second): review(app, session_id, forecast_adjustments=second)['preview']['digest']}
+    meet = threading.Barrier(2, timeout=2)
+    real = workflow._review_upload
+
+    def slowly(*args, **kwargs):
+        try:
+            meet.wait()          # both at once, if the lock lets them
+        except threading.BrokenBarrierError:
+            pass
+        return real(*args, **kwargs)
+    monkeypatch.setattr(workflow, '_review_upload', slowly)
+    answers = []
+
+    def send(body):
+        answers.append(app.client.post('/api/upload/review/apply', json={
+            'session_id': session_id, 'forecast_adjustments': body, 'approved': approved[id(body)],
+            'state': opened['review']['state']}).status_code)
+    threads = [threading.Thread(target=send, args=(body,)) for body in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    assert sorted(answers) == [200, 409]
+
+
+def test_a_plan_edit_changed_in_place_by_a_failing_replay_is_restored(app):
+    session_id = committed(app)
+    calculate(app)
+    sess = app.sessions[session_id]
+    sess['pending_edits'] = {'01. Demand forecast||M1||||2026-02': {'new_value': 7.0}}
+    opened = review(app, session_id)
+
+    def broken(live, _engine):
+        live['pending_edits']['01. Demand forecast||M1||||2026-02']['new_value'] = 999.0
+        raise RuntimeError('herhalen mislukt')
+    app.replay['fn'] = broken
+
+    response = apply(app, session_id, opened, payload(CORRECTION))
+
+    assert response.status_code == 500
+    assert sess['pending_edits'] == {'01. Demand forecast||M1||||2026-02': {'new_value': 7.0}}
+
+
+def test_in_the_check_of_an_instance_the_sheet_stands_still(app):
+    """An instance read from Blad1 by itself: answers made on Sheet2 would
+    change the sheet it reads, which the check of an instance does not allow."""
+    from tests.test_upload_check import OTHER, TABLE
+    two = forecast_workbook(app.tmp / 'twee_bladen.xlsx', TABLE, {'Sheet2': OTHER})
+    session_id = committed(app, files={'forecast': two})
+    opened = review(app, session_id)
+    other_sheet = {'version': 1, 'sheet': 'Sheet2', 'items': [dict(CORRECTION)]}
+
+    response = app.client.post('/api/upload/review', json={
+        'session_id': session_id, 'forecast_adjustments': other_sheet})
+    applied = app.client.post('/api/upload/review/apply', json={
+        'session_id': session_id, 'forecast_adjustments': other_sheet, 'approved': 'x' * 64,
+        'state': opened['review']['state']})
+
+    assert response.status_code == 400 and 'staat het blad vast' in response.get_json()['error']
+    assert applied.status_code == 400
+    assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']
+
+
+def test_a_unit_question_left_open_refuses_an_apply_too(app):
+    """An instance made without a check (an older page, a script) with a
+    component in doubt: its check says so, and nothing is applied."""
+    from tests.test_upload_check import SUSPECT_BOM, SUSPECT_HEADER, _extract
+    bom = _extract(app.tmp / 'bom_kg.xlsx', 'EXP_BOM', SUSPECT_HEADER, SUSPECT_BOM)
+    body = post(app, files={'bom': bom}).get_json()           # the upload as it always was
+    assert body['success'] is True
+    session_id = body['session_id']
+    opened = review(app, session_id)
+    assert opened['preview']['accepted'] is False
+
+    response = apply(app, session_id, opened, payload(CORRECTION))
+
+    assert response.status_code == 400 and 'eenheid' in response.get_json()['error']
+    assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']

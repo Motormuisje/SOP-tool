@@ -242,8 +242,8 @@ def _item(raw, index: int) -> Adjustment:
     if extra:
         raise AdjustmentError(f'{where} ({kind}): onbekende velden {sorted(extra)}.')
     values = {'kind': kind,
-              'by': _str(raw.get('by'), 'naam', MAX_NAME, where),
-              'at': _str(raw.get('at'), 'tijd', MAX_TEXT, where),
+              'by': _str(raw.get('by'), 'naam', MAX_NAME, where, required=True),
+              'at': _str(raw.get('at'), 'tijd', MAX_TEXT, where, required=True),
               'reason': _str(raw.get('reason'), 'reden', MAX_REASON, where,
                              required=(kind == 'cell'))}
     if 'row' in _FIELDS[kind]:
