@@ -658,3 +658,98 @@ def test_a_loaded_scenario_also_sets_the_pap_every_rebuild_reads(scenarios_route
     assert response.status_code == 200, response.get_json()
     assert app.engine.data.purchased_and_produced == {"MAT-9": 0.5}
     assert app.sessions["session-a"]["purchased_and_produced"] == "MAT-9:0.5"
+
+
+def _scenarios_client(fixture_app, get_active, get_active_session_id):
+    """The scenario routes over the fixture's stores, with other session getters."""
+    flask_app = Flask(__name__)
+    flask_app.config["TESTING"] = True
+    flask_app.register_blueprint(create_scenarios_blueprint(
+        fixture_app.scenarios, fixture_app.sessions, get_active_session_id, get_active,
+        {"valuation_params": {"1": 1.0}, "purchased_and_produced": "MAT-1:0.25"},
+        lambda: fixture_app.export_dir, build_pending_edits_from_results_snapshot,
+        planning_row_from_snapshot, rebuild_volume_caches_from_results, valuation_params_from_config,
+        parse_purchased_and_produced, format_purchased_and_produced, row_key_from_obj))
+    return flask_app.test_client()
+
+
+def test_a_switch_between_two_reads_does_not_load_another_sessions_scenario(scenarios_route_app):
+    """Review round 2, R5: the engine and session came from one read of the
+    active session, the check which session the scenario belongs to from a
+    second one. A switch in between loaded B's scenario into A."""
+    app = scenarios_route_app
+    sess_a = app.sessions["session-a"]
+    before = copy.deepcopy({k: v for k, v in sess_a.items() if k != "engine"})
+    rows_before = [(r.material_number, dict(r.values)) for r in app.engine.results[LineType.TOTAL_DEMAND.value]]
+    restored_row = _row("MAT-9", LineType.TOTAL_DEMAND.value, {"2025-12": 42.0})
+    app.scenarios["of-b"] = _scenario("session-b", "Of B", purchased_and_produced="MAT-9:0.5",
+                                      results={LineType.TOTAL_DEMAND.value: [_snapshot(restored_row)]})
+    # Session A and its engine were read; then B became active before the second read.
+    client = _scenarios_client(app, lambda: (sess_a, app.engine), lambda: "session-b")
+
+    response = client.post("/api/scenarios/load", json={"scenario_id": "of-b"})
+
+    assert response.status_code == 403
+    assert {k: v for k, v in sess_a.items() if k != "engine"} == before
+    assert [(r.material_number, dict(r.values))
+            for r in app.engine.results[LineType.TOTAL_DEMAND.value]] == rows_before
+
+
+def test_a_load_holds_the_rebuild_lock_while_it_changes_the_session(scenarios_route_app, monkeypatch):
+    """Review round 2, R6: a full rebuild (calculate, a session switch that
+    restores) swaps the session's engine; one running during a load left the
+    session restored against an engine that was no longer its own."""
+    import ui.routes.scenarios as scenarios_module
+
+    class RecordingLock:
+        depth = 0
+
+        def __enter__(self):
+            RecordingLock.depth += 1
+
+        def __exit__(self, *exc):
+            RecordingLock.depth -= 1
+            return False
+
+    seen = []
+    real_row_payload = scenarios_module.row_payload
+
+    def recording(row):
+        seen.append(RecordingLock.depth)
+        return real_row_payload(row)
+
+    monkeypatch.setattr(scenarios_module, "engine_rebuild_lock", RecordingLock())
+    monkeypatch.setattr(scenarios_module, "row_payload", recording)
+    restored_row = _row("MAT-9", LineType.TOTAL_DEMAND.value, {"2025-12": 42.0})
+    scenarios_route_app.scenarios["scenario-a"] = _scenario(
+        "session-a", "Loaded", results={LineType.TOTAL_DEMAND.value: [_snapshot(restored_row)]})
+
+    response = scenarios_route_app.client.post("/api/scenarios/load", json={"scenario_id": "scenario-a"})
+
+    assert response.status_code == 200, response.get_json()
+    assert seen and set(seen) == {1} and RecordingLock.depth == 0
+
+
+def test_a_switch_during_save_does_not_mix_two_sessions(scenarios_route_app):
+    """N18 on the sites: the engine came from one read of the active session,
+    the owner and the edits from a second one. A switch in between stored A's
+    rows under B's id, with B's edits."""
+    app = scenarios_route_app
+    sess_a, sess_b = app.sessions["session-a"], app.sessions["session-b"]
+    sess_a["pending_edits"] = {"03. Total demand||MAT-1||||2025-12": {"original": 9.0, "new_value": 10.0}}
+    sess_b["pending_edits"] = {"03. Total demand||MAT-B||||2025-12": {"original": 1.0, "new_value": 3.0}}
+    sess_b["engine"] = SimpleNamespace(
+        results={LineType.TOTAL_DEMAND.value: [_row("MAT-B")]}, value_results={},
+        data=SimpleNamespace(valuation_params=valuation_params_from_config({"1": 1.0}),
+                             purchased_and_produced={}))
+    # A's engine was read; B became active before the question which session is active.
+    client = _scenarios_client(app, lambda: (sess_a, app.engine), lambda: "session-b")
+
+    response = client.post("/api/scenarios/save", json={"name": "Na de wissel"})
+
+    assert response.status_code == 200, response.get_json()
+    saved = app.scenarios[response.get_json()["scenario_id"]]
+    owner = app.sessions[saved["session_id"]]
+    rows = [row["material_number"] for row in saved["results"][LineType.TOTAL_DEMAND.value]]
+    assert rows == [row.material_number for row in owner["engine"].results[LineType.TOTAL_DEMAND.value]]
+    assert saved["pending_edits"] == owner["pending_edits"]

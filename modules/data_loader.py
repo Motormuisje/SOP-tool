@@ -50,7 +50,10 @@ def _sap_code(value) -> Optional[str]:
 
 
 def _recipe_identity(item: BOMItem) -> Tuple[str, str, str]:
-    return (item.bom_usage or '', item.bill_of_material or '', item.alternative_bom or '')
+    # Normalised: a column with blanks reaches pandas as float ('2.0'), and
+    # '10.0' would sort before '2.0' as text.
+    return tuple(_sap_code(value) or '' for value in
+                 (item.bom_usage, item.bill_of_material, item.alternative_bom))
 
 
 def _recipe_rank(identity: Tuple[str, str, str]):
@@ -720,9 +723,11 @@ class DataLoader:
                 if identity != kept:
                     dropped[id(item)] = (identity, kept)
             name = items[0].parent_name or ''
+            which = ('de productiestuklijst' if kept[0] == '1'
+                     else 'de stuklijst met het laagste verbruik (er is geen productiestuklijst, verbruik 1)')
             self._warn_load(source, (
                 f"Materiaal {parent}{f' ({name})' if name else ''} heeft {len(recipes)} stuklijsten; "
-                f"gerekend wordt met de productiestuklijst, {_recipe_label(kept)}. Niet gebruikt: "
+                f"gerekend wordt met {which}, {_recipe_label(kept)}. Niet gebruikt: "
                 f"{'; '.join(_recipe_label(r) for r in recipes[1:])}."))
         if dropped:
             self.bom = [item for item in self.bom if id(item) not in dropped]

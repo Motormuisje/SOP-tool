@@ -14091,7 +14091,10 @@ async function _ucDecideThenRecheck(busyText, url, body) {
             const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                            body: JSON.stringify(body) });
             const data = await res.json().catch(() => ({}));
-            if (!res.ok || data.error) error = data.error || ('HTTP ' + res.status);
+            // A server error (5xx) may come after the decision was saved: no
+            // proof that nothing was. A refusal (4xx) saved nothing.
+            if (res.status >= 500) unanswered = true;
+            else if (!res.ok || data.error) error = data.error || ('HTTP ' + res.status);
         } finally {
             setBusy(false);
         }
@@ -14111,7 +14114,7 @@ async function _ucDecideThenRecheck(busyText, url, body) {
     uploadCheck.decided = true;
     await _recheckUpload();
     if (unanswered && generation === uploadCheck.generation && !uploadCheck.error) {
-        uploadCheck.error = 'De server gaf geen antwoord op deze beslissing; of ze bewaard is, '
+        uploadCheck.error = 'De server gaf geen bruikbaar antwoord op deze beslissing; of ze bewaard is, '
             + 'is niet zeker. De controle is opnieuw gedaan en toont wat nu geldt.';
         renderUploadCheck();
     }

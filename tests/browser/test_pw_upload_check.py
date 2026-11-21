@@ -1985,3 +1985,33 @@ def test_a_sheet_cut_off_at_the_window_keeps_the_reading_on_the_rows_it_shows(br
 def test_one_kilogram_per_ton_in_a_bom_cell_is_not_shown_as_zero(browser_page):
     assert browser_page.evaluate("() => _ucCellText(0.001, 'n')") == "0,001"
     assert browser_page.evaluate("() => _ucCellText(2906.4, 'n')") == "2.906,4"
+
+
+@pytest.mark.parametrize("status, uncertain", [(500, True), (409, False)])
+def test_a_server_error_on_a_decision_is_no_proof_that_nothing_was_saved(browser_page, status, uncertain):
+    """Review round 2, R7: a 500 can come after the decision was saved; only
+    a refusal (4xx) saved nothing for certain."""
+    result = browser_page.evaluate("""async (status) => {
+        const check = {accepted: true, digest: 'd', files: [],
+                       uom: {open: [{component_material: 'ADD', proposed_factor: 0.001,
+                                     max_ratio: 10, recipes: ['P']}]}};
+        Object.assign(uploadCheck, {open: true, busy: false, unsettled: '', decided: false, error: '', check});
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (url, options) => url === '/api/uom/decisions'
+            ? new Response(JSON.stringify({error: 'kapot'}), {status, headers: {'Content-Type': 'application/json'}})
+            : originalFetch(url, options);
+        let rechecked = false;
+        _uploadCheckSend = async () => {
+            rechecked = true;
+            return {ok: true, data: {preview: {...check, uom: {open: []}}}};
+        };
+        await uploadCheckUomDecide('ADD', 'convert');
+        return {message: uploadCheck.error, rechecked};
+    }""", status)
+
+    if uncertain:
+        assert result["rechecked"] is True
+        assert "niet zeker" in result["message"] and "Niet bewaard" not in result["message"]
+    else:
+        assert result["rechecked"] is False
+        assert result["message"] == "Niet bewaard: kapot"

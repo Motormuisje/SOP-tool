@@ -235,3 +235,19 @@ class TestParentChildrenInit:
         eng = _engine(data)
         assert [c for c, _ in eng.parent_children.get("P1", [])] == ["C1"]
         assert [c for c, _ in eng.parent_children.get("P2", [])] == ["C2"]
+
+
+def test_a_component_on_two_positions_of_one_recipe_is_needed_twice():
+    """Review round 2, R4: the second row of the same component replaced the
+    first (last row wins), in the values and differently in the label."""
+    data = _make_data([_bom_item("P", "C", 0.02), _bom_item("P", "C", 0.04)])
+    engine = BOMEngine(data)
+
+    requirements = engine.compute_dependent_requirements("P", {p: 100.0 for p in PERIODS})
+    rows = engine.create_dependent_requirements_rows("P", requirements)
+
+    assert requirements["C"] == pytest.approx({p: 6.0 for p in PERIODS})
+    assert float(rows[0].aux_2_column) == pytest.approx(0.06)
+    # The order of the rows does not matter.
+    reversed_engine = BOMEngine(_make_data([_bom_item("P", "C", 0.04), _bom_item("P", "C", 0.02)]))
+    assert reversed_engine.compute_dependent_requirements("P", {p: 100.0 for p in PERIODS})["C"] ==         pytest.approx({p: 6.0 for p in PERIODS})

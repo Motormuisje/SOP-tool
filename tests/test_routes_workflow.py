@@ -1084,7 +1084,9 @@ def _make_failing_save_app(tmp_path):
             lambda: flask_app.app_context(),
         )
     )
-    return flask_app.test_client()
+    client = flask_app.test_client()
+    client.sessions, client.active = sessions, active
+    return client
 
 
 @pytest.mark.no_fixture
@@ -1100,6 +1102,43 @@ def test_upload_single_session_creation_exception_returns_400(tmp_path, monkeypa
 
     assert response.status_code == 400
     assert "save failed" in response.get_json()["error"]
+
+
+@pytest.mark.no_fixture
+def test_a_single_upload_that_cannot_be_saved_leaves_no_session_and_no_folder(tmp_path, monkeypatch):
+    """Review round 2: the session was registered and made active before the
+    store was written; an error then answered 400 and left the session, the
+    active id and the stored workbook behind."""
+    monkeypatch.setattr(data_loader_module, "DataLoader", _make_good_loader())
+    client = _make_failing_save_app(tmp_path)
+    client.sessions["earlier"] = {"id": "earlier"}
+    client.active["session_id"] = "earlier"
+
+    response = client.post("/api/upload", data={"file": (io.BytesIO(b"data"), "workbook.xlsm")},
+                           content_type="multipart/form-data")
+
+    assert response.status_code == 400
+    assert list(client.sessions) == ["earlier"] and client.active["session_id"] == "earlier"
+    uploads = tmp_path / "uploads"
+    assert not uploads.exists() or [p for p in uploads.rglob("*") if p.is_file()] == []
+
+
+@pytest.mark.no_fixture
+def test_a_single_upload_never_removes_a_folder_it_did_not_make(workflow_error_app, monkeypatch):
+    """Review round 2, R2: when the new folder could not be made because it
+    was already there, the clean-up removed it: an earlier upload's folder."""
+    earlier = workflow_error_app.upload_path / "upload_earlier"
+    earlier.mkdir(parents=True)
+    (earlier / "consolidation.xlsx").write_bytes(b"earlier session's source")
+    monkeypatch.setattr(workflow_module, "_new_upload_folder", lambda _dir: earlier)
+
+    response = workflow_error_app.client.post(
+        "/api/upload", data={"file": (io.BytesIO(b"new"), "consolidation.xlsx")},
+        content_type="multipart/form-data")
+
+    assert response.status_code == 400
+    assert (earlier / "consolidation.xlsx").read_bytes() == b"earlier session's source"
+    assert workflow_error_app.sessions == {}
 
 
 @pytest.mark.no_fixture
