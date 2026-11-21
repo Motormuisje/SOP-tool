@@ -288,3 +288,13 @@ Open, als besluit voor de klant en Apex:
 | Recepten waar de component een eigen massa-eenheid heeft, ontbraken bij 'staat ook in' | Meegenomen; ook de componenten van een recept met alleen tonnen |
 | Een aanpassing zonder naam of tijd werd aanvaard | Naam en tijd verplicht |
 | Een verzoek van de controle van een instantie kon eindeloos wachten | 30 seconden voor een vraag, 10 minuten voor openen, controleren en toepassen |
+
+### Derde ronde: controle van de herstellingen
+
+| Bevinding | Herstel |
+|---|---|
+| D1: celcorrecties konden de maandkoppen van een kopregel in getallen veranderen, waarna de rij toch als materiaal kon worden aangewezen | Of een rij een kopregel is, wordt beoordeeld op het bestand zelf, niet op de gecorrigeerde cellen |
+| D2: een eenheidsbeslissing kon halverwege een *Toepassen* worden bewaard | Beslissingen worden bewaard onder hetzelfde slot als *Toepassen*; ze wachten tot het toepassen klaar is |
+| D3: als het blad van de instantie niet vast te stellen was, viel de bladbeperking weg | Dan zijn aanpassingen in die controle niet mogelijk; de controle zegt waarom |
+| D4: aanpassingen zonder tijd uit een eerdere versie zouden niet meer laden | Niet van toepassing: de functie heeft deze tak nooit verlaten en geen enkele datamap bevat opgeslagen aanpassingen (nagegaan op 21-11-2026) |
+| D5: een antwoord waarvan de kop wel maar de inhoud niet op tijd kwam, gold als geslaagd | Geldt als geen antwoord; *Toepassen* meldt dan dat de uitkomst onzeker is |

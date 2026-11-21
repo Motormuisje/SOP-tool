@@ -570,7 +570,7 @@ def test_an_answer_without_a_name_or_a_time_is_refused():
 def test_the_header_of_a_second_table_cannot_be_named_a_material():
     """Naming the second header a material and its row M2 read 40/50/60 as
     November-January, with no blocking at all."""
-    with pytest.raises(ForecastLayoutError, match='rij 3 is een kopregel'):
+    with pytest.raises(ForecastLayoutError, match='rij 3 is .*kopregel'):
         read(SECOND_TABLE, adjust({'kind': 'read_row', 'row': 3, 'code': 'M9'},
                                   {'kind': 'read_row', 'row': 4, 'code': 'M2'}))
 
@@ -593,3 +593,13 @@ def test_a_file_whose_material_column_names_nothing_reads_once_the_planner_names
     table = read(rows, adjust({'kind': 'read_row', 'row': 2, 'code': 'M1'}))
 
     assert values(table)['M1']['2026-01'] == 30.0 and table.material_header == 'Product Number Name'
+
+
+def test_D1_cell_corrections_do_not_turn_a_header_into_a_material_row():
+    """Zeroes over the month labels of the second header, then that row and the
+    next named materials: the header must still be refused (review follow-up)."""
+    zeros = [{'kind': 'cell', 'row': 3, 'col': col, 'value': 0.0, 'reason': 'x'} for col in (1, 2, 3)]
+
+    with pytest.raises(ForecastLayoutError, match='rij 3 is in het bestand een kopregel'):
+        read(SECOND_TABLE, adjust(*zeros, {'kind': 'read_row', 'row': 3, 'code': 'M9'},
+                                  {'kind': 'read_row', 'row': 4, 'code': 'M2'}))

@@ -224,3 +224,16 @@ def test_a_review_whose_answer_never_comes_leaves_the_page_usable(check_page, pr
     expect(page.locator('#appNotice')).to_contain_text('De controle kon niet worden geopend', timeout=10000)
     assert page.evaluate('isBusy()') is False
     expect(page.locator('#uploadCheckModal')).to_be_hidden()
+
+
+def test_D5_an_answer_whose_body_does_not_come_in_time_is_no_answer(check_page, prepared):
+    page = check_page
+    answer = page.evaluate("""async () => {
+        const real = window.fetch;
+        window.fetch = (url, opts) => Promise.resolve({ ok: true, status: 200,
+            json: () => new Promise((resolve, reject) => opts.signal.addEventListener('abort',
+                () => reject(new DOMException('aborted', 'AbortError')))) });
+        try { return await _ucReviewPost('/api/upload/review', {}, 300); }
+        finally { window.fetch = real; } }""")
+
+    assert answer['ok'] is False and answer['failure']

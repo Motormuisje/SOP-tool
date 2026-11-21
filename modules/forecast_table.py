@@ -806,6 +806,18 @@ def _check_named_columns(adjustments, header: Sequence[object], body, sheet: She
                           f"'{sheet.name}'.")
 
 
+def _check_named_rows_are_no_headers(adjustments, sheet: Sheet, min_col: int) -> None:
+    """A row named a material must not be a header in the file itself: cell corrections
+    that turn its month labels into numbers do not make it a material row."""
+    for row in sorted(adjustments.read_rows):
+        original = sheet.rows[row - 1] if row - 1 < len(sheet.rows) else []
+        titled = any(_is_material_title(' '.join(_text(v).casefold().split())) for v in original)
+        if _header_cells(original, min_col) or (titled and not _holds_number(original, min_col)):
+            raise _misfit(f"rij {row} is in het bestand een kopregel (maanden of de titel van de "
+                          f"materiaalkolom) en kan geen materiaal {adjustments.read_rows[row]} zijn, "
+                          f"ook niet met aangepaste cellen.")
+
+
 def _check_combined(rows: Sequence[ForecastRow], codes: Set[str]) -> None:
     """Summing a material that stands on one row only is an answer to no question."""
     for code in sorted(codes):
@@ -837,6 +849,7 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
     if adjustments:
         period_columns = _adjusted_period_columns(header, min_col, adjustments, sheet, header_row)
         _check_row_targets(adjustments, header_row, end, sheet)
+        _check_named_rows_are_no_headers(adjustments, sheet, min_col)
         body = _adjusted_body(sheet, header_row, end, adjustments)
         forced = {row - 1: code for row, code in adjustments.read_rows.items()}
         ignored = {row - 1 for row in adjustments.ignored_rows}

@@ -469,8 +469,13 @@ def create_config_blueprint(
         # 'saved' tells the page what happened to the decisions whatever the
         # status: a failure before they were written saved nothing, one after
         # (the rebuild) leaves them saved (N49).
+        # Written under the rebuild lock: an apply of a reviewed instance holds it
+        # from its check to its stored result, so a decision never lands halfway
+        # through one (it waits, and the next check sees it).
+        from ui.locks import engine_rebuild_lock
         try:
-            uom_store.record_decisions(decisions)
+            with engine_rebuild_lock:
+                uom_store.record_decisions(decisions)
         except Exception as exc:
             return jsonify({'error': f'De beslissing is niet opgeslagen: {exc}', 'saved': False}), 500
         after = uom_store.get_confirmed_overrides()

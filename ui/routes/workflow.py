@@ -423,7 +423,11 @@ def _review_upload(sess, data, global_config) -> '_MultiUpload':
         adjustments = adjustments.bound_to(sheet, upload_check.file_sha256(paths['forecast']))
     if adjustments:
         effective = _review_sheet(extract_files, paths['forecast'])
-        if effective is not None and adjustments.sheet not in (None, effective):
+        if effective is None:
+            raise AdjustmentError(
+                'Het blad waarvan deze instantie haar forecast leest, is niet vast te stellen; '
+                'aanpassen kan daarom niet in deze controle. Laad de bestanden opnieuw.')
+        if adjustments.sheet not in (None, effective):
             raise AdjustmentError(
                 f"In de controle van een instantie staat het blad vast: de forecast komt van blad "
                 f"'{effective}', de aanpassingen zijn gemaakt op blad '{adjustments.sheet}'.")
