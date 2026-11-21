@@ -1,0 +1,341 @@
+"""Edge cases of adjusting in the upload check that no other test reaches.
+
+Found by measuring which branches of the new code the tests did not run
+(coverage, 2026-11-21). Each test pins one branch: what the planner is shown
+for every kind of adjustment, every way a payload can be malformed, rows that
+repeat a header while ignored, a named row with cells that are no numbers, a
+column left of an anchored table, the review routes' refusals, the sheet of an
+instance, and the unit store reading what it cannot use.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from modules.forecast_adjustments import ADJUSTMENTS_KEY, AdjustmentError, parse, parse_json
+from modules.forecast_table import ForecastLayoutError, Sheet, read_forecast_table
+from tests.test_forecast_upload import (  # noqa: F401 - app is a fixture
+    app, calculate, demand, forecast_workbook,
+)
+from tests.test_routes_master_data import store_env  # noqa: F401 - fixture
+from tests.test_upload_check import OTHER, TABLE
+from tests.test_upload_review import CORRECTION, apply, committed, payload, review
+
+pytestmark = pytest.mark.no_fixture
+
+AUDIT = {'by': 'J. Planner', 'at': '2026-11-21T18:00:00'}
+
+
+def adjust(*items, sheet='Blad1'):
+    return parse({'version': 1, 'sheet': sheet, 'items': [dict(AUDIT, **item) for item in items]})
+
+
+def read(rows, adjustments=None):
+    return read_forecast_table([Sheet('Blad1', [list(r) for r in rows])], adjustments=adjustments)
+
+
+def values(table):
+    return {row.code: dict(row.values) for row in table.rows}
+
+
+# ---------------------------------------------------------------------------
+# What the planner reads for each kind of adjustment
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('item, text', [
+    ({'kind': 'header_row', 'row': 4}, 'kopregel in rij 4'),
+    ({'kind': 'material_column', 'col': 2}, 'materiaalkolom C'),
+    ({'kind': 'last_row', 'row': 40}, 'tabel stopt na rij 40'),
+    ({'kind': 'column_month', 'col': 27, 'month': '2026-10'}, 'kolom AB: 2026-10'),
+    ({'kind': 'column_month', 'col': 27, 'month': None}, 'kolom AB: niet lezen'),
+    ({'kind': 'ignore_row', 'row': 7}, 'rij 7 telt niet mee'),
+    ({'kind': 'read_row', 'row': 7, 'code': 'M1'}, 'rij 7 gelezen als materiaal M1'),
+    ({'kind': 'combine', 'code': 'M1'}, 'materiaal M1: regels opgeteld'),
+    ({'kind': 'cell', 'row': 3, 'col': 1, 'value': 1234567.25, 'reason': 'x'}, 'cel B3: 1.234.567,25'),
+    ({'kind': 'cell', 'row': 3, 'col': 1, 'value': None, 'reason': 'x'}, 'cel B3: leeg'),
+    ({'kind': 'cell', 'row': 3, 'col': 1, 'value': -0.5, 'reason': 'x'}, 'cel B3: -0,5'),
+])
+def test_every_kind_of_adjustment_reads_as_one_line(item, text):
+    assert adjust(item).items[0].describe() == text
+
+
+def test_a_reason_on_any_kind_is_kept_in_the_stored_form():
+    stored = adjust({'kind': 'ignore_row', 'row': 3, 'reason': 'klant B gaat dicht'}).to_payload()
+
+    assert stored['items'][0]['reason'] == 'klant B gaat dicht'
+
+
+def test_a_row_written_as_a_whole_float_is_a_row():
+    assert adjust({'kind': 'ignore_row', 'row': 3.0}).ignored_rows == {3}
+
+
+# ---------------------------------------------------------------------------
+# Every way a payload can be malformed
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('raw, message', [
+    ([1, 2], 'geen object'),
+    ({'version': 1, 'sheet': 5, 'items': []}, 'blad van de aanpassingen moet tekst'),
+    ({'version': 1, 'items': ['rij 3']}, 'Aanpassing 1 is geen object'),
+    ({'version': 1, 'items': [dict(AUDIT, kind='read_row', row=3, code=5)]}, 'materiaalnummer moet tekst'),
+])
+def test_a_malformed_payload_is_named(raw, message):
+    with pytest.raises(AdjustmentError, match=message):
+        parse(raw)
+
+
+def test_a_payload_too_large_to_be_a_forecast_is_refused_before_it_is_read():
+    with pytest.raises(AdjustmentError, match='te groot'):
+        parse_json('{"version": 1, "items": [' + ' ' * 2_000_001 + ']}')
+
+
+# ---------------------------------------------------------------------------
+# The reader: the branches the other tests do not reach
+# ---------------------------------------------------------------------------
+
+def test_an_ignored_repeat_of_the_header_is_no_second_table():
+    rows = TABLE + [list(TABLE[0]), ['M2 - Child', 1.0, 1.0, 1.0, 1.0, 1.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 3}))
+
+    assert table.blocking == [] and set(values(table)) == {'M1', 'M2'}
+
+
+def test_a_second_ignored_header_after_the_first_boundary_changes_nothing():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 1.0, 2.0, 3.0],
+            ['Product Number Name', '2027/M01', '2027/M02', '2027/M03'],
+            ['M2 - Child', 4.0, 5.0, 6.0],
+            ['Product Number Name', '2028/M01', '2028/M02', '2028/M03'],
+            ['M3 - Third', 7.0, 8.0, 9.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 5}))
+
+    problems = [b.problem for b in table.blocking]
+    assert len(problems) == 1 and 'rij 3' in problems[0]
+
+
+def test_a_named_row_with_cells_that_are_no_numbers_says_so():
+    rows = TABLE + [[None, '#REF!', -4.0, 'veel', 2.0, 1.0]]
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
+
+    assert values(table)['M7'] == {'2025-12': -4.0, '2026-02': 2.0, '2026-03': 1.0}
+    assert table.cell_marks[(3, 1)] == table.cell_marks[(3, 3)] == 'unreadable'
+    assert table.cell_marks[(3, 2)] == 'negative'
+    assert table.unreadable_cells == 2
+
+
+def test_a_month_for_a_column_left_of_an_anchored_table_is_refused():
+    rows = [[None, None, '@'],
+            ['x', None, 'Product Number Name', '2026/M02', '2026/M03'],
+            [5.0, None, 'M1 - Parent', 1.0, 2.0]]
+
+    with pytest.raises(ForecastLayoutError, match='kolom A ligt links van de tabel'):
+        read(rows, adjust({'kind': 'column_month', 'col': 0, 'month': '2026-01'}))
+
+
+def test_rows_named_without_one_titled_column_keep_the_reader_refusing():
+    """Two columns titled as a material column, both empty: naming a row does
+    not tell which of the two is meant."""
+    rows = [['Material', 'Product'] + ['2026/M01', '2026/M02', '2026/M03'],
+            [None, None, 1.0, 2.0, 3.0]]
+
+    with pytest.raises(ForecastLayoutError):
+        read(rows, adjust({'kind': 'read_row', 'row': 2, 'code': 'M1'}))
+
+
+def test_a_refused_file_with_the_rows_named_but_no_titled_column_stays_refused():
+    rows = [['Omschrijving', '2026/M01', '2026/M02', '2026/M03'],
+            [None, 1.0, 2.0, 3.0]]
+
+    with pytest.raises(ForecastLayoutError):
+        read(rows, adjust({'kind': 'read_row', 'row': 2, 'code': 'M1'}))
+
+
+# ---------------------------------------------------------------------------
+# The review routes: what they refuse
+# ---------------------------------------------------------------------------
+
+def test_the_sheet_of_an_instance_file_is_served_for_its_tab(app):
+    session_id = committed(app)
+
+    response = app.client.post('/api/upload/review/sheet', data={'session_id': session_id, 'role': 'stock'})
+
+    body = response.get_json()
+    assert response.status_code == 200 and body['grids'][0]['name'] == 'SAPUI5 Export'
+
+
+@pytest.mark.parametrize('form, status, kind', [
+    ({'role': 'begroting'}, 400, None),
+    ({'session_id': 'bestaat-niet', 'role': 'bom'}, 404, 'unknown_session'),
+])
+def test_the_sheet_route_refuses_what_it_cannot_serve(app, form, status, kind):
+    response = app.client.post('/api/upload/review/sheet', data=form)
+
+    assert response.status_code == status
+    if kind:
+        assert response.get_json()['error_kind'] == kind
+
+
+def test_a_review_of_an_instance_that_does_not_exist_is_refused(app):
+    for url in ('/api/upload/review', '/api/upload/review/apply'):
+        response = app.client.post(url, json={'session_id': 'bestaat-niet'})
+        assert response.status_code == 404 and response.get_json()['error_kind'] == 'unknown_session'
+
+
+def test_malformed_adjustments_in_an_apply_are_refused_and_change_nothing(app):
+    session_id = committed(app)
+    opened = review(app, session_id)
+
+    response = app.client.post('/api/upload/review/apply', json={
+        'session_id': session_id, 'state': opened['review']['state'], 'approved': 'x',
+        'forecast_adjustments': {'version': 1, 'items': [{'kind': 'onzin'}]}})
+
+    assert response.status_code == 400 and response.get_json()['error_kind'] == 'adjustments'
+    assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']
+
+
+def test_an_error_while_checking_an_apply_is_answered_and_changes_nothing(app, monkeypatch):
+    import ui.routes.workflow as workflow
+
+    session_id = committed(app)
+    opened = review(app, session_id)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError('schijf weg')
+    monkeypatch.setattr(workflow, '_review_check', broken)
+
+    response = app.client.post('/api/upload/review/apply', json={
+        'session_id': session_id, 'state': opened['review']['state'], 'approved': 'x',
+        'forecast_adjustments': payload(CORRECTION)})
+
+    assert response.status_code == 400 and 'schijf weg' in response.get_json()['error']
+    assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']
+
+
+def test_a_unit_decision_taken_while_an_apply_builds_refuses_it(app, monkeypatch):
+    """The generation of the unit store changes between the check and the commit:
+    the engine was built on the old factors, so nothing is stored (409)."""
+    from ui import uom_store
+
+    session_id = committed(app)
+    calculate(app)
+    sess = app.sessions[session_id]
+    engine = sess['engine']
+    opened = review(app, session_id)
+    counter = {'calls': 0}
+    real = uom_store.generation
+
+    def moving():
+        counter['calls'] += 1
+        return real() + (0 if counter['calls'] == 1 else 1)
+    monkeypatch.setattr(uom_store, 'generation', moving)
+
+    response = apply(app, session_id, opened, payload(CORRECTION))
+
+    assert response.status_code == 409 and response.get_json()['error_kind'] == 'dependency_changed'
+    assert sess['engine'] is engine and ADJUSTMENTS_KEY not in sess['extract_files']
+
+
+def test_the_sheet_chosen_at_upload_is_the_sheet_of_the_instance(app):
+    two = forecast_workbook(app.tmp / 'twee_bladen.xlsx', TABLE, {'Sheet2': OTHER})
+    import openpyxl
+    workbook = openpyxl.load_workbook(two)
+    workbook['Blad1'].title = 'Sheet1'
+    workbook.save(two)
+    session_id = committed(app, files={'forecast': two}, forecast_sheet='Sheet2')
+    on_sheet2 = {'version': 1, 'sheet': 'Sheet2', 'items': [dict(CORRECTION)]}
+    on_sheet1 = {'version': 1, 'sheet': 'Sheet1', 'items': [dict(CORRECTION)]}
+
+    accepted = app.client.post('/api/upload/review', json={'session_id': session_id,
+                                                           'forecast_adjustments': on_sheet2})
+    refused = app.client.post('/api/upload/review', json={'session_id': session_id,
+                                                          'forecast_adjustments': on_sheet1})
+
+    assert accepted.status_code == 200 and accepted.get_json()['preview']['accepted'] is True
+    assert refused.status_code == 400 and "blad 'Sheet2'" in refused.get_json()['error']
+
+
+def test_an_instance_whose_forecast_no_longer_reads_cannot_be_adjusted(app):
+    """Without a chosen sheet the instance's sheet is the one the reader takes;
+    a file that no longer reads leaves it unknown: no adjustments."""
+    session_id = committed(app)
+    Path(app.sessions[session_id]['extract_files']['forecast']).write_bytes(b'geen werkboek')
+
+    response = app.client.post('/api/upload/review', json={'session_id': session_id,
+                                                           'forecast_adjustments': payload(CORRECTION)})
+
+    assert response.status_code == 400 and 'niet vast te stellen' in response.get_json()['error']
+
+
+def test_parameters_that_are_no_numbers_do_not_break_the_check_of_an_instance(app):
+    session_id = committed(app)
+    app.sessions[session_id]['metadata']['months_actuals'] = 'veel'
+
+    response = app.client.post('/api/upload/review', json={'session_id': session_id})
+
+    assert response.status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The unit store reading what it cannot use
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def store(tmp_path):
+    from ui import uom_store
+    path = tmp_path / 'uom_overrides.json'
+    uom_store.set_store_path(path)
+    yield uom_store, path
+    uom_store.set_store_path(tmp_path / 'weg.json')
+
+
+def test_notes_of_undecided_components_and_notes_that_are_no_text_are_not_read(store):
+    uom_store, path = store
+    path.write_text(json.dumps({
+        'overrides': {'A': 0.001, 'B': 'veel'},
+        'dismissed': {'C': True},
+        'notes': {'A': {'label': 'kg naar ton', 'by': 5}, 'C': 'geen object', 'Z': {'label': 'weg'}},
+    }), encoding='utf-8')
+
+    assert uom_store.get_confirmed_overrides() == {'A': 0.001}
+    assert uom_store.get_notes() == {'A': {'label': 'kg naar ton'}}
+
+
+def test_a_store_that_is_no_object_reads_as_empty(store):
+    uom_store, path = store
+    path.write_text('[1, 2, 3]', encoding='utf-8')
+
+    assert uom_store.get_confirmed_overrides() == {} and uom_store.get_notes() == {}
+
+
+@pytest.mark.parametrize('decisions, message', [
+    ('convert A', 'geen lijst'),
+    (['A'], 'is geen object'),
+])
+def test_decisions_that_are_no_list_of_objects_are_named(store, decisions, message):
+    uom_store, _path = store
+
+    assert message in uom_store.decision_problems(decisions)[0]
+
+
+def test_record_decisions_skips_what_is_no_object(store):
+    uom_store, _path = store
+
+    uom_store.record_decisions(['A', {'component': 'B', 'action': 'convert', 'factor': 0.001}])
+
+    assert uom_store.get_confirmed_overrides() == {'B': 0.001}
+
+
+def test_a_named_row_whose_only_volume_the_planner_empties_is_still_that_material():
+    """Found by the differential fuzz (seed 385): the row was refused as empty,
+    while only the planner's own correction emptied it."""
+    rows = TABLE + [[None, 216.0, None, None, None, None]]
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M4'},
+                              {'kind': 'cell', 'row': 3, 'col': 1, 'value': None, 'reason': 'geen forecast'}))
+
+    assert values(table)['M4'] == {}
+    assert table.row_roles[3] == 'material' and table.cell_marks[(3, 1)] == 'adjusted'
