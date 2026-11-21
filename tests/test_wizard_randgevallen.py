@@ -384,3 +384,68 @@ def test_a_text_field_at_its_limit_is_kept_and_one_over_it_refused():
     with pytest.raises(AdjustmentError, match='langer dan'):
         parse({'version': 1, 'sheet': 'Blad1', 'items': [
             dict(AUDIT, kind='ignore_row', row=2, by='n' * (MAX_NAME + 1))]})
+
+
+# ---------------------------------------------------------------------------
+# Gaps found by mutation testing of the review routes and the reader
+# ---------------------------------------------------------------------------
+
+def test_the_check_of_an_instance_has_its_own_planning_month_and_actuals(app):
+    """A review that ignored the instance's parameters showed the master data's
+    month instead (mutation: the parameters read as None survived)."""
+    session_id = committed(app, planning_month='2026-02', months_actuals='2')
+
+    planning = review(app, session_id)['preview']['planning']
+
+    assert planning['planning_month'] == '2026-02' and planning['months_actuals'] == 2
+
+
+def test_the_check_of_an_instance_reads_the_sheet_chosen_at_upload_also_without_adjustments(app):
+    two = forecast_workbook(app.tmp / 'twee_bladen_keuze.xlsx', TABLE, {'Sheet2': OTHER})
+    import openpyxl
+    workbook = openpyxl.load_workbook(two)
+    workbook['Blad1'].title = 'Sheet1'
+    workbook.save(two)
+    session_id = committed(app, files={'forecast': two}, forecast_sheet='Sheet2')
+
+    check = review(app, session_id)['preview']
+
+    assert check['accepted'] is True and check['forecast']['summary']['sheet'] == 'Sheet2'
+    assert [m['total_file'] for m in check['forecast']['months']] == [3.0, 4.0, 5.0]
+
+
+def test_adjustments_of_another_file_are_refused_in_the_check_of_an_instance_too(app):
+    session_id = committed(app)
+    stale = dict(payload(CORRECTION), file_sha256='0' * 64)
+
+    check = review(app, session_id, forecast_adjustments=stale)['preview']
+
+    assert check['accepted'] is False
+    assert 'horen bij een ander forecastbestand' in check['refusals'][0]
+
+
+def test_the_state_of_an_instance_with_accents_in_its_paths_can_be_told(app):
+    session_id = committed(app)
+    sess = app.sessions[session_id]
+    sess['extract_files'] = dict(sess['extract_files'], forecast_sheet='Prévision')
+
+    from ui.routes.workflow import _review_state
+    assert len(_review_state(sess)) == 64
+
+
+def test_a_row_outside_the_table_is_named_with_the_header_and_the_last_row():
+    with pytest.raises(ForecastLayoutError) as refused:
+        read(TABLE, adjust({'kind': 'ignore_row', 'row': 9}))
+
+    assert "(kopregel in rij 1, laatste rij 2)" in str(refused.value)
+
+
+def test_a_month_left_of_an_anchored_table_names_the_header_row():
+    rows = [[None, None, '@'],
+            ['x', None, 'Product Number Name', '2026/M02', '2026/M03'],
+            [5.0, None, 'M1 - Parent', 1.0, 2.0]]
+
+    with pytest.raises(ForecastLayoutError) as refused:
+        read(rows, adjust({'kind': 'column_month', 'col': 0, 'month': '2026-01'}))
+
+    assert '(kopregel in rij 2)' in str(refused.value)
