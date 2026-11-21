@@ -14,12 +14,13 @@ Three kinds of evidence, all from fixed seeds so a failure reproduces exactly:
 
 import copy
 import json
+import math
 import random
 
 import pytest
 
 from modules.forecast_adjustments import AdjustmentError, parse, parse_json
-from modules.forecast_table import ForecastLayoutError, Sheet, read_forecast_table
+from modules.forecast_table import MAX_VOLUME, ForecastLayoutError, Sheet, read_forecast_table
 
 pytestmark = pytest.mark.no_fixture
 
@@ -109,6 +110,24 @@ def random_valid_adjustments(rnd, rows, titles, months):
                        combined=combined, material_rows=material_rows)
 
 
+def oracle_findings(rows, months, start, plan):
+    """What the rules say about rows: {code: rows read for it}, and the codes that stand on
+    more than one row with different volumes (blocking: the file contradicts itself)."""
+    per_code = {}
+    for r in plan['material_rows']:
+        code = plan['named'].get(r) or rows[r][0].split(' - ')[0]
+        values = {}
+        for c in range(1, months + 1):
+            value = plan['cells'][(r, c)] if (r, c) in plan['cells'] else rows[r][c]
+            if c not in plan['dropped'] and value is not None:
+                values[month_key(start + c - 1)] = value
+        per_code.setdefault(code, []).append(values)
+    multiplicity = {code: 1 if code in plan['combined'] else len(found) for code, found in per_code.items()}
+    blocked = {code for code, found in per_code.items()
+               if code not in plan['combined'] and any(v != found[0] for v in found[1:])}
+    return multiplicity, blocked
+
+
 def oracle(rows, titles, months, start, plan):
     """What the rules say the forecast is: {code: {month: volume}}, or None when refused."""
     per_code = {}
@@ -161,6 +180,15 @@ def test_the_reader_agrees_with_an_independent_oracle(seed):
     for row in table.rows:
         got[row.code] = dict(row.values)                  # the last row of a code counts
     assert got == expected, f'seed {seed}: items {items}'
+    # Not only the volumes: how many rows each material was read from, and which
+    # materials the file contradicts itself on (then no upload is approved).
+    multiplicity, blocked = oracle_findings(rows, months, start, plan)
+    read_rows = {}
+    for row in table.rows:
+        read_rows[row.code] = read_rows.get(row.code, 0) + 1
+    assert read_rows == multiplicity, f'seed {seed}: items {items}'
+    flagged = {b.problem.split()[1] for b in table.blocking if 'meer dan eens' in b.problem}
+    assert flagged == blocked, f'seed {seed}: items {items}'
 
 
 @pytest.mark.parametrize('seed', range(400))
@@ -213,10 +241,16 @@ def test_random_adjustments_read_or_are_refused_but_never_fail_otherwise(seed):
         table = read_forecast_table(as_table(rows), adjustments=adjustments)
     except ForecastLayoutError:
         return
-    # What reads, reads consistently: every row a role, every volume a number.
+    # What reads, reads consistently: every row a role, every volume a finite
+    # number within the bound (or the reading says it is beyond it).
+    beyond = any('groter dan 10^15' in b.problem for b in table.blocking)
     for row in table.rows:
-        assert all(isinstance(v, float) for v in row.values.values())
+        assert all(isinstance(v, float) and math.isfinite(v) for v in row.values.values())
+        assert beyond or all(abs(v) <= MAX_VOLUME for v in row.values.values())
         assert table.row_roles.get(row.excel_row) == 'material'
+    # A row the planner summed into another one is not read on its own.
+    for excel_row, into in table.combined_rows.items():
+        assert table.row_roles[excel_row] == 'combined' and table.row_roles[into] == 'material'
 
 
 def mangle(rnd, value):
