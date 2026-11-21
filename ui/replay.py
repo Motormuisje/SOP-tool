@@ -35,8 +35,13 @@ def replay_pending_edits(
     apply_volume_change: Callable,
     apply_machine_overrides: Callable[[object, dict], bool],
     recalculate_capacity_and_values: Callable[[object, dict], None],
-) -> None:
-    """Re-apply saved pending_edits onto a freshly-run engine."""
+) -> list:
+    """Re-apply saved pending_edits onto a freshly-run engine.
+
+    Returns the keys of the edits that could not be applied (the row is gone,
+    the cell is not editable any more): a caller that changed what the engine
+    reads tells the planner (docs/wizard-aanpassingen.md FP-11)."""
+    skipped = []
     # Pre-clear the override stores: replay re-populates them as it walks
     # pending_edits through apply_volume_change. Skipping this would double
     # any L4/L7/L9/L11/L12 entry that was already in the saved session JSON
@@ -52,7 +57,7 @@ def replay_pending_edits(
             recalculate_value_results(engine, sess)
         if machine_overrides_present and apply_machine_overrides(engine, sess.get('machine_overrides') or {}):
             recalculate_capacity_and_values(engine, sess)
-        return
+        return skipped
 
     # Iterate a copy: apply_volume_change pops the key of an edit that turns
     # out to equal the fresh engine's value (e.g. once the same value became
@@ -84,10 +89,13 @@ def replay_pending_edits(
             if not isinstance(payload, dict) or payload.get('success') is not True:
                 detail = payload if payload is not None else getattr(response, 'status_code', response)
                 print(f'[replay_pending_edits] skipped "{key}": {detail}')
+                skipped.append(key)
         except Exception as exc:
             print(f'[replay_pending_edits] failed "{key}": {exc}')
+            skipped.append(key)
     if machine_overrides_present and apply_machine_overrides(engine, sess.get('machine_overrides') or {}):
         recalculate_capacity_and_values(engine, sess)
 
     if overrides_present:
         recalculate_value_results(engine, sess)
+    return skipped
