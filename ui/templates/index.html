@@ -18387,6 +18387,7 @@ async function _ucDecideThenRecheck(busyText, url, body) {
     const generation = uploadCheck.generation;
     uploadCheck.busy = true;
     let error = '';
+    let keptAnyway = '';
     let unanswered = false;
     try {
         _renderUploadCheckFooter();
@@ -18395,10 +18396,14 @@ async function _ucDecideThenRecheck(busyText, url, body) {
             const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                            body: JSON.stringify(body) });
             const data = await res.json().catch(() => ({}));
-            // A server error (5xx) may come after the decision was saved: no
-            // proof that nothing was. A refusal (4xx) saved nothing.
-            if (res.status >= 500) unanswered = true;
-            else if (!res.ok || data.error) error = data.error || ('HTTP ' + res.status);
+            // The server says what became of the decision ('saved'). Without
+            // that, a refusal (4xx) saved nothing and a server error (5xx) may
+            // have come after it was saved: no proof either way.
+            const failed = !res.ok || !!data.error;
+            const why = data.error || ('HTTP ' + res.status);
+            if (failed && data.saved === true) keptAnyway = why;
+            else if (failed && (data.saved === false || res.status < 500)) error = why;
+            else if (failed) unanswered = true;
         } finally {
             setBusy(false);
         }
@@ -18417,6 +18422,10 @@ async function _ucDecideThenRecheck(busyText, url, body) {
     // Saved, or not known: the check is done again and shows what holds now.
     uploadCheck.decided = true;
     await _recheckUpload();
+    if (keptAnyway && generation === uploadCheck.generation && !uploadCheck.error) {
+        uploadCheck.error = 'Bewaard, maar: ' + keptAnyway;
+        renderUploadCheck();
+    }
     if (unanswered && generation === uploadCheck.generation && !uploadCheck.error) {
         uploadCheck.error = 'De server gaf geen bruikbaar antwoord op deze beslissing; of ze bewaard is, '
             + 'is niet zeker. De controle is opnieuw gedaan en toont wat nu geldt.';

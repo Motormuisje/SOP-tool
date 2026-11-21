@@ -594,3 +594,43 @@ def test_combined_pap_and_broken_vp_mutates_nothing(config_route_app):
     assert response.status_code == 400
     assert gc.get('purchased_and_produced') == pap_before
     assert config_route_app.save_calls == []  # niets gepersisteerd
+
+
+@pytest.mark.no_fixture
+def test_a_unit_decision_that_cannot_be_written_says_it_was_not_saved(config_engine_app, tmp_path, monkeypatch):
+    """N49: a store that could not be written was printed to the console and
+    the route answered success; the decision was gone after a restart."""
+    from ui import uom_store
+
+    uom_store.set_store_path(tmp_path / "uom_overrides.json")
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError("schijf vol")
+
+    monkeypatch.setattr(uom_store.os, "replace", full_disk)
+
+    response = config_engine_app.client.post(
+        "/api/uom/decisions", json={"decisions": [{"component": "ADD", "action": "convert", "factor": 0.001}]})
+
+    body = response.get_json()
+    assert response.status_code == 500 and body["saved"] is False
+    assert "niet opgeslagen" in body["error"] and "schijf vol" in body["error"]
+    assert uom_store.get_confirmed_overrides() == {}
+    assert config_engine_app.rebuild_calls == []
+
+
+@pytest.mark.no_fixture
+def test_a_unit_decision_saved_before_the_rebuild_failed_says_it_was_saved(config_engine_app, tmp_path):
+    """N49: the decision was written, then the active session could not be
+    rebuilt; the page must not say that nothing was saved."""
+    from ui import uom_store
+
+    uom_store.set_store_path(tmp_path / "uom_overrides.json")
+    config_engine_app.state.clean_engine = None
+
+    response = config_engine_app.client.post(
+        "/api/uom/decisions", json={"decisions": [{"component": "ADD", "action": "convert", "factor": 0.001}]})
+
+    body = response.get_json()
+    assert response.status_code == 400 and body["saved"] is True
+    assert uom_store.get_confirmed_overrides() == {"ADD": 0.001}

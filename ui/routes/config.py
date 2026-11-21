@@ -460,12 +460,18 @@ def create_config_blueprint(
             return jsonify({'error': 'decisions must be a list'}), 400
 
         before = uom_store.get_confirmed_overrides()
-        uom_store.record_decisions(decisions)
+        # 'saved' tells the page what happened to the decisions whatever the
+        # status: a failure before they were written saved nothing, one after
+        # (the rebuild) leaves them saved (N49).
+        try:
+            uom_store.record_decisions(decisions)
+        except Exception as exc:
+            return jsonify({'error': f'De beslissing is niet opgeslagen: {exc}', 'saved': False}), 500
         after = uom_store.get_confirmed_overrides()
         factors_changed = before != after
 
         sess, current_engine = get_active()
-        payload = {'success': True, 'rebuilt': False}
+        payload = {'success': True, 'rebuilt': False, 'saved': True}
         # Installatiebrede factoren: ALLE andere warme sessies invalideren,
         # ook als de actieve sessie koud is (het beheer werkt engine-loos
         # vanuit de Config-tab) — anders rekenden warme sessies onbeperkt
@@ -482,14 +488,19 @@ def create_config_blueprint(
                         other['engine'] = None
         if factors_changed and current_engine is not None:
             from ui.locks import engine_rebuild_lock
-            with engine_rebuild_lock:
-                rebuilt = build_clean_engine_for_session(sess)
-                if rebuilt is None:
-                    return jsonify({'error': 'Kon de actieve sessie niet herbouwen met de nieuwe conversiefactoren. Voer eerst een berekening uit.'}), 400
-                install_clean_engine_baseline(sess, rebuilt, clear_machine_overrides=False)
-                with current_app.app_context():
-                    replay_pending_edits(sess, rebuilt)
-                sess['engine'] = rebuilt
+            try:
+                with engine_rebuild_lock:
+                    rebuilt = build_clean_engine_for_session(sess)
+                    if rebuilt is None:
+                        return jsonify({'error': 'Kon de actieve sessie niet herbouwen met de nieuwe conversiefactoren. Voer eerst een berekening uit.',
+                                        'saved': True}), 400
+                    install_clean_engine_baseline(sess, rebuilt, clear_machine_overrides=False)
+                    with current_app.app_context():
+                        replay_pending_edits(sess, rebuilt)
+                    sess['engine'] = rebuilt
+            except Exception as exc:
+                return jsonify({'error': ('De beslissing is opgeslagen, maar de actieve instantie kon niet '
+                                          f'opnieuw worden berekend: {exc}'), 'saved': True}), 500
             current_engine = rebuilt
             payload['rebuilt'] = True
             payload['periods'] = list(getattr(current_engine.data, 'periods', []) or [])

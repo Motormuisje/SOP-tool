@@ -1791,8 +1791,10 @@ def test_a_unit_found_right_is_dismissed_from_the_check(browser_page):
 
 def test_a_decision_that_could_not_be_kept_says_so_and_checks_nothing_again(browser_page):
     page = browser_page
+    # The store could not be written: the server says that nothing was saved.
     page.route("**/api/uom/decisions", lambda route: route.fulfill(
-        status=500, content_type="application/json", body=json.dumps({"error": "schijf vol"})))
+        status=500, content_type="application/json",
+        body=json.dumps({"error": "schijf vol", "saved": False})))
     upload = open_check(page, [(200, {"preview": check(uom=OPEN_UNIT)})], month="2026-10")
 
     page.locator("#uploadCheckDecisions button[data-action='convert']").click()
@@ -2015,3 +2017,29 @@ def test_a_server_error_on_a_decision_is_no_proof_that_nothing_was_saved(browser
     else:
         assert result["rechecked"] is False
         assert result["message"] == "Niet bewaard: kapot"
+
+
+def test_a_decision_saved_before_the_server_failed_says_it_was_kept(browser_page):
+    """N49: the server says the decision was saved and the step after it
+    failed: the pop-up checks again and says so, not 'Niet bewaard'."""
+    result = browser_page.evaluate("""async () => {
+        const check = {accepted: true, digest: 'd', files: [],
+                       uom: {open: [{component_material: 'ADD', proposed_factor: 0.001,
+                                     max_ratio: 10, recipes: ['P']}]}};
+        Object.assign(uploadCheck, {open: true, busy: false, unsettled: '', decided: false, error: '', check});
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (url, options) => url === '/api/uom/decisions'
+            ? new Response(JSON.stringify({error: 'herberekening mislukt', saved: true}),
+                           {status: 400, headers: {'Content-Type': 'application/json'}})
+            : originalFetch(url, options);
+        let rechecked = false;
+        _uploadCheckSend = async () => {
+            rechecked = true;
+            return {ok: true, data: {preview: {...check, uom: {open: []}}}};
+        };
+        await uploadCheckUomDecide('ADD', 'convert');
+        return {message: uploadCheck.error, rechecked, decided: uploadCheck.decided};
+    }""")
+
+    assert result["rechecked"] is True and result["decided"] is True
+    assert result["message"] == "Bewaard, maar: herberekening mislukt"
