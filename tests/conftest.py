@@ -110,7 +110,11 @@ def flask_test_app(tmp_path):
         save_calls.append(list(sessions.keys()))
 
     def install_clean_engine_baseline(sess, engine, clear_machine_overrides=True):
-        # Same signature as the application's (ui/app.py).
+        # Same signature as the application's (ui/app.py), and the same rule for
+        # the planner's machine edits: a fresh calculate drops them, a rebuild
+        # with clear_machine_overrides=False keeps them.
+        if clear_machine_overrides:
+            sess["machine_overrides"] = {}
         sess["reset_baseline"] = snapshot_engine_state(
             engine,
             lambda machine, data: float(getattr(machine, "shift_hours_override", None) or 0.0),

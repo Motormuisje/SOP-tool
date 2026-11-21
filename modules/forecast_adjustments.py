@@ -60,7 +60,8 @@ _FIELDS = {
     'combine': {'code'},
     'cell': {'row', 'col', 'value', 'reason'},
 }
-_AUDIT = {'kind', 'by', 'at', 'reason'}
+# 'text' is the line the check shows for an item: sent back, it is ignored (never stored).
+_AUDIT = {'kind', 'by', 'at', 'reason', 'text'}
 
 
 def dutch_number(value: float) -> str:
