@@ -339,3 +339,48 @@ def test_a_named_row_whose_only_volume_the_planner_empties_is_still_that_materia
 
     assert values(table)['M4'] == {}
     assert table.row_roles[3] == 'material' and table.cell_marks[(3, 1)] == 'adjusted'
+
+
+# ---------------------------------------------------------------------------
+# The bounds of an instruction, exactly (found by mutation testing)
+# ---------------------------------------------------------------------------
+
+from modules.forecast_adjustments import MAX_COL, MAX_ROW  # noqa: E402
+
+
+@pytest.mark.parametrize('item, ok', [
+    ({'kind': 'ignore_row', 'row': 1}, True),
+    ({'kind': 'ignore_row', 'row': MAX_ROW}, True),
+    ({'kind': 'ignore_row', 'row': MAX_ROW + 1}, False),
+    ({'kind': 'material_column', 'col': 0}, True),
+    ({'kind': 'material_column', 'col': MAX_COL - 1}, True),
+    ({'kind': 'material_column', 'col': MAX_COL}, False),
+    ({'kind': 'column_month', 'col': 1, 'month': '2000-01'}, True),
+    ({'kind': 'column_month', 'col': 1, 'month': '1999-12'}, False),
+    ({'kind': 'column_month', 'col': 1, 'month': '2100-12'}, True),
+    ({'kind': 'column_month', 'col': 1, 'month': '2101-01'}, False),
+    ({'kind': 'column_month', 'col': 1, 'month': '2026-12'}, True),
+    ({'kind': 'column_month', 'col': 1, 'month': '2026-00'}, False),
+    ({'kind': 'column_month', 'col': 1, 'month': '2026-1'}, False),
+])
+def test_the_bounds_of_rows_columns_and_months_are_exact(item, ok):
+    if ok:
+        adjust(item)
+    else:
+        with pytest.raises(AdjustmentError):
+            adjust(item)
+
+
+def test_a_reason_is_optional_except_for_a_cell():
+    assert adjust({'kind': 'ignore_row', 'row': 2}).items[0].reason == ''
+    with pytest.raises(AdjustmentError, match='reden ontbreekt'):
+        adjust({'kind': 'cell', 'row': 2, 'col': 1, 'value': 1.0})
+
+
+def test_a_text_field_at_its_limit_is_kept_and_one_over_it_refused():
+    from modules.forecast_adjustments import MAX_NAME, MAX_REASON
+    adjust({'kind': 'cell', 'row': 2, 'col': 1, 'value': 1.0, 'reason': 'r' * MAX_REASON})
+    parse({'version': 1, 'sheet': 'Blad1', 'items': [dict(AUDIT, kind='ignore_row', row=2, by='n' * MAX_NAME)]})
+    with pytest.raises(AdjustmentError, match='langer dan'):
+        parse({'version': 1, 'sheet': 'Blad1', 'items': [
+            dict(AUDIT, kind='ignore_row', row=2, by='n' * (MAX_NAME + 1))]})
