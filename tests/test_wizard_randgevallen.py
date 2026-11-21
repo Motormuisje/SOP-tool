@@ -572,3 +572,46 @@ def test_the_adjustments_a_check_shows_can_be_sent_back_as_they_are():
     again = parse(shown)
 
     assert again.ignored_rows == {3} and 'text' not in again.to_payload()['items'][0]
+
+
+# ---------------------------------------------------------------------------
+# Third batch from mutation testing of the review routes
+# ---------------------------------------------------------------------------
+
+def test_an_error_while_opening_the_check_of_an_instance_is_answered(app, monkeypatch):
+    import ui.routes.workflow as workflow
+    session_id = committed(app)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError('netwerkschijf weg')
+    monkeypatch.setattr(workflow, '_review_check', broken)
+
+    response = app.client.post('/api/upload/review', json={'session_id': session_id})
+
+    assert response.status_code == 400 and 'netwerkschijf weg' in response.get_json()['error']
+
+
+def test_an_apply_that_went_through_says_so(app):
+    session_id = committed(app)
+    opened = review(app, session_id)
+
+    body = apply(app, session_id, opened, payload(CORRECTION)).get_json()
+
+    assert body['success'] is True and body['session_id'] == session_id
+    assert body['review']['state'] != opened['review']['state']
+
+
+def test_an_instance_file_that_cannot_be_shown_is_said_for_its_tab(app):
+    session_id = committed(app)
+    Path(app.sessions[session_id]['extract_files']['routing']).write_bytes(b'geen werkboek')
+
+    response = app.client.post('/api/upload/review/sheet', data={'session_id': session_id, 'role': 'routing'})
+
+    assert response.status_code == 400 and 'kan niet worden getoond' in response.get_json()['error']
+
+
+@pytest.mark.parametrize('url', ['/api/upload/review', '/api/upload/review/apply'])
+def test_a_request_without_json_is_a_missing_instance_not_a_crash(app, url):
+    response = app.client.post(url, data='geen json', content_type='text/plain')
+
+    assert response.status_code == 404 and response.get_json()['error_kind'] == 'unknown_session'
