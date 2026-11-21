@@ -83,6 +83,10 @@ class UomSuspect:
     component_name: str
     proposed_factor: float
     recipes: List[SuspectRecipe] = field(default_factory=list)
+    # Recipes that hold the same component and balance as they are. A factor
+    # holds for the component in every recipe, so converting it changes those
+    # too: the planner must see that before deciding (docs/wizard-aanpassingen.md UE-10).
+    other_recipes: List[SuspectRecipe] = field(default_factory=list)
 
     @property
     def max_ratio(self) -> float:
@@ -95,6 +99,7 @@ class UomSuspect:
             'proposed_factor': self.proposed_factor,
             'max_ratio': self.max_ratio,
             'recipes': [r.to_dict() for r in self.recipes],
+            'other_recipes': [r.to_dict() for r in self.other_recipes],
         }
 
 
@@ -108,6 +113,9 @@ class RecipeWarning:
     production_version: Optional[str]
     total_ratio: float
     residual_ratio: float
+    # The recipe's components as loaded, largest first, so that the planner can
+    # judge them where the warning is shown and give one a unit (UE-05).
+    components: List[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -116,6 +124,7 @@ class RecipeWarning:
             'production_version': self.production_version,
             'total_ratio': self.total_ratio,
             'residual_ratio': self.residual_ratio,
+            'components': [dict(c) for c in self.components],
         }
 
 
@@ -211,6 +220,16 @@ def _flag_recipe(
     return flagged, remaining
 
 
+# A recipe warning lists at most this many of its components.
+WARNING_COMPONENTS = 25
+
+
+def _components_of(items: List[BOMItem]) -> List[dict]:
+    ordered = sorted(items, key=lambda i: i.quantity_per, reverse=True)[:WARNING_COMPONENTS]
+    return [{'component_material': i.component_material, 'component_name': i.component_name,
+             'ratio': i.quantity_per} for i in ordered]
+
+
 def analyze_bom(
     bom: List[BOMItem],
     suspect_total: float = SUSPECT_TOTAL,
@@ -233,6 +252,7 @@ def analyze_bom(
     recipes, trusted, outputs = _bucket_recipes(bom, piece_components)
     suspects: Dict[str, UomSuspect] = {}
     warnings: List[RecipeWarning] = []
+    flagged_in: Dict[str, set] = {}
 
     for key, items in recipes.items():
         parent, pv = key[1], key[2]
@@ -250,6 +270,7 @@ def analyze_bom(
                 production_version=pv,
                 total_ratio=total,
                 residual_ratio=total,
+                components=_components_of(items),
             ))
             continue
 
@@ -258,6 +279,7 @@ def analyze_bom(
             target_upper * output, target_lower * output, proposed_factor)
 
         for item in flagged:
+            flagged_in.setdefault(item.component_material, set()).add(key)
             suspect = suspects.setdefault(item.component_material, UomSuspect(
                 component_material=item.component_material,
                 component_name=item.component_name,
@@ -278,6 +300,21 @@ def analyze_bom(
                 production_version=pv,
                 total_ratio=total,
                 residual_ratio=remaining,
+                components=_components_of(items),
+            ))
+
+    # Where else each suspect occurs without being suspect there.
+    for key, items in recipes.items():
+        for item in items:
+            suspect = suspects.get(item.component_material)
+            if suspect is None or key in flagged_in.get(item.component_material, ()):
+                continue
+            suspect.other_recipes.append(SuspectRecipe(
+                parent_material=key[1],
+                parent_name=item.parent_name,
+                production_version=key[2],
+                ratio=item.quantity_per,
+                converted_ratio=item.quantity_per * proposed_factor,
             ))
 
     ordered = sorted(suspects.values(), key=lambda s: s.max_ratio, reverse=True)

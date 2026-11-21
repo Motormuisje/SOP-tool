@@ -436,19 +436,30 @@ def _placed_on(sheet, kind: str, record: dict) -> bool:
     return True
 
 
-def uom_state(loader, dismissed) -> dict:
+def uom_state(loader, dismissed, notes: Optional[dict] = None) -> dict:
     """The unit check of the BOM as the planner has to decide it.
 
     `open`: suspects without a decision, with what converting would do;
     `applied`: confirmed factors that were applied ({component: factor});
+    `dismissed`: suspects the planner said were right as they are;
+    `notes`: for the decided components of this BOM, the unit's label, who
+    decided and when (ui/uom_store.py), so that a decision can be judged and
+    taken back in the check (docs/wizard-aanpassingen.md UE-07);
     `double`: components that end up implausibly small after their factor.
     """
-    open_suspects = [s.to_dict() for s in (getattr(loader, 'uom_suspects', None) or [])
-                     if not dismissed.get(s.component_material)]
+    notes = notes or {}
+    suspects = [s.to_dict() for s in (getattr(loader, 'uom_suspects', None) or [])]
+    open_suspects = [s for s in suspects if not dismissed.get(s['component_material'])]
+    dismissed_here = [s for s in suspects if dismissed.get(s['component_material'])]
+    applied = {component: factor for component, factor, rows
+               in (getattr(loader, 'uom_overrides_applied', None) or []) if rows}
+    decided = set(applied) | {s['component_material'] for s in dismissed_here}
     return {
         'open': {s['component_material']: s for s in open_suspects},
-        'applied': {component: factor for component, factor, rows
-                    in (getattr(loader, 'uom_overrides_applied', None) or []) if rows},
+        'applied': applied,
+        'dismissed': dismissed_here,
+        'notes': {component: dict(notes[component]) for component in sorted(decided)
+                  if component in notes},
         'double': list(getattr(loader, 'uom_double_warnings', None) or []),
         'recipe_warnings': [w.to_dict() for w in (getattr(loader, 'uom_recipe_warnings', None) or [])],
     }
@@ -475,6 +486,7 @@ def uom_payload(uom: Optional[dict]) -> Optional[dict]:
     if uom is None:
         return None
     return {'open': list(uom['open'].values()), 'applied': dict(uom['applied']),
+            'dismissed': list(uom.get('dismissed') or []), 'notes': dict(uom.get('notes') or {}),
             'double': list(uom['double']), 'recipe_warnings': list(uom['recipe_warnings'])}
 
 

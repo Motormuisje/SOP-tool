@@ -634,3 +634,23 @@ def test_a_unit_decision_saved_before_the_rebuild_failed_says_it_was_saved(confi
     body = response.get_json()
     assert response.status_code == 400 and body["saved"] is True
     assert uom_store.get_confirmed_overrides() == {"ADD": 0.001}
+
+
+@pytest.mark.no_fixture
+def test_a_batch_with_a_decision_that_cannot_be_applied_is_refused_whole(config_engine_app, tmp_path):
+    """docs/wizard-aanpassingen.md UE-09: a factor of 0 was skipped by the store
+    while the route answered success, so the page said 'saved' for nothing."""
+    from ui import uom_store
+
+    uom_store.set_store_path(tmp_path / "uom_overrides.json")
+
+    response = config_engine_app.client.post("/api/uom/decisions", json={"decisions": [
+        {"component": "ADD", "action": "convert", "factor": 0.001},
+        {"component": "B", "action": "convert", "factor": 0},
+    ]})
+
+    body = response.get_json()
+    assert response.status_code == 400 and body["saved"] is False
+    assert body["error"].startswith("Niet bewaard:") and "Beslissing 2 (B)" in body["error"]
+    assert uom_store.get_confirmed_overrides() == {}
+    assert config_engine_app.rebuild_calls == []

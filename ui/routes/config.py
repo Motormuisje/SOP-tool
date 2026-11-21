@@ -458,6 +458,12 @@ def create_config_blueprint(
         decisions = data.get('decisions') or []
         if not isinstance(decisions, list):
             return jsonify({'error': 'decisions must be a list'}), 400
+        # A decision the store cannot apply would be skipped while the answer
+        # says 'saved': refuse the batch instead and name what is wrong (UE-09).
+        problems = uom_store.decision_problems(decisions)
+        if problems:
+            return jsonify({'error': 'Niet bewaard: ' + ' '.join(problems), 'saved': False,
+                            'problems': problems}), 400
 
         before = uom_store.get_confirmed_overrides()
         # 'saved' tells the page what happened to the decisions whatever the
