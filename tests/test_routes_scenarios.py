@@ -1,3 +1,4 @@
+import copy
 from types import SimpleNamespace
 
 import pytest
@@ -750,3 +751,51 @@ def test_save_takes_rows_and_inputs_from_one_session(scenarios_route_app):
     assert app.scenarios[sid]["session_id"] == "session-a"
     assert app.scenarios[sid]["active_combinations"] == ["DUO"]
 
+
+
+def test_a_load_that_fails_halfway_puts_everything_back(scenarios_route_app, monkeypatch):
+    """N21: rows, edit stores, history, machines, valuation parameters and PAP
+    were replaced step by step. An exception in a later step (here the
+    workbench) left the session half restored with nothing to go back to."""
+    import ui.routes.scenarios as scenarios_module
+
+    app = scenarios_route_app
+    sess = app.sessions["session-a"]
+    sess["pending_edits"] = {"03. Total demand||MAT-1||||2025-12": {"original": 9.0, "new_value": 10.0}}
+    sess["purchased_and_produced"] = "MAT-1:0.25"
+    rows_before = [(r.material_number, dict(r.values)) for r in app.engine.results[LineType.TOTAL_DEMAND.value]]
+    session_before = copy.deepcopy({k: v for k, v in sess.items() if k != "engine"})
+    restored_row = _row("MAT-9", LineType.TOTAL_DEMAND.value, {"2025-12": 42.0})
+    app.scenarios["scenario-a"] = _scenario(
+        "session-a", "Loaded", results={LineType.TOTAL_DEMAND.value: [_snapshot(restored_row)]},
+        pending_edits={"03. Total demand||MAT-9||||2025-12": {"original": 1.0, "new_value": 42.0}},
+        valuation_params={"1": 2.5}, purchased_and_produced="MAT-9:0.5")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("werkbank kapot")
+
+    monkeypatch.setattr(scenarios_module, "recalculate_fte_results", broken)
+
+    response = app.client.post("/api/scenarios/load", json={"scenario_id": "scenario-a"})
+
+    assert response.status_code == 500
+    assert "teruggezet" in response.get_json()["error"]
+    assert [(r.material_number, dict(r.values))
+            for r in app.engine.results[LineType.TOTAL_DEMAND.value]] == rows_before
+    assert {k: v for k, v in sess.items() if k != "engine"} == session_before
+    assert app.engine.data.purchased_and_produced == {"MAT-1": 0.25}
+    assert app.engine.data.valuation_params.direct_fte_cost_per_month == 1.0
+
+
+def test_a_loaded_scenario_also_sets_the_pap_every_rebuild_reads(scenarios_route_app):
+    """N1: the scenario's PAP went into the engine but not into the session
+    field that every rebuild reads, so a rebuild brought the earlier PAP back."""
+    app = scenarios_route_app
+    app.sessions["session-a"]["purchased_and_produced"] = "MAT-1:0.25"
+    app.scenarios["scenario-a"] = _scenario("session-a", "Loaded", purchased_and_produced="MAT-9:0.5")
+
+    response = app.client.post("/api/scenarios/load", json={"scenario_id": "scenario-a"})
+
+    assert response.status_code == 200, response.get_json()
+    assert app.engine.data.purchased_and_produced == {"MAT-9": 0.5}
+    assert app.sessions["session-a"]["purchased_and_produced"] == "MAT-9:0.5"

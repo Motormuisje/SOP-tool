@@ -1,5 +1,6 @@
 """Scenario save/load/compare routes."""
 
+import copy
 import json
 import uuid
 from collections import defaultdict
@@ -11,7 +12,13 @@ from flask import Blueprint, jsonify, request, send_file
 from ui.serializers import row_payload
 from modules.models import LineType
 from ui.replay import recalculate_fte_results
-from ui.state_snapshot import apply_machine_overrides, restore_machines_from_snapshot
+from ui.state_snapshot import (
+    apply_machine_overrides,
+    restore_engine_state,
+    restore_machines_from_snapshot,
+    snapshot_engine_state,
+)
+from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK
 from ui.workbench_state import master_content as engine_master_content
 from ui.workbench_state import snapshot as workbench_snapshot
 
@@ -155,6 +162,15 @@ def _added_products_warnings(sc: dict, sess: dict) -> list:
     ]
 
 
+# What loading a scenario changes on the session (see load_scenario).
+_LOAD_SESSION_KEYS = (
+    'pending_edits', 'value_aux_overrides', 'capacity_overrides', 'inventory_overrides',
+    'undo_stack', 'redo_stack', 'machine_undo', 'machine_redo', 'machine_overrides',
+    'active_combinations', 'fte_norm_overrides', 'changeover_overrides', 'changeover_sequences',
+    'purchased_and_produced',
+)
+
+
 def create_scenarios_blueprint(
     scenarios: dict,
     sessions: dict,
@@ -263,7 +279,7 @@ def create_scenarios_blueprint(
 
     @bp.route('/api/scenarios/load', methods=['POST'])
     def load_scenario():
-        """Restore a saved scenario into the active engine."""
+        """Restore a saved scenario into the active engine: all of it, or nothing."""
         sess, current_engine = get_active()
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
@@ -278,6 +294,32 @@ def create_scenarios_blueprint(
         if sc['session_id'] != active_session_id:
             return jsonify({'error': 'Scenario belongs to a different session'}), 403
 
+        # Loading changes the engine, the session and the shared config step
+        # by step. A failure in a later step (valuation parameters, machines,
+        # the workbench) left the session half restored with nothing to go
+        # back to (N21): now everything is put back as it was.
+        engine_before = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
+        session_before = {key: copy.deepcopy(sess[key]) for key in _LOAD_SESSION_KEYS if key in sess}
+        global_before = {key: copy.deepcopy(global_config.get(key))
+                         for key in ('valuation_params', 'purchased_and_produced')}
+        fte_before = getattr(current_engine, 'fte_results', None)
+        try:
+            return _load_scenario_into(sess, current_engine, sc, scenario_id)
+        except Exception as exc:
+            restore_engine_state(current_engine, engine_before, global_config)
+            for key in _LOAD_SESSION_KEYS:
+                sess.pop(key, None)
+            sess.update(session_before)
+            for key, value in global_before.items():
+                if value is None:
+                    global_config.pop(key, None)
+                else:
+                    global_config[key] = value
+            current_engine.fte_results = fte_before
+            return jsonify({'error': ('Laden mislukt; de stand van voor het laden is teruggezet. '
+                                      f'({exc})')}), 500
+
+    def _load_scenario_into(sess, current_engine, sc, scenario_id):
         restored_results = {}
         for line_type, snap_rows in (sc.get('results') or {}).items():
             restored_results[line_type] = [
@@ -353,6 +395,9 @@ def create_scenarios_blueprint(
             pap_dict = parse_purchased_and_produced(sc_pap) if isinstance(sc_pap, str) else dict(sc_pap)
             current_engine.data.purchased_and_produced = pap_dict
             global_config['purchased_and_produced'] = format_purchased_and_produced(pap_dict)
+            # The session field is what every rebuild reads (N1): without it a
+            # rebuild brought back the PAP from before the load.
+            sess['purchased_and_produced'] = global_config['purchased_and_produced']
 
         # De werkbank leest de (nu herstelde) regels; zonder deze herberekening
         # bleef het tabblad Capaciteit & FTE op de vorige scenario-stand staan.

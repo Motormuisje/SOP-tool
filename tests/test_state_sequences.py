@@ -58,7 +58,11 @@ from ui.engine_rebuild import (
     install_clean_engine_baseline,
 )
 from ui.master_source import resolve_for_session
-from ui.parsers import valuation_params_from_config
+from ui.parsers import (
+    format_purchased_and_produced,
+    parse_purchased_and_produced,
+    valuation_params_from_config,
+)
 from ui.pending_edits import aux_str
 from ui.replay import recalculate_value_results, replay_pending_edits
 from ui.routes.edit_state import create_edit_state_blueprint
@@ -1021,3 +1025,31 @@ def test_reedited_target_keeps_its_replay_position_and_first_original(golden_fix
         return sequence.ops
     _run_and_compare(golden_fixture_path, tmp_path, 'two target months, re-edit, set back', drive)
 
+
+
+def test_reset_puts_back_the_session_pap_together_with_the_rows(golden_fixture_path):
+    """N1: Reset restores the rows as they were calculated and the PAP they
+    were calculated with into the engine. The session field, which every
+    rebuild reads, kept the PAP set after the calculation: a rebuild in the
+    same process (a master-data change, an added product) then calculated
+    with another PAP than the one on screen. A restart did not show it,
+    because saving writes the live engine's PAP."""
+    harness = _Harness(golden_fixture_path)
+    sess = _calculated_session(golden_fixture_path, harness.app)
+    harness.sessions[SESSION_ID] = sess
+    engine = sess['engine']
+    calculated_with = dict(engine.data.purchased_and_produced or {})
+    material = next(m for m in sorted(engine.data.materials) if m not in calculated_with)
+    # What /api/pap does (ui/routes/pap.py): engine, shared config and session field.
+    engine.data.purchased_and_produced[material] = 0.4
+    harness.global_config['purchased_and_produced'] = format_purchased_and_produced(
+        engine.data.purchased_and_produced)
+    sess['purchased_and_produced'] = harness.global_config['purchased_and_produced']
+
+    response = harness.client.post('/api/reset_edits')
+
+    assert response.status_code == 200, response.get_json()
+    live = dict(sess['engine'].data.purchased_and_produced or {})
+    assert live == calculated_with
+    rebuilt = get_session_config_overrides(sess, harness.global_config).get('purchased_and_produced')
+    assert parse_purchased_and_produced(rebuilt or '') == live
