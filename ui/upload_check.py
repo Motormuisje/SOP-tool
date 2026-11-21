@@ -261,8 +261,13 @@ def reading_view(table, loader, planning: Optional[dict]) -> dict:
     by_row = {row.excel_row: row for row in table.rows}
     last_row = {row.code: row.excel_row for row in table.rows}
     rows = []
+    combined_into = getattr(table, 'combined_rows', None) or {}
     for excel_row, role in sorted(table.row_roles.items()):
         entry = {'row': excel_row, 'role': role}
+        if role == 'combined' and combined_into.get(excel_row) in by_row:
+            # Added to the first row of its material: that row names it.
+            into = by_row[combined_into[excel_row]]
+            entry.update(code=into.code, name=label_name(into.label), by=into.excel_row)
         material = by_row.get(excel_row) if role == 'material' else None
         if material is not None:
             entry.update(code=material.code, name=label_name(material.label))

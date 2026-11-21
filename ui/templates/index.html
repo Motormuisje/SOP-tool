@@ -13414,6 +13414,7 @@ const _UC_ROW_ROLES = {
     other_header: ['andere tabel', 'uc-r-orphan'],
     no_material: ['niet gelezen', 'uc-r-skip'],
     ignored: ['telt niet mee', 'uc-r-skip uc-r-adjusted'],
+    combined: ['opgeteld', 'uc-r-skip uc-r-adjusted'],
 };
 const _UC_MARK_CLASS = { unreadable: 'uc-m-bad', uncached: 'uc-m-bad', negative: 'uc-m-negative',
                          adjusted: 'uc-m-adjusted' };
@@ -13641,6 +13642,7 @@ function _ucDescribeCell(check, grid, row, col, inFooter) {
         unknown: 'Niet in de masterdata: wordt niet gepland.',
         inactive: 'Inactief in de masterdata: wordt niet gepland.',
         overridden: `Dit materiaal staat ook in rij ${entry.by}; die regel telt.`,
+        combined: `Opgeteld bij rij ${entry.by} (de regels van dit materiaal tellen samen).`,
     }[entry.role];
     if (fate) {
         parts.push(`Materiaal ${entry.code}${entry.name ? ' ' + entry.name : ''}.`);
@@ -14582,7 +14584,7 @@ function _ucRowMenu(event, check, grid, row) {
         if (same.length > 1) {
             html += _ucMenuButton(`Optellen: de ${same.length} regels van ${escapeHtml(entry.code)}`,
                                   () => _ucAdjust({ kind: 'combine', code: entry.code }));
-            html += _ucMenuButton('Alleen deze regel telt; de andere niet', () => _ucOnlyThisRow(row, same));
+            html += _ucMenuButton('Alleen deze regel telt; de andere niet', () => _ucOnlyThisRow(row, same, entry.code));
         }
     }
     _ucAdjItems().filter(item => item.row === row && item.kind !== 'cell').forEach(item => {
@@ -14597,13 +14599,16 @@ function _ucReadRow(row) {
     _ucAdjust({ kind: 'read_row', row, code });
 }
 
-function _ucOnlyThisRow(row, rows) {
+function _ucOnlyThisRow(row, rows, code) {
     if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
     const by = _commentUser(), at = _ucNowText();
     const others = rows.filter(other => other !== row);
     // The other rows stop counting: their own answers (a material, cells) go
-    // with them. The selected row keeps every answer it has.
-    let items = _ucAdjItems().filter(item => !(others.includes(item.row) && item.kind !== 'header_row' && item.kind !== 'last_row'));
+    // with them. The selected row keeps every answer it has. Summing the
+    // material's rows answered the same question: with one row left it would
+    // be refused ("staat alleen in rij ..."), so it goes too.
+    let items = _ucAdjItems().filter(item => !(others.includes(item.row) && item.kind !== 'header_row' && item.kind !== 'last_row')
+                                            && !(item.kind === 'combine' && code && item.code === code));
     others.forEach(other => items.push({ kind: 'ignore_row', row: other, by, at }));
     const grid = _ucShownGrid(uploadCheck.check);
     _ucSetAdjustments(items, grid ? grid.name : null);
@@ -14641,7 +14646,7 @@ function _ucCellMenu(event, check, grid, row, col) {
     const index = _ucIndexOf(reading);
     const entry = index ? index.rows.get(row) : null;
     const column = index ? index.columns.get(col) : null;
-    const material = entry && ['planned', 'unknown', 'inactive', 'overridden'].includes(entry.role);
+    const material = entry && ['planned', 'unknown', 'inactive', 'overridden', 'combined'].includes(entry.role);
     const line = _ucCellsOf(grid).get(row);
     const cell = line ? line.get(col) : null;
     const own = _ucAdjFor(`cell:${row}:${col}`);
@@ -14651,9 +14656,11 @@ function _ucCellMenu(event, check, grid, row, col) {
     if (!repair && (!reading || !column || !material)) { _ucRowMenu(event, check, grid, row); return; }
     _ucMenuActions = [];
     let start = '';
-    if (own) start = own.value === null ? '' : _ucCellText(own.value, 'n');
-    else if (cell && cell[1] === 'n') start = _ucCellText(cell[0], 'n');
+    let exact = null;            // the number behind `start`, which shows at most six decimals
+    if (own) { start = own.value === null ? '' : _ucCellText(own.value, 'n'); exact = own.value; }
+    else if (cell && cell[1] === 'n') { start = _ucCellText(cell[0], 'n'); exact = Number(cell[0]); }
     else if (cell && cell[1] === 's') start = String(cell[0]);
+    _ucCellStart = { row, col, text: start, value: Number.isFinite(exact) ? exact : null };
     const where = repair ? '' : `: ${escapeHtml(_ucMonthName(column.period))}, materiaal ${escapeHtml(entry.code)}`;
     let html = `<div class="uc-menu-title">Cel ${_ucColumnName(col)}${row}${where}</div>`
         + `<div class="uc-note">In het bestand: ${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : 'leeg'}</div>`
@@ -14667,13 +14674,32 @@ function _ucCellMenu(event, check, grid, row, col) {
     _ucOpenMenu(event, html);
 }
 
+// The value the cell menu opened with: saved unchanged, the cell keeps its
+// exact number, not the at most six decimals the menu shows.
+let _ucCellStart = null;
+
 function _ucCellSave(row, col, empty) {
     const reason = _ucInputValue('ucMenuReason');
     if (!reason) { _ucMenuError('Geef een reden voor de aanpassing.'); return; }
     let value = null;
     if (!empty) {
-        value = _ucParseNumber(_ucInputValue('ucMenuValue'));
+        const typed = _ucInputValue('ucMenuValue');
+        const start = _ucCellStart;
+        const unchanged = start && start.row === row && start.col === col && start.value !== null && typed === start.text;
+        value = unchanged ? start.value : _ucParseNumber(typed);
         if (value === null || Number.isNaN(value)) { _ucMenuError('Geef een getal, bijvoorbeeld 1.234,5.'); return; }
+        // '1.234' is 1234 in Dutch and 1.234 in English, '1,234' the other way
+        // round: a factor 1,000 either way. Said once how it is read; saving
+        // the same text again confirms it.
+        const ambiguous = !unchanged && /^-?\d{1,3}[.,]\d{3}$/.test(typed.replace(/\s/g, ''));
+        if (ambiguous && !(start && start.confirmed === typed)) {
+            if (start) start.confirmed = typed;
+            const shown = typed.includes('.') ? `${Math.round(value)} (de punt scheidt duizendtallen)`
+                : `${String(value).replace('.', ',')} (de komma is het decimaalteken)`;
+            _ucMenuError(`Gelezen als ${shown}. Klopt dat, druk dan nogmaals op Opslaan; anders: schrijf het getal zonder punt, `
+                + 'met een decimale komma (1234,5).');
+            return;
+        }
     }
     _ucAdjust({ kind: 'cell', row, col, value, reason });
 }
@@ -14686,9 +14712,13 @@ const _UC_UNITS = [
     ['own', 'eigen deler, bijv. IBC van 1.200 kg (÷ 1.200)', null, ''],
 ];
 
+// A divisor that reads two ways, shown once: {component, text} saved again confirms it.
+let _ucUnitConfirm = null;
+
 function uploadCheckUnitMenu(event, component) {
     if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check || !component) return;
     _ucMenuActions = [];
+    _ucUnitConfirm = null;
     const html = `<div class="uc-menu-title">Eenheid van component ${escapeHtml(component)}</div>`
         + '<div class="uc-note">De hoeveelheid in de BOM wordt door dit getal gedeeld. De keuze geldt voor deze component in alle '
         + 'recepten en alle instanties, en wordt meteen bewaard.</div>'
@@ -14720,9 +14750,22 @@ async function _ucUnitSave(component) {
     if (!unit) return;
     let divisor = unit[2];
     if (kind === 'own') {
-        divisor = _ucParseNumber(_ucInputValue('ucUnitDivisor'));
+        const typed = _ucInputValue('ucUnitDivisor');
+        divisor = _ucParseNumber(typed);
         if (divisor === null || Number.isNaN(divisor) || divisor <= 0 || divisor === 1) {
             _ucMenuError('Geef een deler groter dan 0 (en niet 1), bijvoorbeeld 1.200.');
+            return;
+        }
+        // '1.200' is 1200 in Dutch and 1.2 in English ('1,200' the other way
+        // round): the factor differs a thousandfold in every recipe. Said once
+        // how it is read; saving the same text again confirms it.
+        const ambiguous = /^\d{1,3}[.,]\d{3}$/.test(typed.replace(/\s/g, ''));
+        if (ambiguous && !(_ucUnitConfirm && _ucUnitConfirm.component === component && _ucUnitConfirm.text === typed)) {
+            _ucUnitConfirm = { component, text: typed };
+            const shown = typed.includes('.') ? `${Math.round(divisor)} (de punt scheidt duizendtallen)`
+                : `${String(divisor).replace('.', ',')} (de komma is het decimaalteken)`;
+            _ucMenuError(`Gelezen als deler ${shown}. Klopt dat, druk dan nogmaals op Bewaren; anders: schrijf de `
+                + 'deler zonder punt (1200) of met een decimale komma (1,2).');
             return;
         }
     }

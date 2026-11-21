@@ -152,10 +152,13 @@ class ForecastTable:
     # What the reader took every row and cell for, recorded by the pass that
     # reads, so that a view of the sheet can show the reading as it was.
     # Rows: 'header', 'material', 'total', 'orphan' (volumes without a
-    # material), 'header_repeat', 'other_header', 'no_material' (text only).
-    # Cells, in material rows: 'unreadable', 'uncached', 'negative'.
+    # material), 'header_repeat', 'other_header', 'no_material' (text only),
+    # 'ignored' and 'combined' (added to the first row of its material, at
+    # the planner's word: combined_rows says which).
+    # Cells, in material rows: 'unreadable', 'uncached', 'negative', 'adjusted'.
     row_roles: Dict[int, str] = field(default_factory=dict)               # Excel row -> role
     cell_marks: Dict[Tuple[int, int], str] = field(default_factory=dict)  # (Excel row, 0-based column) -> mark
+    combined_rows: Dict[int, int] = field(default_factory=dict)           # Excel row -> row it was added to
 
     @property
     def periods(self) -> List[str]:
@@ -983,8 +986,16 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
             f"volume.{reason}")
 
     rows = scan.rows
+    combined_rows: Dict[int, int] = {}
     if adjustments and adjustments.combined:
         _check_combined(rows, adjustments.combined)
+        first: Dict[str, int] = {}
+        for row in rows:
+            if row.code in adjustments.combined:
+                into = first.setdefault(row.code, row.excel_row)
+                if into != row.excel_row:
+                    combined_rows[row.excel_row] = into
+                    scan.roles[row.excel_row - 1] = 'combined'
         rows = _combine_rows(rows, adjustments.combined)
     blocking, duplicate_warnings = _duplicate_findings(rows)
     # After summing: two volumes of 1e308 are each a number, their sum is not.
@@ -1020,7 +1031,8 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                          totals_labels=scan.totals_labels,
                          unreadable_cells=len(scan.unreadable) + len(uncached),
                          row_roles={r + 1: role for r, role in sorted(scan.roles.items())},
-                         cell_marks={(r + 1, c): mark for (r, c), mark in sorted(scan.marks.items())})
+                         cell_marks={(r + 1, c): mark for (r, c), mark in sorted(scan.marks.items())},
+                         combined_rows=combined_rows)
 
 
 def _missing_months(keys: Sequence[str]) -> List[str]:
