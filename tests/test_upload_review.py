@@ -263,16 +263,21 @@ def test_two_applies_of_one_opened_check_cannot_both_go_through(app, monkeypatch
     answers = []
 
     def send(body):
-        answers.append(app.client.post('/api/upload/review/apply', json={
+        answers.append((app.client.post('/api/upload/review/apply', json={
             'session_id': session_id, 'forecast_adjustments': body, 'approved': approved[id(body)],
-            'state': opened['review']['state']}).status_code)
+            'state': opened['review']['state']}).status_code, body))
     threads = [threading.Thread(target=send, args=(body,)) for body in (first, second)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(30)
 
-    assert sorted(answers) == [200, 409]
+    assert sorted(status for status, _body in answers) == [200, 409]
+    # What is stored is all of the one that went through, nothing of the other.
+    winner = next(body for status, body in answers if status == 200)
+    stored = app.sessions[session_id]['extract_files'][ADJUSTMENTS_KEY]
+    assert stored['items'] == winner['items']
+    assert demand(calculate(app))['M1']['2026-01'] == winner['items'][0]['value']
 
 
 def test_a_plan_edit_changed_in_place_by_a_failing_replay_is_restored(app):

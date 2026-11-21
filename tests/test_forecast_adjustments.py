@@ -389,11 +389,17 @@ def test_the_check_shows_the_adjustments_and_reads_with_them(app):
     assert check['view']['reading']['marks'] == [[2, 3, 'adjusted']]
 
 
-def test_another_reason_or_name_is_another_check(app):
+@pytest.mark.parametrize('change', [{'reason': 'andere reden'}, {'by': 'B. Planner'},
+                                    {'at': '2026-11-22T09:00:00'}])
+def test_another_reason_or_name_is_another_check(app, change):
+    """Who adjusted, when and why are part of what is approved; the volumes are not changed by them."""
     first = preview(app, forecast_adjustments=payload(CORRECTION))
-    second = preview(app, forecast_adjustments=payload(dict(CORRECTION, reason='andere reden')))
+    second = preview(app, forecast_adjustments=payload(dict(CORRECTION, **change)))
 
+    def months(check):
+        return {m['period']: m['total_file'] for m in check['forecast']['months']}
     assert first['digest'] != second['digest']
+    assert months(first) == months(second)
 
 
 def test_a_commit_stores_the_adjustments_and_every_later_reading_applies_them(app, tmp_path):

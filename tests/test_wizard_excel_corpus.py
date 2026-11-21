@@ -204,7 +204,7 @@ def test_a_large_forecast_with_many_corrections_reads_in_time(tmp_path):
     rows = [['Product Number Name'] + months]
     rows += [[f'M{i} - Product {i}'] + [float(i + m) for m in range(36)] for i in range(3000)]
     path = workbook(tmp_path / 'large.xlsx', rows)
-    items = [{'kind': 'cell', 'row': 2 + i * 6, 'col': 1 + i % 36, 'value': 1.0, 'reason': 'x'}
+    items = [{'kind': 'cell', 'row': 2 + i * 6, 'col': 1 + i % 36, 'value': 1.0 + i, 'reason': 'x'}
              for i in range(500)]
     adjustments = adjust(*items, path=path)
 
@@ -215,6 +215,15 @@ def test_a_large_forecast_with_many_corrections_reads_in_time(tmp_path):
     assert len(table.rows) == 3000
     assert sum(1 for mark in table.cell_marks.values() if mark == 'adjusted') == 500
     assert seconds < 30, f'{seconds:.1f} s'
+    # Every corrected cell holds its correction, every other cell the file's value.
+    by_code = values(table)
+    for i in range(500):
+        product, month = (2 + i * 6) - 2, i % 36
+        assert by_code[f'M{product}'][months[month].replace('/M', '-')] == 1.0 + i
+    total = sum(sum(v.values()) for v in by_code.values())
+    file_total = sum(float(p + m) for p in range(3000) for m in range(36))
+    delta = sum((1.0 + i) - float((i * 6) + i % 36) for i in range(500))
+    assert total == pytest.approx(file_total + delta)
 
 
 # ---------------------------------------------------------------------------
