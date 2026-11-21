@@ -63,6 +63,12 @@ _FIELDS = {
 _AUDIT = {'kind', 'by', 'at', 'reason'}
 
 
+def dutch_number(value: float) -> str:
+    """A volume as the planner reads it: 1234.5 -> '1.234,5' (at most six decimals)."""
+    text = f'{value:,.6f}'.rstrip('0').rstrip('.')
+    return text.replace(',', '_').replace('.', ',').replace('_', '.')
+
+
 class AdjustmentError(ValueError):
     """An adjustment payload that is not well-formed. The message is user-facing Dutch."""
 
@@ -122,7 +128,7 @@ class Adjustment:
             return f'rij {self.row} gelezen als materiaal {self.code}'
         if self.kind == 'combine':
             return f'materiaal {self.code}: regels opgeteld'
-        shown = 'leeg' if self.value is None else f'{self.value:g}'
+        shown = 'leeg' if self.value is None else dutch_number(self.value)
         return f'cel {_column_letter(self.col)}{self.row}: {shown}'
 
 
@@ -245,6 +251,9 @@ def _item(raw, index: int) -> Adjustment:
     if 'col' in _FIELDS[kind]:
         values['col'] = _int(raw.get('col'), 'kolom', 0, MAX_COL - 1, where)
     if kind == 'column_month':
+        if 'month' not in raw:
+            raise AdjustmentError(f'{where}: de maand ontbreekt (een maand, of leeg om de kolom '
+                                  f'niet te lezen).')
         month = raw.get('month')
         if month is not None:
             month = _str(month, 'maand', 7, where)
@@ -258,6 +267,8 @@ def _item(raw, index: int) -> Adjustment:
             raise AdjustmentError(f'{where}: materiaalnummer {code!r} bevat een spatie.')
         values['code'] = code
     if kind == 'cell':
+        if 'value' not in raw:
+            raise AdjustmentError(f'{where}: de waarde ontbreekt (een getal, of leeg).')
         value = raw.get('value')
         if value is not None:
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -284,7 +295,7 @@ def parse(raw) -> Adjustments:
     sha = raw.get('file_sha256')
     if sha is not None and (not isinstance(sha, str) or not _SHA.fullmatch(sha)):
         raise AdjustmentError('De vingerafdruk van het bestand in de aanpassingen is ongeldig.')
-    items = raw.get('items') or []
+    items = raw.get('items', [])
     if not isinstance(items, list):
         raise AdjustmentError('De lijst van aanpassingen is geen lijst.')
     if len(items) > MAX_ITEMS:

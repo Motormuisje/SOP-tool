@@ -155,6 +155,26 @@ def create_workflow_blueprint(
             return jsonify(classify_upload_exception(exc, 'controle van de instantie')), 400
         return jsonify({'preview': check, 'review': _review_info(found)})
 
+    @bp.route('/api/upload/review/sheet', methods=['POST'])
+    def review_sheet():
+        """The cells of one of the instance's own files, for a tab of its check.
+
+        The review counterpart of /api/upload/sheet: the page has no file of its
+        own to send, the instance's stored one is read. Stores nothing.
+        """
+        role = request.form.get('role') or ''
+        if role not in _EXTRACT_ROLES:
+            return jsonify({'error': f'Onbekend bestand {role!r}.'}), 400
+        found = _review_session(sessions, request.form.get('session_id'))
+        if not isinstance(found, dict):
+            return found
+        try:
+            sheets = load_sheets(found['extract_files'][role])
+        except Exception as exc:
+            return jsonify({'error': f'Het bestand kan niet worden getoond: {exc}'}), 400
+        return jsonify({'grids': [upload_check.sheet_grid(sheet, upload_check.VIEW_MAX_CELLS_ALONE)
+                                  for sheet in sheets]})
+
     @bp.route('/api/upload/review/apply', methods=['POST'])
     def apply_review():
         """Store what the planner changed in the check of an instance, all or nothing.
@@ -950,6 +970,13 @@ def _build_check(upload, loader, files, blocking, missing, params):
     """The check for a set the loader could read (see ui/upload_check.py)."""
     planning_month, months_actuals, months_forecast = params
     refusals = list(blocking)
+    extracts, uom = _extract_views(loader)
+    if uom['open']:
+        # The page waits for every unit decision before OK; so does the server,
+        # for whoever approves without the page (a script, an old page).
+        names = ', '.join(sorted(uom['open'])[:8])
+        refusals.append(f"Beslis eerst over de eenheid van {len(uom['open'])} component(en) in de "
+                        f"BOM: {names}.")
     if missing:
         refusals.append(upload_check.missing_data_refusal(missing))
     planning = None
@@ -959,7 +986,6 @@ def _build_check(upload, loader, files, blocking, missing, params):
             months_forecast)
         refusals.extend(planning_refusals)
     sheets, options, table = _forecast_workbook(upload)
-    extracts, uom = _extract_views(loader)
     return upload_check.build_check(
         files=files, refusals=refusals, staging=upload.staging,
         forecast_sheet=upload.forecast_sheet, sheets=options, loader=loader,

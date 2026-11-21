@@ -35,6 +35,11 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 EXPECTED_SHEET = 'Blad1'
+
+# Goes up when the reader would read the same file differently. Part of the
+# fingerprint of an upload check (ui/upload_check.py): an approval given under
+# other reading rules is no approval of this reading.
+READER_VERSION = 2
 EXPECTED_MATERIAL_HEADER = 'Product Number Name'
 
 # Other titles the material column is known to carry. Compared after
@@ -412,22 +417,31 @@ class _Scan:
 
 def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
                period_columns: List[Tuple[int, str]], material_col: int,
-               material_title: str, forced: Optional[Dict[int, str]] = None) -> _Scan:
+               material_title: str, forced: Optional[Dict[int, str]] = None,
+               ignored: Optional[Set[int]] = None) -> _Scan:
     """Read every row under the header. `first_row` is the 0-based row of body[0].
 
     `material_title` is the normalised title of the material column ('' when
     it has none). `forced` maps a 0-based row to the material the planner said
     it holds (forecast_adjustments 'read_row'): such a row is read as that
-    material whatever its label says, a total or nothing at all.
+    material whatever its label says, a total or nothing at all; under the
+    header of another table it still counts as a row of that table. `ignored`
+    holds the 0-based rows the planner said do not count: they are not read,
+    but a header among them still ends the table, so that ignoring the header
+    of a second table never reads that table with the months of the first.
     """
     scan = _Scan()
     forced = forced or {}
+    ignored = ignored or set()
     for offset, row in enumerate(body):
-        if not row:
-            continue
         r = first_row + offset
+        if not row and r not in forced:
+            continue
         label = _text(_cell(row, material_col))
         if r in forced:
+            if not any(value is not None for value in row):
+                continue        # nothing to read: _mark_adjusted refuses the instruction
+            scan.rows_under_other_header += scan.other_header_row is not None
             _scan_forced_row(scan, r, row, label, forced[r], period_columns)
             continue
         in_material_column = ' '.join(label.casefold().split())
@@ -438,6 +452,13 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         # the months of the first header).
         titled = (not as_header and _is_material_title(in_material_column)
                   and not _holds_number(row, min_col))
+        if r in ignored:
+            if (as_header or titled) and scan.other_header_row is None:
+                months = as_header or _period_cells(row, min_col)
+                if not (months == period_columns and in_material_column == material_title):
+                    scan.other_header_row = r + 1
+            scan.roles[r] = 'ignored'
+            continue
         if as_header or titled:
             months = as_header or _period_cells(row, min_col)
             if months == period_columns and in_material_column == material_title:
@@ -721,13 +742,13 @@ def _forced_material_column(header: Sequence[object], col: int, period_cols: Set
 
 def _adjusted_body(sheet: Sheet, header_row: int, end: int, adjustments
                    ) -> List[List[object]]:
-    """The rows under the header with the planner's cells filled in and ignored rows empty.
+    """The rows under the header with the planner's cells filled in.
 
     A copy: the sheet itself stays as it was in the file (and is shown so).
+    Ignored rows stay: they are evidence of where the table ends and which
+    column names the materials (_scan_body skips them).
     """
     body = [list(row) for row in sheet.rows[header_row + 1:end]]
-    for row in adjustments.ignored_rows:
-        body[row - header_row - 2] = []
     for (row, col), value in adjustments.cells.items():
         line = body[row - header_row - 2]
         if len(line) <= col:
@@ -736,19 +757,55 @@ def _adjusted_body(sheet: Sheet, header_row: int, end: int, adjustments
     return body
 
 
-def _mark_adjusted(scan: _Scan, adjustments) -> None:
-    """Record the planner's rows and cells in the reading, and refuse a cell that has no effect."""
-    for row in adjustments.ignored_rows:
-        scan.roles[row - 1] = 'ignored'
+def _mark_adjusted(scan: _Scan, adjustments, period_columns: List[Tuple[int, str]],
+                   header_row: int) -> None:
+    """Record the planner's rows and cells in the reading, and refuse what has no effect."""
+    for row in sorted(adjustments.read_rows):
+        if scan.roles.get(row - 1) != 'material':
+            raise _misfit(f"rij {row} is als materiaal {adjustments.read_rows[row]} aangewezen, "
+                          f"maar de rij is leeg of ligt buiten de tabel.")
+    cells_of = {r.excel_row: cells for r, cells in zip(scan.rows, scan.row_cells)}
+    month_of = dict(period_columns)
     adjusted = set()
     for (row, col) in sorted(adjustments.cells):
         if scan.roles.get(row - 1) != 'material':
             raise _misfit(f"cel {_column_letter(col)}{row} ligt in rij {row}, die geen "
                           f"materiaalregel is; geef de rij eerst een materiaal of laat de cel staan.")
+        # Per row the last column of a month with a number counts: a cell left
+        # of such a column would be marked as adjusted and change nothing.
+        later = [c for c, k in period_columns
+                 if k == month_of.get(col) and c > col and c in cells_of.get(row, {})]
+        if later:
+            raise _misfit(f"cel {_column_letter(col)}{row} telt niet mee: {month_of[col]} staat in "
+                          f"kolom {_column_letter(later[-1])} nog eens, met een getal. Laat een van "
+                          f"de twee kolommen niet lezen, of pas die cel aan.")
         scan.marks[(row - 1, col)] = 'adjusted'
         adjusted.add((row - 1, col))
     # A cell the planner left empty on purpose is no blank to explain.
     scan.blank_cells = [cell for cell in scan.blank_cells if cell not in adjusted]
+
+
+def _check_named_columns(adjustments, header: Sequence[object], body, sheet: Sheet) -> None:
+    """A column the planner names (material, month) must hold something in the table."""
+    def empty(col):
+        return _cell(header, col) is None and all(_cell(row, col) is None for row in body)
+
+    if adjustments.material_column is not None and empty(adjustments.material_column):
+        raise _misfit(f"kolom {_column_letter(adjustments.material_column)} is als materiaalkolom "
+                      f"gekozen, maar is leeg op blad '{sheet.name}'.")
+    for col, month in sorted(adjustments.column_months.items()):
+        if month is not None and empty(col):
+            raise _misfit(f"kolom {_column_letter(col)} is als maand {month} gekozen, maar is leeg "
+                          f"op blad '{sheet.name}'.")
+
+
+def _check_combined(rows: Sequence[ForecastRow], codes: Set[str]) -> None:
+    """Summing a material that stands on one row only is an answer to no question."""
+    for code in sorted(codes):
+        found = [row.excel_row for row in rows if row.code == code]
+        if len(found) < 2:
+            where = f'staat alleen in rij {found[0]}' if found else 'staat niet in de tabel'
+            raise _misfit(f"materiaal {code} zou worden opgeteld, maar {where}.")
 
 
 def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str],
@@ -766,16 +823,21 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
     row, or not a single volume.
     """
     header = sheet.rows[header_row]
+    if adjustments and adjustments.last_row is not None and adjustments.last_row > len(sheet.rows):
+        raise _misfit(f"de tabel stopt na rij {adjustments.last_row}, maar blad '{sheet.name}' "
+                      f"heeft {len(sheet.rows)} rijen.")
     end = len(sheet.rows) if stop_row is None else min(stop_row, len(sheet.rows))
     if adjustments:
         period_columns = _adjusted_period_columns(header, min_col, adjustments, sheet, header_row)
         _check_row_targets(adjustments, header_row, end, sheet)
         body = _adjusted_body(sheet, header_row, end, adjustments)
         forced = {row - 1: code for row, code in adjustments.read_rows.items()}
+        ignored = {row - 1 for row in adjustments.ignored_rows}
+        _check_named_columns(adjustments, header, body, sheet)
     else:
         period_columns = _period_cells(header, min_col)
         body = sheet.rows[header_row + 1:end]
-        forced = {}
+        forced, ignored = {}, set()
     period_cols = {c for c, _k in period_columns}
     if adjustments and adjustments.material_column is not None:
         material = _forced_material_column(header, adjustments.material_column, period_cols, sheet)
@@ -798,9 +860,9 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                 raise _misfit(f"cel {_column_letter(col)}{row} ligt niet in een maandkolom.")
     described = f"blad '{sheet.name}', kolom '{material.name}'"
     scan = _scan_body(body, header_row + 1, min_col, period_columns, material.col,
-                      ' '.join(material.header.casefold().split()), forced=forced)
+                      ' '.join(material.header.casefold().split()), forced=forced, ignored=ignored)
     if adjustments:
-        _mark_adjusted(scan, adjustments)
+        _mark_adjusted(scan, adjustments, period_columns, header_row)
 
     if not scan.rows:
         raise ForecastLayoutError(
@@ -831,6 +893,7 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
 
     rows = scan.rows
     if adjustments and adjustments.combined:
+        _check_combined(rows, adjustments.combined)
         rows = _combine_rows(rows, adjustments.combined)
     blocking, duplicate_warnings = _duplicate_findings(rows)
     if scan.other_header_row is not None and scan.rows_under_other_header:
@@ -846,8 +909,10 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
     warnings = (list(notes) + duplicate_warnings + unlabelled_warnings
                 + _cell_findings(scan, uncached)
                 + _month_findings(sheet, header, period_columns, material.col, scan.rows)
-                + _structure_findings(sheet, header, body, min_col, period_columns, material.col,
-                                      scan.rows))
+                + _structure_findings(sheet, header,
+                                      [[] if header_row + 1 + i in ignored else row
+                                       for i, row in enumerate(body)],
+                                      min_col, period_columns, material.col, scan.rows))
     return ForecastTable(sheet=sheet.name, header_row=header_row + 1, material_header=material.name,
                          material_column=material.col, period_columns=period_columns,
                          rows=rows, warnings=warnings, blocking=blocking,
@@ -950,6 +1015,7 @@ def _read_sheet(sheet: Sheet,
     ends the table there.
     """
     last = adjustments.last_row if adjustments else None
+    marked, notes = _marked_header(sheet)
     if adjustments and adjustments.header_row is not None:
         header_row = adjustments.header_row - 1
         if header_row >= len(sheet.rows):
@@ -958,9 +1024,11 @@ def _read_sheet(sheet: Sheet,
         if last is not None and last <= adjustments.header_row:
             raise _misfit(f"de tabel stopt na rij {last}, boven of op de kopregel "
                           f"(rij {adjustments.header_row}).")
-        return _read_table(sheet, header_row, 0, [], formula_cells, stop_row=last,
+        # Confirming the header an '@' anchor marks keeps the anchor's left
+        # boundary: columns left of it were never part of the table.
+        min_col = marked[1] if marked is not None and marked[0] == header_row else 0
+        return _read_table(sheet, header_row, min_col, [], formula_cells, stop_row=last,
                            adjustments=adjustments)
-    marked, notes = _marked_header(sheet)
     if marked is not None:
         if last is not None and last <= marked[0] + 1:
             raise _misfit(f"de tabel stopt na rij {last}, boven of op de kopregel "

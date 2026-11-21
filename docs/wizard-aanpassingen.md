@@ -164,13 +164,112 @@ instantie (haar eigen uploadmap), met haar aanpassingen en planningsmaand.
 | FP-11 | Toepassen op een instantie met planbewerkingen | Herbouw met herhaling van de bewerkingen; niet-passende gemeld. |
 | FP-12 | Bestand van de instantie ontbreekt | Controle openen zegt welk; niets gewijzigd. |
 
-## Fasering
+## Hoe het werkt
 
-1. Lezer en opslag: aanpassingen in `forecast_table`, de lader, de controle,
-   de vingerafdruk, `extract_files`; tests inclusief live = herstart.
-2. De controle: aanpassen op het blad (rij, kolom, cel), lijst met ongedaan maken.
-3. Materiaalkoppelingen als masterdata, en koppelen vanuit de controle.
-4. Eenheden: eigen factor, elke component, massabalans en intrekken in de controle.
-5. Controle openen en toepassen op een bestaande instantie.
-6. Vergelijking met de vorige upload.
-7. Sites, documentatie, handleiding, testchecklist.
+### In de controle
+
+- Een klik op een **rijnummer** opent: *Dit is de kopregel*, *De tabel stopt na
+  deze rij*, *Telt niet mee* / *Telt weer mee*, *Lees als materiaal …*, en bij
+  een materiaal dat op meer regels staat *Optellen* of *Alleen deze regel telt*.
+- Een klik op een **kolomletter** opent: *Dit is de materiaalkolom*, *Deze kolom
+  is de maand …*, *Deze kolom niet lezen*.
+- Een klik op een **volumecel** van een materiaalregel opent: waarde (Nederlandse
+  notatie, `1.234,5`) en een verplichte reden; *Opslaan*, *Leeg laten*,
+  *Ongedaan*.
+- Boven het blad staat de lijst **Aanpassingen** met naam, tijd en reden, met
+  *Ongedaan* per regel en *Alle aanpassingen ongedaan*. Op het blad staat een
+  aangepaste cel paars omrand met `waarde in het bestand → aangepaste waarde`.
+- Elke aanpassing doet de controle opnieuw (de server leest het bestand met de
+  aanpassingen); Akkoord bewaart wat de controle toont.
+- De naam wordt één keer gevraagd en onthouden, zoals bij opmerkingen. De app
+  heeft geen login: de naam is wat de planner invult.
+
+### Eenheden
+
+- Per verdachte component: *Omrekenen (kg naar ton)*, *Andere eenheid…* en
+  *Klopt zo*. *Andere eenheid…* biedt kg → ton, gram → ton, liter water → ton
+  en een eigen deler (een IBC van 1.200 kg: ÷ 1.200), met een omschrijving.
+- Een component die ook in recepten staat waar hij klopt, krijgt die recepten
+  erbij genoemd (UE-10).
+- Onder *Eenheden in de BOM*: de beslissingen voor de componenten van deze BOM
+  (factor, omschrijving, wie, wanneer) met *Intrekken*; de recepten met een
+  onwaarschijnlijke massabalans met hun componenten en per component
+  *Eenheid…*; en een veld om de eenheid van elke andere component te zetten.
+  Een klik op een regel van de BOM-tab opent de eenheid van haar component.
+- De route weigert een reeks beslissingen met een fout als geheel
+  (`saved: false`) en noemt elke fout.
+
+### Controle openen
+
+- De knop **Controle openen** staat in de balk van de instantie (en in de balk
+  *Eenheidsverdenking*). `POST /api/upload/review` leest de controle opnieuw uit
+  de eigen bestanden van de instantie; `POST /api/upload/review/sheet` geeft de
+  cellen van haar BOM, routing of stock voor de tabs.
+- In deze controle staan planningsmaand en blad vast. **Toepassen op deze
+  instantie** (`POST /api/upload/review/apply`) kan pas als er iets gewijzigd
+  is; het antwoord noemt de planbewerkingen die niet meer pasten.
+- 409 wanneer de instantie intussen gewijzigd is (ander venster) of de controle
+  niet meer de goedgekeurde is; bij een fout na het bouwen van de nieuwe engine
+  is de instantie weer zoals ze was.
+
+## Stand
+
+| Fase | Wat | Stand |
+|---|---|---|
+| 1 | Lezer en opslag: aanpassingen in `forecast_table`, de lader, de controle, de vingerafdruk, `extract_files` | Gebouwd, getest (ook live = herstart) |
+| 2 | De controle: aanpassen op het blad, lijst met ongedaan maken | Gebouwd |
+| 3 | Materiaalkoppelingen als masterdata | Nog niet: per upload kan *Lees als materiaal* een code geven |
+| 4 | Eenheden: eigen factor, elke component, massabalans, intrekken | Gebouwd |
+| 5 | Controle openen en toepassen op een bestaande instantie | Gebouwd |
+| 6 | Vergelijking met de vorige upload (FA-23, FA-24, FA-31) | Nog niet |
+| 7 | Sites, handleiding, testchecklist | Volgt |
+
+## Tests
+
+- `tests/test_forecast_adjustments.py`: validatie, elke faalmodus van de lezer,
+  weigeringen, van de controle tot de herbouw na een herstart.
+- `tests/test_uom_in_check.py` en `tests/test_routes_config.py`: eigen factor,
+  notities, weigeren wat niet kan, wat de controle toont.
+- `tests/test_upload_review.py`: controle openen, toepassen, alles of niets,
+  ander venster, ontbrekend bestand, gedupliceerde instantie.
+- `tests/browser/test_pw_wizard_aanpassen.py`: de knoppen van de pagina met een
+  echte server.
+
+## Review van 21-11-2026 (tweede model, hoogste denkniveau)
+
+Hersteld, elk met een test die op de oude code faalt:
+
+| Bevinding | Herstel |
+|---|---|
+| Een regel met `read_row` onder de kopregel van een tweede tabel kreeg de maanden van de eerste | Zo'n regel telt als regel van die tweede tabel: blokkerend |
+| *Telt niet mee* op de kopregel van een tweede tabel wiste haar grens | Een genegeerde kopregel blijft het einde van de tabel aangeven |
+| Een gekozen kopregel onder een `@`-anker verbreedde de tabel naar kolom A | De linkergrens van het anker blijft |
+| Een cel links van een latere kolom met dezelfde maand werd als aangepast getoond maar telde niet | Geweigerd, met de kolom die wel telt |
+| `last_row` voorbij het blad, `combine` zonder dubbele regels, een maand of materiaalkolom op een lege kolom | Geweigerd |
+| `read_row` op een lege regel verdween stil | Geweigerd |
+| Een ontbrekende `month` of `value` gold als 'leeg' | Verplicht veld |
+| De versie van de leesregels zat niet in de vingerafdruk | `READER_VERSION` in de vingerafdruk |
+| De server aanvaardde een bevestiging met een open eenheidsvraag (alleen de pagina hield ze tegen) | De controle weigert tot over elke component beslist is |
+| Een recept met alleen regels in ton werd niet op massabalans gecontroleerd | Elk recept wordt beoordeeld |
+
+Open, als besluit voor de klant en Apex:
+
+- **Vastgepinde afhankelijkheden per instantie.** Eenheidsbeslissingen (en straks
+  koppelingen) gelden nu voor de hele installatie: een nieuwe beslissing
+  verandert bij de volgende herberekening ook de cijfers van oudere instanties.
+  Alternatief: elke instantie bewaart de stand waarmee ze is goedgekeurd en
+  neemt een nieuwere pas over na *Toepassen*.
+- **Eenheden met dimensie.** ÷1.200 voor een IBC geeft een aantal IBC's, geen
+  ton; de massabalans en voorraad- of prijseenheid moeten daarop passen. En een
+  uitzondering per recept wanneer dezelfde component in het ene recept in kg en
+  in het andere in ton staat (nu: waarschuwing).
+- **Volledige auditgeschiedenis.** Nu wordt de geldende stand bewaard met wie,
+  wanneer en waarom; een overschreven aanpassing verdwijnt. Alternatief: elke
+  bewerking blijft bewaard.
+- **Strenger bij dubbelzinnigheid.** Identieke dubbele regels (twee klanten met
+  hetzelfde volume), dubbele maandkolommen, cellen zonder getal en tekst als
+  `1.234` blokkeren een nieuwe upload in plaats van een waarschuwing te geven.
+  De echte bestanden van september 2026 hebben geen van deze gevallen.
+- **Duurzame commit en herstel na een crash** bij *Toepassen*, en een
+  bewerking die een gewijzigde forecast overschrijft melden (planbewerkingen
+  zijn absolute waarden).

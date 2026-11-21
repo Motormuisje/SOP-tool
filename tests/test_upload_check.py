@@ -2085,7 +2085,13 @@ def test_a_component_that_looks_entered_in_kg_waits_for_a_decision_in_the_check(
     assert check['uom']['open'][0]['proposed_factor'] == 0.001
     assert check['extracts']['bom']['reading']['rows'][1]['uom'] == 'suspect'
     assert 'uom' not in check['extracts']['bom']['reading']['rows'][0]      # the bulk is not doubted
-    assert check['accepted'] is True        # a decision to take, not a refusal
+    # The page waits for the decision before OK, and so does the server: an
+    # approval without the page (a script, an old page) cannot pass it by
+    # (docs/wizard-aanpassingen.md, review of 2026-11-21).
+    assert check['accepted'] is False
+    assert check['refusals'] == ['Beslis eerst over de eenheid van 1 component(en) in de BOM: M2.']
+    response = post(app, files={'bom': bom}, approved=check['digest'])
+    assert response.status_code == 400 and app.sessions == {}
 
 
 def test_a_dismissed_suspect_is_no_longer_open(app, monkeypatch):

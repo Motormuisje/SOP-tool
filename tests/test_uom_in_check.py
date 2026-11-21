@@ -121,3 +121,16 @@ def test_UE07_the_check_shows_who_decided_what_for_the_components_of_this_bom():
                               'WATER': {'by': 'B. Planner'}}
     payload = upload_check.uom_payload(state)
     assert payload['dismissed'] == state['dismissed'] and payload['notes'] == state['notes']
+
+
+def test_UE05_a_recipe_whose_rows_all_carry_a_mass_unit_is_judged_too():
+    """Two tonnes of input per tonne of output, every row in TO: no component is
+    suspect, but the recipe is implausible and the planner must see it."""
+    bom = [item('MIX', 'A', 1.2), item('MIX', 'B', 0.8)]
+    for row in bom:
+        row.component_uom = 'TO'
+
+    suspects, warnings = analyze_bom(bom)
+
+    assert suspects == []
+    assert [(w.parent_material, w.total_ratio) for w in warnings] == [('MIX', pytest.approx(2.0))]
