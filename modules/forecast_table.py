@@ -641,7 +641,7 @@ def _unlabelled_findings(scan: _Scan, period_columns: List[Tuple[int, str]], mat
     """
     period_cols = {c for c, _k in period_columns}
     last_material_row = scan.rows[-1].excel_row
-    totals, orphans, doubtful = 0, [], []
+    totals, orphans = 0, []
     warnings = []
     for excel_row, raw_row in scan.unlabelled:
         texts = [text for text in (_text(v) for c, v in enumerate(raw_row) if c not in period_cols)

@@ -5,6 +5,7 @@ from typing import Callable
 from flask import Blueprint, jsonify, request
 
 from modules.models import LineType
+from ui.locks import serialized_with_rebuilds
 from ui.scoping import (
     group_material_set,
     material_l07_hours_by_machine,
@@ -384,6 +385,7 @@ def create_machines_blueprint(
         return jsonify(payload)
 
     @bp.route('/api/machines/update', methods=['POST'])
+    @serialized_with_rebuilds
     def update_machine_param():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -450,6 +452,7 @@ def create_machines_blueprint(
         })
 
     @bp.route('/api/machines/undo', methods=['POST'])
+    @serialized_with_rebuilds
     def undo_machine_param():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -494,6 +497,7 @@ def create_machines_blueprint(
         })
 
     @bp.route('/api/machines/reset', methods=['POST'])
+    @serialized_with_rebuilds
     def reset_machine_params():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -521,6 +525,7 @@ def create_machines_blueprint(
         return jsonify({'success': True, 'undo_depth': 0, 'redo_depth': 0, **planning_value_payload(current_engine)})
 
     @bp.route('/api/machines/redo', methods=['POST'])
+    @serialized_with_rebuilds
     def redo_machine_param():
         sess, current_engine = get_active()
         if current_engine is None:
