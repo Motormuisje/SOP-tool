@@ -1765,7 +1765,12 @@ def test_a_unit_in_doubt_is_decided_in_the_check_before_ok(browser_page):
 
     expect(page.locator("#uploadCheckDecisions")).to_have_count(0)
     expect(page.locator("#uploadCheckOk")).to_be_enabled()
-    assert decided == [{"decisions": [{"component": "M-0099", "action": "convert", "factor": 0.001}]}]
+    # The decision carries the unit's label and who decided when (docs/wizard-aanpassingen.md).
+    [sent] = decided
+    [decision] = sent["decisions"]
+    assert {key: decision[key] for key in ("component", "action", "factor", "label")} == {
+        "component": "M-0099", "action": "convert", "factor": 0.001, "label": "kg naar ton"}
+    assert decision["by"] and decision["at"]
     assert len(upload.sent) == 2 and upload.sent[1]["preview"] == "1"       # checked again
 
     page.locator("#uploadCheckCancel").click()
@@ -1786,7 +1791,10 @@ def test_a_unit_found_right_is_dismissed_from_the_check(browser_page):
     page.locator("#uploadCheckDecisions button[data-action='dismiss']").click()
 
     expect(page.locator("#uploadCheckOk")).to_be_enabled()
-    assert decided == [{"decisions": [{"component": "M-0099", "action": "dismiss"}]}]
+    [sent] = decided
+    [decision] = sent["decisions"]
+    assert (decision["component"], decision["action"]) == ("M-0099", "dismiss")
+    assert decision["by"] and decision["at"]        # who decided, and when
 
 
 def test_a_decision_that_could_not_be_kept_says_so_and_checks_nothing_again(browser_page):

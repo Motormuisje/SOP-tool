@@ -375,7 +375,7 @@ def test_the_check_shows_the_adjustments_and_reads_with_them(app):
     with open(app.extracts['forecast'], 'rb') as handle:
         assert adjustments['file_sha256'] == hashlib.sha256(handle.read()).hexdigest()
     assert adjustments['sheet'] == 'Blad1'
-    assert adjustments['items'] == [dict(CORRECTION, text='cel D2: 1000')]
+    assert adjustments['items'] == [dict(CORRECTION, text='cel D2: 1.000')]
     month = {m['period']: m['total_file'] for m in check['forecast']['months']}
     assert month['2026-01'] == 1000.0
     assert check['digest'] != plain['digest']
@@ -429,7 +429,7 @@ def test_adjustments_of_another_forecast_file_are_refused_in_the_check(app):
 
     assert check['accepted'] is False
     assert 'horen bij een ander forecastbestand' in check['refusals'][0]
-    assert check['forecast_adjustments']['items'] == [dict(CORRECTION, text='cel D2: 1000')]
+    assert check['forecast_adjustments']['items'] == [dict(CORRECTION, text='cel D2: 1.000')]
 
 
 def test_an_adjustment_that_does_not_fit_is_a_refusal_with_the_sheets_to_look_at(app):
@@ -455,3 +455,94 @@ def test_an_upload_without_adjustments_stores_none(app):
 
     assert ADJUSTMENTS_KEY not in app.sessions[body['session_id']]['extract_files']
     assert preview(app)['forecast_adjustments'] is None
+
+
+# ---------------------------------------------------------------------------
+# Findings of the design review of 2026-11-21
+# ---------------------------------------------------------------------------
+
+SECOND_TABLE = [
+    ['Product Number Name', '2025/M11', '2025/M12', '2026/M01'],
+    ['M1 - Parent', 10.0, 20.0, 30.0],
+    ['Product Number Name', '2026/M02', '2026/M03', '2026/M04'],
+    [None, 40.0, 50.0, 60.0],
+]
+
+
+def test_P1_a_row_named_under_the_header_of_another_table_still_blocks():
+    """Read with the months of the first header, 40/50/60 would land in
+    November-January. Naming the row's material must not hide that."""
+    table = read(SECOND_TABLE, adjust({'kind': 'read_row', 'row': 4, 'code': 'M2'}))
+
+    assert any('opnieuw een rij met maandkoppen' in b.problem for b in table.blocking)
+
+
+def test_P1_ignoring_the_header_of_the_second_table_does_not_merge_it_into_the_first():
+    table = read(SECOND_TABLE, adjust({'kind': 'ignore_row', 'row': 3},
+                                      {'kind': 'read_row', 'row': 4, 'code': 'M2'}))
+
+    assert any('opnieuw een rij met maandkoppen' in b.problem for b in table.blocking)
+
+
+def test_P2_confirming_the_header_an_anchor_marks_keeps_its_left_boundary():
+    rows = [[None, None, '@'],
+            ['2026/M01', None, 'Product Number Name', '2026/M02', '2026/M03'],
+            [900.0, None, 'M1 - Parent', 1.0, 2.0]]
+    assert read(rows).periods == ['2026-02', '2026-03']
+
+    table = read(rows, adjust({'kind': 'header_row', 'row': 2}))
+
+    assert table.periods == ['2026-02', '2026-03'] and '2026-01' not in values(table)['M1']
+
+
+def test_P3_a_cell_in_a_column_that_a_later_column_of_the_same_month_overrides_is_refused():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M02'],
+            ['M1 - Parent', 1.0, 10.0, 20.0]]
+
+    with pytest.raises(ForecastLayoutError, match='telt niet mee: 2026-02 staat in kolom D'):
+        read(rows, adjust({'kind': 'cell', 'row': 2, 'col': 2, 'value': 99.0, 'reason': 'x'}))
+    assert values(read(rows, adjust(
+        {'kind': 'cell', 'row': 2, 'col': 3, 'value': 99.0, 'reason': 'x'})))['M1']['2026-02'] == 99.0
+
+
+@pytest.mark.parametrize('items, message', [
+    ([{'kind': 'last_row', 'row': 999}], 'heeft 2 rijen'),
+    ([{'kind': 'combine', 'code': 'M1'}], 'staat alleen in rij 2'),
+    ([{'kind': 'combine', 'code': 'M9'}], 'staat niet in de tabel'),
+    ([{'kind': 'column_month', 'col': 40, 'month': '2026-04'}], 'kolom AO is als maand 2026-04 gekozen, maar is leeg'),
+    ([{'kind': 'material_column', 'col': 30}], 'als materiaalkolom gekozen, maar is leeg'),
+])
+def test_P4_an_instruction_that_changes_nothing_is_refused(items, message):
+    with pytest.raises(ForecastLayoutError, match=message):
+        read(TABLE, adjust(*items))
+
+
+def test_a_material_named_for_an_empty_row_is_refused_not_dropped():
+    rows = TABLE + [[], ['M3 - Third', 1.0, 1.0, 1.0, 1.0, 1.0]]
+
+    with pytest.raises(ForecastLayoutError, match='rij 3 is als materiaal M7 aangewezen, maar de rij is leeg'):
+        read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
+
+
+@pytest.mark.parametrize('item, message', [
+    ({'kind': 'column_month', 'col': 3}, 'de maand ontbreekt'),
+    ({'kind': 'cell', 'row': 2, 'col': 1, 'reason': 'x'}, 'de waarde ontbreekt'),
+])
+def test_an_omitted_answer_is_not_read_as_empty(item, message):
+    with pytest.raises(AdjustmentError, match=message):
+        adjust(item)
+
+
+def test_items_that_are_no_list_are_refused_also_when_empty_looking():
+    for items in (0, '', False):
+        with pytest.raises(AdjustmentError, match='geen lijst'):
+            parse({'version': 1, 'items': items})
+
+
+def test_the_reading_rules_are_part_of_the_digest(app, monkeypatch):
+    import ui.upload_check as upload_check_module
+
+    before = preview(app)['digest']
+    monkeypatch.setattr(upload_check_module, 'READER_VERSION', 999)
+
+    assert preview(app)['digest'] != before

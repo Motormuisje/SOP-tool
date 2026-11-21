@@ -28,7 +28,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from modules.data_loader import FORECAST_SHEET_KEY
 from modules.forecast_adjustments import ADJUSTMENTS_KEY
 from modules.forecast_engine import ForecastEngine, uncovered_warning
-from modules.forecast_table import CellError, label_name
+from modules.forecast_table import READER_VERSION, CellError, label_name
 
 # Materials that are not planned are listed up to this many; the rest is
 # reported as a count and a volume, never dropped without a word.
@@ -607,6 +607,7 @@ def _fingerprint(check: dict) -> dict:
     master = check.get('master') or {}
     uom = check.get('uom') or {}
     return {
+        'reader': READER_VERSION,
         'accepted': check['accepted'],
         'refusals': check['refusals'],
         'files': [[item['role'], item['filename'], item['sha256']] for item in check['files']],

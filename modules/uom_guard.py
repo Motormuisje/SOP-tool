@@ -250,15 +250,24 @@ def analyze_bom(
     plus coproduct quantities. All thresholds scale with that output.
     """
     recipes, trusted, outputs = _bucket_recipes(bom, piece_components)
+    parent_names = {_recipe_key(item): item.parent_name for item in bom}
     suspects: Dict[str, UomSuspect] = {}
     warnings: List[RecipeWarning] = []
     flagged_in: Dict[str, set] = {}
 
-    for key, items in recipes.items():
+    for key in list(recipes) + [k for k in trusted if k not in recipes]:
+        items = recipes.get(key, [])
         parent, pv = key[1], key[2]
         output = 1.0 + outputs.get(key, 0.0)
         total = trusted.get(key, 0.0) + sum(i.quantity_per for i in items)
         if total <= suspect_total * output:
+            continue
+        if not items:
+            # Every row carries a mass unit, so no component is suspect; the
+            # recipe is implausible all the same and the planner must see it.
+            warnings.append(RecipeWarning(parent_material=parent, parent_name=parent_names.get(key, ''),
+                                          production_version=pv, total_ratio=total,
+                                          residual_ratio=total))
             continue
 
         if total <= flag_total * output:

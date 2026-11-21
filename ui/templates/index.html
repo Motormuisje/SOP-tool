@@ -526,6 +526,22 @@
         .uc-grid thead th.uc-c-used { color: #cbd5e1; }
         .uc-decision { margin-top: 6px; font-size: 13px; color: #e2e8f0; }
         .uc-add { display: inline-block; margin: 2px 12px 2px 0; }
+        /* Adjusting the reading in the check (docs/wizard-aanpassingen.md). */
+        .uc-adjust { margin-top: 6px; }
+        .uc-grid td.uc-m-adjusted { box-shadow: inset 0 0 0 2px rgba(168, 85, 247, 0.9); color: #e9d5ff; }
+        .uc-grid th.uc-c-adjusted { text-decoration: underline dotted #c084fc; }
+        .uc-grid tr.uc-r-adjusted td.uc-g-role { color: #d8b4fe; }
+        .uc-grid.uc-editable td, .uc-grid.uc-editable th { cursor: pointer; }
+        .uc-k-adjusted { box-shadow: inset 0 0 0 2px rgba(168, 85, 247, 0.9); }
+        .uc-menu { position: fixed; z-index: 9300; background: #0f172a; border: 1px solid rgba(168, 85, 247, 0.55);
+            border-radius: 8px; padding: 8px 10px; min-width: 260px; max-width: 420px; font-size: 12px; color: #e2e8f0;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
+        .uc-menu-title { font-weight: 700; color: #e9d5ff; margin-bottom: 4px; }
+        .uc-menu-item { display: block; width: 100%; text-align: left; padding: 3px 6px; border-radius: 5px;
+            background: transparent; border: none; color: #e2e8f0; cursor: pointer; font-size: 12px; }
+        .uc-menu-item:hover { background: #334155; }
+        .uc-menu-form { margin: 5px 0; }
+        .uc-menu-form label { color: #94a3b8; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(99,102,241,0.25);
@@ -892,6 +908,7 @@
     <div id="fileBanner" class="hidden bg-blue-900/50 border-b border-blue-700 py-2 px-4 flex items-center flex-wrap gap-x-4 gap-y-1">
         <span class="text-blue-300"><strong id="fileName">-</strong></span>
         <span class="text-blue-400 text-sm" id="fileStats">-</span>
+        <button type="button" id="openCheckBtn" onclick="openInstanceCheck()" class="px-2 py-0.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-200" title="De controle van deze instantie opnieuw bekijken, en de lezing aanpassen">Controle openen</button>
         <span id="autosave-badge" class="ml-auto text-xs text-slate-500 hidden">&#10003; Auto-saved <span id="autosave-time"></span></span>
     </div>
     <div id="uploadErrorBanner" class="hidden bg-red-900/70 border-b border-red-600 py-3 px-4">
@@ -1876,7 +1893,7 @@
                 <h3 id="uploadCheckTitle" class="font-semibold text-base">Controle van de upload</h3>
                 <button type="button" id="uploadCheckCancel" onclick="cancelUploadCheck()" class="px-3 py-1 text-sm bg-slate-600 hover:bg-slate-700 text-white rounded" title="Sluiten zonder iets op te slaan (Esc)">&#10005; Annuleren</button>
             </div>
-            <div class="text-xs text-slate-500 mb-3">Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.</div>
+            <div id="uploadCheckSubtitle" class="text-xs text-slate-500 mb-3">Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.</div>
             <div id="uploadCheckBody" class="overflow-auto" style="flex:1"></div>
             <div class="flex items-center justify-between mt-3" style="gap:12px">
                 <div id="uploadCheckHint" class="text-xs text-slate-500"></div>
@@ -3097,6 +3114,7 @@ function _renderUomPlanBanner(uomSuspects) {
     const names = [...uomSuspects.values()].map(s => s.component_material).join(', ');
     banner.innerHTML = `&#9878; <b>${uomSuspects.size} component(en) met eenheidsverdenking</b> (kg vs ton): ${escapeHtml(names)}. `
         + `De rijen zijn amber gemarkeerd; beoordeel het voorstel onder de regel '03. Total demand'. `
+        + `<button onclick="openInstanceCheck()" class="ml-2 px-2 py-0.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-200" title="Eenheden beslis je in de controle van de instantie">Controle openen</button>`
         + `<button onclick="openUomGuardModalFromServer()" class="ml-2 px-2 py-0.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-200">Overzicht &amp; beheer</button>`;
     banner.style.display = '';
 }
@@ -9979,7 +9997,11 @@ document.addEventListener('keydown', function(e) {
     const uploadCheckShown = !!uploadCheckModal && uploadCheckModal.style.display === 'flex';
     if (uploadCheckShown || uploadCheck.busy) {
         if (uploadCheckShown && e.key === 'Tab') uploadCheckKeepFocus(e);
-        else if (uploadCheckShown && e.key === 'Escape') { e.preventDefault(); cancelUploadCheck(); }
+        else if (uploadCheckShown && e.key === 'Escape') {
+            e.preventDefault();
+            if (document.getElementById('ucMenu')) _ucCloseMenu();
+            else cancelUploadCheck();
+        }
         return;
     }
     if (e.key === 'Escape') {
@@ -12711,6 +12733,9 @@ const uploadCheck = {
     sheetLoading: {},    // an extract whose cells are on their way
     showSkipped: false,  // rows an extract loader skipped are shown too
     decided: false,      // a decision on units or master data was taken (kept, whatever happens next)
+    mode: 'upload',      // 'upload': before an instance exists; 'review': the check of an instance that exists
+    review: null,        // review mode: {session_id, name, calculated, state, stored}
+    adjustments: null,   // the planner's answers about the forecast file: {version, sheet, file_sha256, items}
     // How long the page waits for an answer before it stops waiting. Far more
     // than a healthy server needs; a silent one must not hold the pop-up.
     uploadDeadlineMs: 10 * 60 * 1000,   // reading four workbooks
@@ -12765,6 +12790,9 @@ function _uploadCheckForm(input, extra) {
     if (input.monthsActuals !== '') formData.append('months_actuals', input.monthsActuals);
     if (input.monthsForecast !== '') formData.append('months_forecast', input.monthsForecast);
     if (input.sheet) formData.append('forecast_sheet', input.sheet);
+    if (uploadCheck.adjustments && (uploadCheck.adjustments.items || []).length) {
+        formData.append('forecast_adjustments', JSON.stringify(uploadCheck.adjustments));
+    }
     Object.entries(extra || {}).forEach(([key, value]) => formData.append(key, value));
     return formData;
 }
@@ -12791,7 +12819,8 @@ async function startUploadCheck(input, onAccepted) {
     Object.assign(uploadCheck, { open: false, input, onAccepted, check: null, busy: true,
                                  acknowledged: false, unsettled: '', error: '', viewSheet: '',
                                  viewFile: 'forecast', decided: false, sheetCache: {}, sheetLoading: {},
-                                 showSkipped: false });
+                                 showSkipped: false, mode: 'upload', review: null, adjustments: null });
+    _ucDialogTexts();
     const generation = uploadCheck.generation;
     setBusy(true, 'Bestanden controleren...');
     status('Bestanden controleren...');
@@ -12822,6 +12851,7 @@ async function startUploadCheck(input, onAccepted) {
         throw new Error('onverwacht antwoord op de controle van de upload');
     }
     uploadCheck.check = result.data.preview;
+    _ucTakeAdjustments(uploadCheck.check);
     uploadCheck.open = true;
     document.getElementById('uploadCheckModal').style.display = 'flex';
     renderUploadCheck();
@@ -12858,7 +12888,7 @@ async function _recheckUpload() {
         renderUploadCheck();
         setBusy(true, 'Bestanden controleren...');
         try {
-            result = await _uploadCheckSend({ preview: '1' });
+            result = uploadCheck.mode === 'review' ? await _ucReviewSend() : await _uploadCheckSend({ preview: '1' });
         } finally {
             setBusy(false);
         }
@@ -12870,8 +12900,10 @@ async function _recheckUpload() {
     // Answered for a pop-up that is closed, or for inputs that changed again.
     if (generation !== uploadCheck.generation || revision !== uploadCheck.revision) return;
     uploadCheck.busy = false;
-    if (result.ok && result.data && result.data.preview) uploadCheck.check = result.data.preview;
-    else uploadCheck.error = result.ok ? 'Onverwacht antwoord van de server op de controle.' : result.error;
+    if (result.ok && result.data && result.data.preview) {
+        uploadCheck.check = result.data.preview;
+        _ucTakeAdjustments(uploadCheck.check);
+    } else uploadCheck.error = result.ok ? 'Onverwacht antwoord van de server op de controle.' : result.error;
     renderUploadCheck();
     status(uploadCheck.check ? 'Controleer de upload' : 'Controle mislukt');
 }
@@ -12881,6 +12913,12 @@ async function _recheckUpload() {
 // ask the server first, and are the two ways on.
 function _uploadCheckFrozen() {
     return uploadCheck.unsettled ? ' disabled' : '';
+}
+
+// The planning month and the sheet of an instance stand still in its check:
+// the month changes with Calculate, the sheet with a new upload.
+function _ucInputsLocked() {
+    return uploadCheck.unsettled || uploadCheck.mode === 'review' ? ' disabled' : '';
 }
 
 function uploadCheckMonthChanged(value) {
@@ -12906,13 +12944,20 @@ function uploadCheckAcknowledge(checked) {
 
 function _uploadCheckBlocker() {
     const check = uploadCheck.check;
+    if (uploadCheck.mode === 'review') {
+        if (uploadCheck.busy) return 'Bezig...';
+        if (!check) return 'Er is geen controle.';
+        if (!_ucReviewChanged()) return 'Niets gewijzigd. Pas de lezing aan op het blad, of sluit.';
+        if (!check.accepted) return 'Zo kan het niet worden toegepast: zie de melding bovenaan.';
+        return '';
+    }
     if (uploadCheck.busy) return 'Bezig...';
     if (!check) return 'Er is geen controle om goed te keuren.';
-    if (!check.accepted) return 'Deze upload kan niet worden opgeslagen: zie de melding bovenaan.';
     const openUnits = (check.uom && check.uom.open) || [];
     if (openUnits.length) {
         return `Beslis eerst over de eenheid van ${_ucCount(openUnits.length, 'component', 'componenten')} (bovenaan).`;
     }
+    if (!check.accepted) return 'Deze upload kan niet worden opgeslagen: zie de melding bovenaan.';
     const uncovered = (check.planning && check.planning.uncovered) || [];
     if (uncovered.length && !uploadCheck.acknowledged) {
         return 'Vink eerst aan dat de maanden zonder forecast bekend zijn.';
@@ -12921,6 +12966,7 @@ function _uploadCheckBlocker() {
 }
 
 function closeUploadCheck() {
+    _ucCloseMenu();
     uploadCheck.generation += 1;
     uploadCheck.open = false;
     uploadCheck.check = null;
@@ -12938,6 +12984,7 @@ function _uploadCheckCancelled() {
 // Not while a request is under way: closing during the commit would look like
 // a cancellation of something the server may be storing at that moment.
 async function cancelUploadCheck() {
+    if (uploadCheck.mode === 'review') return _ucCloseReview();
     if (!uploadCheck.open || uploadCheck.busy) return;
     if (!uploadCheck.unsettled) {
         closeUploadCheck();
@@ -13174,6 +13221,7 @@ async function _uploadCheckCommit(check) {
 }
 
 async function confirmUploadCheck() {
+    if (uploadCheck.mode === 'review') return _ucApplyReview();
     if (!uploadCheck.open || _uploadCheckBlocker()) return;
     const generation = uploadCheck.generation;
     uploadCheck.busy = true;
@@ -13241,7 +13289,7 @@ function _ucSheetChoice(check) {
     const lead = listed ? 'Meer dan één blad bevat een forecasttabel. Gelezen blad:'
         : 'Kies het blad met de forecast:';
     return `<div class="uc-note" style="margin-top:6px">${lead} `
-        + `<select id="uploadCheckSheet" class="uc-input" onchange="uploadCheckSheetChanged(this.value)"${_uploadCheckFrozen()}>${options}</select></div>`;
+        + `<select id="uploadCheckSheet" class="uc-input" onchange="uploadCheckSheetChanged(this.value)"${_ucInputsLocked()}>${options}</select></div>`;
 }
 
 function _ucPlanSection(check) {
@@ -13259,7 +13307,7 @@ function _ucPlanSection(check) {
         + (periods.length ? ` en loopt t/m ${escapeHtml(_ucMonthName(periods[periods.length - 1]))} (${_ucCount(periods.length, 'maand', 'maanden')}).` : '.')
         + '</div>';
     html += `<div class="uc-note" style="margin-top:6px">Planningsmaand: `
-        + `<input type="month" id="uploadCheckMonth" class="uc-input" value="${escapeHtml(planning.planning_month)}" onchange="uploadCheckMonthChanged(this.value)"${_uploadCheckFrozen()}> `
+        + `<input type="month" id="uploadCheckMonth" class="uc-input" value="${escapeHtml(planning.planning_month)}" onchange="uploadCheckMonthChanged(this.value)"${_ucInputsLocked()}> `
         + `<span id="uploadCheckMonthOrigin">${escapeHtml(origin)}</span></div>`;
     if (planning.requested && planning.master_planning_month !== planning.planning_month) {
         html += `<div class="uc-note">De masterdata stelt ${escapeHtml(_ucMonthName(planning.master_planning_month))} voor.</div>`;
@@ -13365,8 +13413,10 @@ const _UC_ROW_ROLES = {
     header_repeat: ['kopregel herhaald', 'uc-r-skip'],
     other_header: ['andere tabel', 'uc-r-orphan'],
     no_material: ['niet gelezen', 'uc-r-skip'],
+    ignored: ['telt niet mee', 'uc-r-skip uc-r-adjusted'],
 };
-const _UC_MARK_CLASS = { unreadable: 'uc-m-bad', uncached: 'uc-m-bad', negative: 'uc-m-negative' };
+const _UC_MARK_CLASS = { unreadable: 'uc-m-bad', uncached: 'uc-m-bad', negative: 'uc-m-negative',
+                         adjusted: 'uc-m-adjusted' };
 
 // The reading and a grid, indexed for drawing and for describing a cell. Kept
 // on the objects themselves, not enumerable: a check is never sent back.
@@ -13496,14 +13546,21 @@ function _ucGridHtml(check, grid) {
         else if (!index.columns.has(col)) classes.push('uc-c-unread');
         else classes.push((index.columns.get(col).plan || []).length ? 'uc-c-plan' : 'uc-c-month');
     }
-    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}"><thead><tr><th class="uc-g-rownum"></th>`;
+    // The planner's answers on this sheet: shown over the file, never in it.
+    const adjusted = _ucAdjustedOn(check, grid);
+    const editable = !_uploadCheckFrozen() ? ' uc-editable' : '';
+    let html = `<table class="uc-grid${editable}" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}" onclick="uploadCheckGridClick(event)"><thead><tr><th class="uc-g-rownum"></th>`;
     if (reading) html += '<th class="uc-g-role">gelezen als</th>';
-    for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    for (let col = 0; col < lastCol; col++) {
+        const mine = adjusted.columns.has(col) ? ' uc-c-adjusted' : '';
+        html += `<th class="${classes[col]}${mine}" data-c="${col}">${_ucColumnName(col)}</th>`;
+    }
     html += '</tr>';
     if (reading) {
         html += '<tr class="uc-g-meaning"><th class="uc-g-rownum"></th><th class="uc-g-role"></th>';
         for (let col = 0; col < lastCol; col++) {
-            html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnMeaning(reading, index, col)}</th>`;
+            const mine = adjusted.columns.has(col) ? ' uc-c-adjusted' : '';
+            html += `<th class="${classes[col]}${mine}" data-c="${col}">${_ucColumnMeaning(reading, index, col)}</th>`;
         }
         html += '</tr>';
     }
@@ -13515,6 +13572,10 @@ function _ucGridHtml(check, grid) {
         if (!entry && reading && row < reading.header_row) rowClass = 'uc-r-above';
         if (hiddenRows.has(row)) rowClass += ' uc-r-hidden';
         const line = cells.get(row);
+        if (adjusted.rows.has(row)) {
+            rowClass += ' uc-r-adjusted';
+            label = adjusted.rows.get(row) || label;
+        }
         html += `<tr data-r="${row}" class="${rowClass}"><td class="uc-g-rownum">${row}</td>`;
         if (reading) html += `<td class="uc-g-role">${escapeHtml(label)}</td>`;
         for (let col = 0; col < lastCol; col++) {
@@ -13524,7 +13585,14 @@ function _ucGridHtml(check, grid) {
             if (mark) cls += ` ${mark}`;
             if (cell && cell[1] === 's') cls += ' uc-txt';
             if (cell && cell[1] === 'e') cls += ' uc-v-error';
-            html += `<td class="${cls}" data-c="${col}">${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : ''}</td>`;
+            let text = cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : '';
+            const own = adjusted.cells.get(`${row}:${col}`);
+            if (own) {
+                if (!mark) cls += ' uc-m-adjusted';
+                const value = own.value === null || own.value === undefined ? 'leeg' : _ucCellText(own.value, 'n');
+                text = (text ? `${text} &rarr; ` : '') + escapeHtml(value);
+            }
+            html += `<td class="${cls}" data-c="${col}">${text}</td>`;
         }
         html += '</tr>';
     }
@@ -13582,6 +13650,11 @@ function _ucDescribeCell(check, grid, row, col, inFooter) {
             } else {
                 parts.push(`Kolom ${name}: ${_ucMonthName(column.period)}${_ucPlanPhrase(column)}`);
                 const mark = index.marks.get(`${row}:${col}`);
+                const own = _ucAdjFor(`cell:${row}:${col}`);
+                if (own) {
+                    parts.push(`Aangepast${own.by ? ' door ' + own.by : ''}: ${own.value === null ? 'leeg' : _ucCellText(own.value, 'n')}`
+                        + `${own.reason ? ' (' + own.reason + ')' : ''}.`);
+                }
                 if (mark === 'unreadable') parts.push('Geen getal: als leeg gelezen.');
                 if (mark === 'uncached') parts.push('Formule zonder opgeslagen uitkomst: als leeg gelezen.');
                 if (mark === 'negative') parts.push('Negatief: zo ingelezen.');
@@ -13595,6 +13668,7 @@ function _ucDescribeCell(check, grid, row, col, inFooter) {
         orphan: 'Volumes zonder materiaalnummer: niet gelezen.',
         header_repeat: 'De kopregel nog eens: overgeslagen.',
         other_header: 'De kopregel van een andere tabel.',
+        ignored: 'Telt niet mee: zo aangepast in de controle.',
     }[entry.role] || 'Geen materiaal en geen volumes: niet gelezen.');
     return parts.join(' ');
 }
@@ -13626,7 +13700,8 @@ function _ucLegendHtml(reading) {
         + '<span class="uc-chip uc-k-skip">overgeslagen of niet gelezen</span>'
         + '<span class="uc-chip uc-k-header">kopregel</span>'
         + '<span class="uc-chip uc-k-plan">&#9656; kolom die het plan leest</span>'
-        + '<span class="uc-chip uc-k-bad">cel zonder getal</span></div>';
+        + '<span class="uc-chip uc-k-bad">cel zonder getal</span>'
+        + '<span class="uc-chip uc-k-adjusted">aangepast in de controle</span></div>';
 }
 
 // The sheets as tabs, as in Excel. A sheet that holds a table but was not read
@@ -13644,7 +13719,7 @@ function _ucTabsHtml(check, shown) {
     const option = shown ? (check.sheets || []).find(sheet => sheet.name === shown.name) : null;
     if (option && option.table && !(reading && reading.sheet === shown.name)) {
         html += `<button type="button" class="uc-tab-read" id="uploadCheckReadSheet" data-sheet="${escapeHtml(shown.name)}" `
-            + `onclick="uploadCheckSheetChanged(this.dataset.sheet)"${_uploadCheckFrozen()}>Lees dit blad als forecast</button>`;
+            + `onclick="uploadCheckSheetChanged(this.dataset.sheet)"${_ucInputsLocked()}>Lees dit blad als forecast</button>`;
     }
     return html + '</div>';
 }
@@ -13841,7 +13916,8 @@ function _ucExtractGridHtml(file, view, grid) {
         const column = columns ? columns.get(col) : null;
         classes.push(!reading ? '' : (column && column.used ? 'uc-c-used' : 'uc-c-unread'));
     }
-    let html = `<table class="uc-grid" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}" data-file="${file}"><thead><tr><th class="uc-g-rownum"></th>`;
+    const clickable = file === 'bom' && !_uploadCheckFrozen() ? ' uc-editable' : '';
+    let html = `<table class="uc-grid${clickable}" id="uploadCheckGrid" data-sheet="${escapeHtml(grid.name)}" data-file="${file}" onclick="uploadCheckExtractClick(event)"><thead><tr><th class="uc-g-rownum"></th>`;
     if (reading) html += '<th class="uc-g-role">gelezen als</th>';
     for (let col = 0; col < lastCol; col++) html += `<th class="${classes[col]}" data-c="${col}">${_ucColumnName(col)}</th>`;
     html += '</tr>';
@@ -13998,13 +14074,20 @@ async function _ucLoadSheet(file) {
     uploadCheck.sheetLoading[file] = true;
     let entry;
     try {
-        if (!sent) throw new Error('het bestand is niet meer beschikbaar');
+        const review = uploadCheck.mode === 'review' && uploadCheck.review;
+        if (!sent && !review) throw new Error('het bestand is niet meer beschikbaar');
         const form = new FormData();
-        form.append('file', sent);
+        if (review) {
+            form.append('session_id', review.session_id);
+            form.append('role', file);
+        } else {
+            form.append('file', sent);
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), uploadCheck.uploadDeadlineMs);
         try {
-            const res = await fetch('/api/upload/sheet', { method: 'POST', body: form, signal: controller.signal });
+            const res = await fetch(review ? '/api/upload/review/sheet' : '/api/upload/sheet',
+                                    { method: 'POST', body: form, signal: controller.signal });
             const body = await res.json().catch(() => ({}));
             entry = res.ok && Array.isArray(body.grids) ? { grids: body.grids } : { error: body.error || ('HTTP ' + res.status) };
         } finally {
@@ -14047,19 +14130,29 @@ function _ucDecisionsHtml(check) {
     if (!open.length) return '';
     let html = '<div class="uc-section" id="uploadCheckDecisions"><div class="uc-title">Eerst beslissen: eenheden in de BOM</div>'
         + '<div class="uc-note">Deze componenten lijken in kg ingevoerd terwijl het recept in ton staat. Je keuze geldt voor '
-        + 'alle instanties en wordt meteen bewaard; daarna worden de bestanden opnieuw gecontroleerd.</div>';
+        + 'alle instanties en wordt meteen bewaard; daarna worden de bestanden opnieuw gecontroleerd. Staat een component '
+        + 'in een andere eenheid (een IBC van 1.200 kg, liters water), kies dan <i>Andere eenheid</i>.</div>';
     open.forEach(suspect => {
         const factor = suspect.proposed_factor || 0.001;
+        const others = suspect.other_recipes || [];
         html += `<div class="uc-decision" data-component="${escapeHtml(suspect.component_material)}">`
             + `<b>${escapeHtml(suspect.component_material)}</b> ${escapeHtml(suspect.component_name || '')}: `
             + `${_ucCount((suspect.recipes || []).length, 'recept', 'recepten')}, tot ${escapeHtml(_ucFactor(suspect.max_ratio))} `
             + `per eenheid van het recept; omgerekend (×${escapeHtml(_ucFactor(factor))}) `
             + `${escapeHtml(_ucFactor(Number(suspect.max_ratio) * factor))}. `
             + `<button type="button" class="uc-tab-read" data-action="convert" `
-            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'convert')"${_uploadCheckFrozen()}>Omrekenen</button> `
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'convert')"${_uploadCheckFrozen()}>Omrekenen (kg naar ton)</button> `
+            + `<button type="button" class="uc-tab-read" data-action="unit" `
+            + `onclick="uploadCheckUnitMenu(event, this.parentElement.dataset.component)"${_uploadCheckFrozen()}>Andere eenheid…</button> `
             + `<button type="button" class="uc-tab-read" data-action="dismiss" `
-            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'dismiss')"${_uploadCheckFrozen()}>Klopt zo</button>`
-            + '</div>';
+            + `onclick="uploadCheckUomDecide(this.parentElement.dataset.component, 'dismiss')"${_uploadCheckFrozen()}>Klopt zo</button>`;
+        if (others.length) {
+            const names = others.slice(0, 4).map(r => r.parent_material).join(', ') + (others.length > 4 ? ' …' : '');
+            html += `<div class="uc-note uc-other-recipes">Staat ook in ${_ucCount(others.length, 'recept', 'recepten')} waar de eenheid lijkt te `
+                + `kloppen (${escapeHtml(names)}). Een factor geldt voor alle recepten; klopt de eenheid maar in een deel ervan, `
+                + 'herstel dan de stuklijst in SAP.</div>';
+        }
+        html += '</div>';
     });
     return html + '</div>';
 }
@@ -14068,8 +14161,11 @@ async function uploadCheckUomDecide(component, action) {
     if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
     const suspect = ((uploadCheck.check.uom || {}).open || []).find(item => item.component_material === component);
     if (!suspect || (action !== 'convert' && action !== 'dismiss')) return;
-    const decision = { component, action };
-    if (action === 'convert') decision.factor = suspect.proposed_factor || 0.001;
+    const decision = { component, action, by: _commentUser(), at: _ucNowText() };
+    if (action === 'convert') {
+        decision.factor = suspect.proposed_factor || 0.001;
+        decision.label = 'kg naar ton';
+    }
     await _ucDecideThenRecheck('Beslissing bewaren...', '/api/uom/decisions', { decisions: [decision] });
 }
 
@@ -14162,6 +14258,7 @@ function _ucForecastSection(check) {
     }
     html += _ucSheetChoice(check);
     html += _ucPlanColumnsLine(check);
+    html += _ucAdjustmentsHtml(check);
     // The workbook itself, with the reading drawn over it.
     html += `<div id="uploadCheckSheetView">${_ucSheetViewHtml(check)}</div>`;
     if (forecast) html += _ucMonthTable(check) + _ucNotPlanned(forecast);
@@ -14214,6 +14311,608 @@ function _ucNotices(check) {
     return html + '</div>';
 }
 
+// ===== Adjusting the reading in the check (docs/wizard-aanpassingen.md) =====
+// The planner's answers about the forecast file: which row is the header,
+// which column names the materials, where the table ends, which month a
+// column holds, which rows count, what material a row is, which duplicate rows
+// are summed, and what a volume cell should hold. The file never changes: the
+// answers go with every check and are stored with the instance.
+
+function _ucAdjItems() {
+    return (uploadCheck.adjustments && uploadCheck.adjustments.items) || [];
+}
+
+// What an answer answers: a later answer to the same question replaces it
+// (the same rule as modules/forecast_adjustments.py).
+function _ucTargetOf(item) {
+    switch (item.kind) {
+        case 'header_row': case 'material_column': case 'last_row': return item.kind;
+        case 'column_month': return `column_month:${item.col}`;
+        case 'ignore_row': case 'read_row': return `row:${item.row}`;
+        case 'combine': return `combine:${item.code}`;
+        default: return `cell:${item.row}:${item.col}`;
+    }
+}
+
+function _ucAdjFor(target) {
+    return _ucAdjItems().find(item => _ucTargetOf(item) === target) || null;
+}
+
+function _ucForecastSha(check) {
+    const file = ((check && check.files) || []).find(item => item.role === 'forecast');
+    return file ? file.sha256 : null;
+}
+
+function _ucNowText() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function _ucCleanItem(item) {
+    const out = {};
+    Object.keys(item).forEach(key => { if (key !== 'text') out[key] = item[key]; });
+    return out;
+}
+
+// The check says which answers it read with, bound to the file: those are
+// what the next check and the commit send.
+function _ucTakeAdjustments(check) {
+    const echoed = check && check.forecast_adjustments;
+    if (echoed && (echoed.items || []).length) {
+        uploadCheck.adjustments = { version: 1, sheet: echoed.sheet, file_sha256: echoed.file_sha256,
+                                    items: echoed.items.map(_ucCleanItem) };
+    }
+}
+
+// What the answers do to the sheet on screen, for drawing it.
+function _ucAdjustedOn(check, grid) {
+    const out = { rows: new Map(), columns: new Set(), cells: new Map() };
+    const current = uploadCheck.adjustments;
+    if (!current || !grid || (current.sheet && current.sheet !== grid.name)) return out;
+    _ucAdjItems().forEach(item => {
+        if (item.kind === 'material_column' || item.kind === 'column_month') out.columns.add(item.col);
+        if (item.kind === 'read_row') out.rows.set(item.row, `gelezen als ${item.code}`);
+        if (item.kind === 'ignore_row') out.rows.set(item.row, 'telt niet mee');
+        if (item.kind === 'header_row') out.rows.set(item.row, 'kopregel (gekozen)');
+        if (item.kind === 'last_row') out.rows.set(item.row, 'laatste rij (gekozen)');
+        if (item.kind === 'cell') out.cells.set(`${item.row}:${item.col}`, item);
+    });
+    return out;
+}
+
+function _ucItemText(item) {
+    const col = item.col !== undefined && item.col !== null ? _ucColumnName(item.col) : '';
+    switch (item.kind) {
+        case 'header_row': return `kopregel in rij ${item.row}`;
+        case 'material_column': return `materiaalkolom ${col}`;
+        case 'last_row': return `tabel stopt na rij ${item.row}`;
+        case 'column_month': return `kolom ${col}: ${item.month || 'niet lezen'}`;
+        case 'ignore_row': return `rij ${item.row} telt niet mee`;
+        case 'read_row': return `rij ${item.row} gelezen als materiaal ${item.code}`;
+        case 'combine': return `materiaal ${item.code}: regels opgeteld`;
+        default: return `cel ${col}${item.row}: ${item.value === null ? 'leeg' : _ucCellText(item.value, 'n')}`;
+    }
+}
+
+// Replaces the answer to one question, or takes it away (`remove`), and checks again.
+function _ucAdjust(item, remove) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    const grid = _ucShownGrid(uploadCheck.check);
+    const sheet = grid ? grid.name : '';
+    let items = _ucAdjItems();
+    const current = uploadCheck.adjustments;
+    if (current && current.sheet && sheet && current.sheet !== sheet && items.length) {
+        if (!confirm(`De aanpassingen zijn gemaakt op blad '${current.sheet}'. Ze vervallen als je op blad '${sheet}' aanpast. Doorgaan?`)) return;
+        items = [];
+    }
+    const target = _ucTargetOf(item);
+    items = items.filter(other => _ucTargetOf(other) !== target);
+    if (!remove) items.push(Object.assign({}, item, { by: _commentUser(), at: _ucNowText() }));
+    _ucSetAdjustments(items, sheet || (current && current.sheet) || null);
+}
+
+function _ucSetAdjustments(items, sheet) {
+    uploadCheck.adjustments = items.length
+        ? { version: 1, sheet: sheet, file_sha256: _ucForecastSha(uploadCheck.check), items: items.map(_ucCleanItem) }
+        : null;
+    _ucCloseMenu();
+    _recheckUpload();
+}
+
+function uploadCheckUndoAdjustment(index) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    const items = _ucAdjItems().slice();
+    if (!(index >= 0 && index < items.length)) return;
+    items.splice(index, 1);
+    _ucSetAdjustments(items, uploadCheck.adjustments && uploadCheck.adjustments.sheet);
+}
+
+function uploadCheckUndoAllAdjustments() {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !_ucAdjItems().length) return;
+    if (!confirm('Alle aanpassingen van de forecast ongedaan maken?')) return;
+    _ucSetAdjustments([], null);
+}
+
+function _ucAdjustmentsHtml(check) {
+    const echoed = check.forecast_adjustments && check.forecast_adjustments.items;
+    const items = echoed || _ucAdjItems();
+    let html = '<div class="uc-adjust" id="uploadCheckAdjustments"><div class="uc-note">Klopt de lezing niet? Klik op een '
+        + '<b>rijnummer</b>, een <b>kolomletter</b> of een <b>volumecel</b> om ze aan te passen. Het bestand zelf verandert niet; '
+        + 'elke aanpassing wordt bewaard met je naam en het tijdstip.</div>';
+    if (items.length) {
+        html += `<div class="uc-title" style="margin-top:6px">Aanpassingen (${items.length})</div>`
+            + '<table class="uc-table" id="uploadCheckAdjustList"><tbody>';
+        items.forEach((item, i) => {
+            const who = [item.by, String(item.at || '').replace('T', ' ').slice(0, 16)].filter(Boolean).join(', ');
+            html += `<tr data-adjust="${i}"><td style="text-align:left;color:#e9d5ff">${escapeHtml(item.text || _ucItemText(item))}</td>`
+                + `<td style="text-align:left">${escapeHtml(item.reason || '')}</td><td style="text-align:left">${escapeHtml(who)}</td>`
+                + `<td><button type="button" class="uc-tab-read" onclick="uploadCheckUndoAdjustment(${i})"${_uploadCheckFrozen()}>Ongedaan</button></td></tr>`;
+        });
+        html += '</tbody></table>'
+            + `<button type="button" class="uc-tab-read" id="uploadCheckUndoAll" style="margin-left:0;margin-top:4px" `
+            + `onclick="uploadCheckUndoAllAdjustments()"${_uploadCheckFrozen()}>Alle aanpassingen ongedaan</button>`;
+    }
+    return html + '</div>';
+}
+
+// ----- the menu that opens on a click in the sheet -----
+let _ucMenuActions = [];
+
+function _ucAction(fn) {
+    _ucMenuActions.push(fn);
+    return `_ucMenuDo(${_ucMenuActions.length - 1})`;
+}
+
+function _ucMenuDo(index) {
+    const fn = _ucMenuActions[index];
+    if (fn) fn();
+}
+
+function _ucMenuButton(label, fn) {
+    return `<button type="button" class="uc-menu-item" onclick="${_ucAction(fn)}">${label}</button>`;
+}
+
+function _ucCloseMenu() {
+    const menu = document.getElementById('ucMenu');
+    if (menu) menu.remove();
+}
+
+function _ucOpenMenu(event, html) {
+    _ucCloseMenu();
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (!dialog) return;
+    const menu = document.createElement('div');
+    menu.id = 'ucMenu';
+    menu.className = 'uc-menu';
+    menu.innerHTML = html + `<div id="ucMenuError" class="uc-missing"></div>`
+        + `<button type="button" class="uc-menu-item" onclick="_ucCloseMenu()" style="color:#94a3b8">Sluiten (Esc)</button>`;
+    menu.addEventListener('click', e => e.stopPropagation());
+    menu.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT') {
+            e.preventDefault();
+            const go = menu.querySelector('[data-default]');
+            if (go) go.click();
+        }
+    });
+    dialog.appendChild(menu);
+    const x = (event && event.clientX) || 40;
+    const y = (event && event.clientY) || 40;
+    menu.style.left = Math.max(8, Math.min(x + 6, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y + 6, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+    const first = menu.querySelector('input, select');
+    if (first) first.focus();
+}
+
+function _ucMenuError(text) {
+    const box = document.getElementById('ucMenuError');
+    if (box) box.textContent = text;
+}
+
+function _ucInputValue(id) {
+    const el = document.getElementById(id);
+    return el ? String(el.value || '').trim() : '';
+}
+
+// A number as a planner types it: Dutch first ('1.234,5'), also '1234.5'.
+function _ucParseNumber(text) {
+    let t = String(text || '').trim().replace(/\s/g, '');
+    if (!t) return null;
+    if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^-?\d+,\d+$/.test(t)) t = t.replace(',', '.');
+    else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) t = t.replace(/,/g, '');
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return NaN;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : NaN;
+}
+
+function uploadCheckGridClick(event) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    if (_ucShownFile(uploadCheck.check) !== 'forecast') return;
+    const target = event.target && event.target.closest ? event.target.closest('td, th') : null;
+    if (!target || target.closest('tfoot')) return;
+    const check = uploadCheck.check;
+    const grid = _ucShownGrid(check);
+    if (!grid) return;
+    const tr = target.parentElement;
+    const row = tr && tr.dataset && tr.dataset.r ? Number(tr.dataset.r) : 0;
+    const col = target.dataset && target.dataset.c !== undefined ? Number(target.dataset.c) : null;
+    if (!row && col !== null) _ucColumnMenu(event, check, grid, col);
+    else if (row && col === null) _ucRowMenu(event, check, grid, row);
+    else if (row && col !== null) _ucCellMenu(event, check, grid, row, col);
+}
+
+function _ucRowsOf(reading, code) {
+    return reading ? (reading.rows || []).filter(entry => entry.code === code).map(entry => entry.row) : [];
+}
+
+function _ucRowMenu(event, check, grid, row) {
+    _ucMenuActions = [];
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const entry = index ? index.rows.get(row) : null;
+    let html = `<div class="uc-menu-title">Rij ${row}</div>`;
+    html += _ucMenuButton('Dit is de kopregel', () => _ucAdjust({ kind: 'header_row', row }));
+    if (!reading || row > reading.header_row) {
+        html += _ucMenuButton('De tabel stopt na deze rij', () => _ucAdjust({ kind: 'last_row', row }));
+    }
+    if (reading && row > reading.header_row) {
+        const own = _ucAdjFor(`row:${row}`);
+        if (own && own.kind === 'ignore_row') html += _ucMenuButton('Telt weer mee', () => _ucAdjust({ kind: 'ignore_row', row }, true));
+        else html += _ucMenuButton('Telt niet mee', () => _ucAdjust({ kind: 'ignore_row', row }));
+        const code = own && own.kind === 'read_row' ? own.code : (entry && entry.code) || '';
+        html += `<div class="uc-menu-form"><label>Lees als materiaal <input id="ucMenuCode" class="uc-input" style="width:150px" `
+            + `value="${escapeHtml(code)}" placeholder="materiaalnummer"></label> `
+            + `<button type="button" class="uc-tab-read" data-default="1" onclick="${_ucAction(() => _ucReadRow(row))}">Lees zo</button></div>`;
+        const same = entry && entry.code ? _ucRowsOf(reading, entry.code) : [];
+        if (same.length > 1) {
+            html += _ucMenuButton(`Optellen: de ${same.length} regels van ${escapeHtml(entry.code)}`,
+                                  () => _ucAdjust({ kind: 'combine', code: entry.code }));
+            html += _ucMenuButton('Alleen deze regel telt; de andere niet', () => _ucOnlyThisRow(row, same));
+        }
+    }
+    _ucAdjItems().filter(item => item.row === row && item.kind !== 'cell').forEach(item => {
+        html += _ucMenuButton('Ongedaan: ' + escapeHtml(_ucItemText(item)), () => _ucAdjust(item, true));
+    });
+    _ucOpenMenu(event, html);
+}
+
+function _ucReadRow(row) {
+    const code = _ucInputValue('ucMenuCode');
+    if (!code || /\s/.test(code)) { _ucMenuError('Geef een materiaalnummer, zonder spaties.'); return; }
+    _ucAdjust({ kind: 'read_row', row, code });
+}
+
+function _ucOnlyThisRow(row, rows) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled) return;
+    const by = _commentUser(), at = _ucNowText();
+    let items = _ucAdjItems().filter(item => !rows.includes(item.row) || item.kind === 'cell');
+    rows.filter(other => other !== row).forEach(other => items.push({ kind: 'ignore_row', row: other, by, at }));
+    const grid = _ucShownGrid(uploadCheck.check);
+    _ucSetAdjustments(items, grid ? grid.name : null);
+}
+
+function _ucColumnMenu(event, check, grid, col) {
+    _ucMenuActions = [];
+    const name = _ucColumnName(col);
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const column = index ? index.columns.get(col) : null;
+    let html = `<div class="uc-menu-title">Kolom ${name}</div>`;
+    html += _ucMenuButton('Dit is de materiaalkolom', () => _ucAdjust({ kind: 'material_column', col }));
+    html += `<div class="uc-menu-form"><label>Deze kolom is de maand <input type="month" id="ucMenuMonth" class="uc-input" `
+        + `value="${escapeHtml(column ? column.period : '')}"></label> `
+        + `<button type="button" class="uc-tab-read" data-default="1" onclick="${_ucAction(() => _ucColumnMonth(col))}">Zo lezen</button></div>`;
+    html += _ucMenuButton('Deze kolom niet lezen', () => _ucAdjust({ kind: 'column_month', col, month: null }));
+    _ucAdjItems().filter(item => item.col === col && (item.kind === 'material_column' || item.kind === 'column_month')).forEach(item => {
+        html += _ucMenuButton('Ongedaan: ' + escapeHtml(_ucItemText(item)), () => _ucAdjust(item, true));
+    });
+    if (reading && !_ucAdjFor('header_row')) {
+        html += `<div class="uc-note">Kopregel: rij ${reading.header_row}.</div>`;
+    }
+    _ucOpenMenu(event, html);
+}
+
+function _ucColumnMonth(col) {
+    const month = _ucInputValue('ucMenuMonth');
+    if (!/^\d{4}-\d{2}$/.test(month)) { _ucMenuError('Kies een maand.'); return; }
+    _ucAdjust({ kind: 'column_month', col, month });
+}
+
+function _ucCellMenu(event, check, grid, row, col) {
+    const reading = _ucReadingOf(check, grid);
+    const index = _ucIndexOf(reading);
+    const entry = index ? index.rows.get(row) : null;
+    const column = index ? index.columns.get(col) : null;
+    const material = entry && ['planned', 'unknown', 'inactive', 'overridden'].includes(entry.role);
+    if (!reading || !column || !material) { _ucRowMenu(event, check, grid, row); return; }
+    _ucMenuActions = [];
+    const line = _ucCellsOf(grid).get(row);
+    const cell = line ? line.get(col) : null;
+    const own = _ucAdjFor(`cell:${row}:${col}`);
+    let start = '';
+    if (own) start = own.value === null ? '' : _ucCellText(own.value, 'n');
+    else if (cell && cell[1] === 'n') start = _ucCellText(cell[0], 'n');
+    else if (cell && cell[1] === 's') start = String(cell[0]);
+    let html = `<div class="uc-menu-title">Cel ${_ucColumnName(col)}${row}: ${escapeHtml(_ucMonthName(column.period))}, materiaal ${escapeHtml(entry.code)}</div>`
+        + `<div class="uc-note">In het bestand: ${cell ? escapeHtml(_ucCellText(cell[0], cell[1])) : 'leeg'}</div>`
+        + `<div class="uc-menu-form"><label>Waarde <input id="ucMenuValue" class="uc-input" style="width:120px" value="${escapeHtml(start)}"></label></div>`
+        + `<div class="uc-menu-form"><label>Reden <input id="ucMenuReason" class="uc-input" style="width:260px" `
+        + `value="${escapeHtml(own ? own.reason || '' : '')}" placeholder="verplicht"></label></div>`
+        + `<button type="button" class="uc-tab-read" style="margin-left:0" data-default="1" onclick="${_ucAction(() => _ucCellSave(row, col, false))}">Opslaan</button>`
+        + `<button type="button" class="uc-tab-read" onclick="${_ucAction(() => _ucCellSave(row, col, true))}">Leeg laten</button>`;
+    if (own) html += `<button type="button" class="uc-tab-read" onclick="${_ucAction(() => _ucAdjust({ kind: 'cell', row, col }, true))}">Ongedaan</button>`;
+    _ucOpenMenu(event, html);
+}
+
+function _ucCellSave(row, col, empty) {
+    const reason = _ucInputValue('ucMenuReason');
+    if (!reason) { _ucMenuError('Geef een reden voor de aanpassing.'); return; }
+    let value = null;
+    if (!empty) {
+        value = _ucParseNumber(_ucInputValue('ucMenuValue'));
+        if (value === null || Number.isNaN(value)) { _ucMenuError('Geef een getal, bijvoorbeeld 1.234,5.'); return; }
+    }
+    _ucAdjust({ kind: 'cell', row, col, value, reason });
+}
+
+// ----- units: any factor, for any component -----
+const _UC_UNITS = [
+    ['kg', 'kg naar ton (÷ 1.000)', 1000, 'kg naar ton'],
+    ['g', 'gram naar ton (÷ 1.000.000)', 1000000, 'gram naar ton'],
+    ['l', 'liter water naar ton (÷ 1.000)', 1000, 'liter water naar ton'],
+    ['own', 'eigen deler, bijv. IBC van 1.200 kg (÷ 1.200)', null, ''],
+];
+
+function uploadCheckUnitMenu(event, component) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check || !component) return;
+    _ucMenuActions = [];
+    const html = `<div class="uc-menu-title">Eenheid van component ${escapeHtml(component)}</div>`
+        + '<div class="uc-note">De hoeveelheid in de BOM wordt door dit getal gedeeld. De keuze geldt voor deze component in alle '
+        + 'recepten en alle instanties, en wordt meteen bewaard.</div>'
+        + `<div class="uc-menu-form"><select id="ucUnitKind" class="uc-input" onchange="_ucUnitKindChanged()">`
+        + _UC_UNITS.map(([key, label]) => `<option value="${key}">${escapeHtml(label)}</option>`).join('') + '</select></div>'
+        + '<div class="uc-menu-form" id="ucUnitDivisorRow" style="display:none"><label>Deel door '
+        + '<input id="ucUnitDivisor" class="uc-input" style="width:100px" placeholder="1.200"></label></div>'
+        + '<div class="uc-menu-form"><label>Omschrijving <input id="ucUnitLabel" class="uc-input" style="width:220px" value="kg naar ton"></label></div>'
+        + `<button type="button" class="uc-tab-read" style="margin-left:0" data-default="1" onclick="${_ucAction(() => _ucUnitSave(component))}">Bewaren</button>`;
+    _ucOpenMenu(event, html);
+}
+
+function uploadCheckUnitMenuFor(event) {
+    uploadCheckUnitMenu(event, _ucInputValue('uploadCheckUnitComponent'));
+}
+
+function _ucUnitKindChanged() {
+    const kind = _ucInputValue('ucUnitKind');
+    const unit = _UC_UNITS.find(item => item[0] === kind);
+    const row = document.getElementById('ucUnitDivisorRow');
+    if (row) row.style.display = kind === 'own' ? '' : 'none';
+    const label = document.getElementById('ucUnitLabel');
+    if (label && unit) label.value = unit[3];
+}
+
+async function _ucUnitSave(component) {
+    const kind = _ucInputValue('ucUnitKind');
+    const unit = _UC_UNITS.find(item => item[0] === kind);
+    if (!unit) return;
+    let divisor = unit[2];
+    if (kind === 'own') {
+        divisor = _ucParseNumber(_ucInputValue('ucUnitDivisor'));
+        if (divisor === null || Number.isNaN(divisor) || divisor <= 0 || divisor === 1) {
+            _ucMenuError('Geef een deler groter dan 0 (en niet 1), bijvoorbeeld 1.200.');
+            return;
+        }
+    }
+    const label = _ucInputValue('ucUnitLabel') || unit[3] || `÷ ${divisor}`;
+    _ucCloseMenu();
+    await _ucDecideThenRecheck('Beslissing bewaren...', '/api/uom/decisions', { decisions: [{
+        component, action: 'convert', factor: 1 / divisor, label: label.slice(0, 80),
+        by: _commentUser(), at: _ucNowText() }] });
+}
+
+async function uploadCheckUnitClear(component) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check || !component) return;
+    if (!confirm(`De beslissing over de eenheid van ${component} intrekken? Ze geldt dan voor geen enkele instantie meer.`)) return;
+    await _ucDecideThenRecheck('Beslissing intrekken...', '/api/uom/decisions',
+                               { decisions: [{ component, action: 'clear' }] });
+}
+
+function _ucWho(note) {
+    return [note && note.by, note && note.at ? String(note.at).replace('T', ' ').slice(0, 16) : ''].filter(Boolean).join(', ');
+}
+
+function _ucUnitsHtml(check) {
+    const uom = check.uom;
+    if (!uom) return '';
+    const applied = Object.entries(uom.applied || {});
+    const dismissed = uom.dismissed || [];
+    const warnings = uom.recipe_warnings || [];
+    const notes = uom.notes || {};
+    const frozen = _uploadCheckFrozen();
+    let html = '<div class="uc-section" id="uploadCheckUnits"><div class="uc-title">Eenheden in de BOM</div>';
+    if (applied.length || dismissed.length) {
+        html += '<table class="uc-table" id="uploadCheckUnitDecided"><tbody>';
+        applied.forEach(([component, factor]) => {
+            const note = notes[component] || {};
+            const divisor = factor > 0 ? 1 / factor : 0;
+            html += `<tr data-component="${escapeHtml(component)}"><td style="text-align:left">${escapeHtml(component)}</td>`
+                + `<td style="text-align:left">gedeeld door ${escapeHtml(_ucNum(Math.round(divisor * 1000) / 1000))}</td>`
+                + `<td style="text-align:left">${escapeHtml(note.label || '')}</td><td style="text-align:left">${escapeHtml(_ucWho(note))}</td>`
+                + `<td><button type="button" class="uc-tab-read" onclick="uploadCheckUnitClear(this.closest('tr').dataset.component)"${frozen}>Intrekken</button></td></tr>`;
+        });
+        dismissed.forEach(suspect => {
+            const component = suspect.component_material;
+            const note = notes[component] || {};
+            html += `<tr data-component="${escapeHtml(component)}"><td style="text-align:left">${escapeHtml(component)}</td>`
+                + `<td style="text-align:left">klopt zo (niet omgerekend)</td><td style="text-align:left">${escapeHtml(note.label || '')}</td>`
+                + `<td style="text-align:left">${escapeHtml(_ucWho(note))}</td>`
+                + `<td><button type="button" class="uc-tab-read" onclick="uploadCheckUnitClear(this.closest('tr').dataset.component)"${frozen}>Intrekken</button></td></tr>`;
+        });
+        html += '</tbody></table>';
+    }
+    warnings.forEach(warning => {
+        const components = warning.components || [];
+        html += `<div class="uc-warning" data-recipe="${escapeHtml(warning.parent_material)}">Recept <b>${escapeHtml(warning.parent_material)}</b> `
+            + `${escapeHtml(warning.parent_name || '')}${warning.production_version ? ' (PV ' + escapeHtml(String(warning.production_version)) + ')' : ''}: `
+            + `de componenten tellen op tot ${escapeHtml(_ucFactor(warning.total_ratio))} per eenheid product. Staat er een component in een andere eenheid?`;
+        if (components.length) {
+            html += '<div style="margin-top:4px">' + components.map(c => `<span class="uc-add" data-component="${escapeHtml(c.component_material)}">`
+                + `${escapeHtml(c.component_material)} ${escapeHtml(c.component_name || '')}: ${escapeHtml(_ucFactor(c.ratio))} `
+                + `<button type="button" class="uc-tab-read" onclick="uploadCheckUnitMenu(event, this.parentElement.dataset.component)"${frozen}>Eenheid…</button></span>`).join('') + '</div>';
+        }
+        html += '</div>';
+    });
+    html += '<div class="uc-note" style="margin-top:6px">Eenheid van een andere component aanpassen: '
+        + '<input id="uploadCheckUnitComponent" class="uc-input" style="width:140px" placeholder="componentnummer"> '
+        + `<button type="button" class="uc-tab-read" onclick="uploadCheckUnitMenuFor(event)"${frozen}>Eenheid…</button> `
+        + 'Of klik op een regel in de BOM-tab.</div>';
+    return html + '</div>';
+}
+
+// A click on a row of the BOM opens the unit of its component.
+function uploadCheckExtractClick(event) {
+    if (!uploadCheck.open || uploadCheck.busy || uploadCheck.unsettled || !uploadCheck.check) return;
+    if (_ucShownFile(uploadCheck.check) !== 'bom') return;
+    const tr = event.target && event.target.closest ? event.target.closest('tr[data-r]') : null;
+    if (!tr) return;
+    const view = _ucViewOf(uploadCheck.check, 'bom');
+    const index = view && view.reading ? _ucIndexOf(view.reading) : null;
+    const entry = index ? index.rows.get(Number(tr.dataset.r)) : null;
+    if (entry && entry.component) uploadCheckUnitMenu(event, entry.component);
+}
+
+// ----- the check of an instance that exists (Controle openen) -----
+function _ucDialogTexts() {
+    const review = uploadCheck.mode === 'review';
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    set('uploadCheckTitle', review ? `Controle van de instantie '${(uploadCheck.review && uploadCheck.review.name) || ''}'`
+        : 'Controle van de upload');
+    set('uploadCheckSubtitle', review
+        ? 'Gelezen uit de eigen bestanden van deze instantie. Kijken slaat niets op; een aanpassing geldt pas na Toepassen.'
+        : 'Er is nog niets opgeslagen. Controleer wat er gelezen is en druk daarna op Akkoord.');
+    set('uploadCheckOk', review ? 'Toepassen op deze instantie' : 'Akkoord, instantie aanmaken');
+    set('uploadCheckCancel', review ? '\u2715 Sluiten' : '\u2715 Annuleren');
+}
+
+function _ucReviewChanged() {
+    return !!uploadCheck.review && JSON.stringify(_ucAdjItems()) !== uploadCheck.review.stored;
+}
+
+async function _ucReviewPost(url, body) {
+    try {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                       body: JSON.stringify(body) });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, status: res.status, data };
+    } catch (err) {
+        return { ok: false, status: 0, data: {}, failure: (err && err.message) || String(err) };
+    }
+}
+
+async function _ucReviewSend() {
+    const answer = await _ucReviewPost('/api/upload/review', {
+        session_id: uploadCheck.review.session_id, forecast_adjustments: uploadCheck.adjustments });
+    if (!answer.ok) {
+        return { ok: false, error: answer.data.error || (answer.failure ? 'De server antwoordt niet: ' + answer.failure : 'HTTP ' + answer.status) };
+    }
+    return { ok: true, data: answer.data };
+}
+
+async function openInstanceCheck() {
+    if (uploadCheck.open || uploadCheck.busy) return;
+    const sessionId = state.activeSessionId;
+    if (!sessionId) { notify('Er is geen instantie geopend.', 'warning', 4000); return; }
+    setBusy(true, 'Controle openen...');
+    let answer;
+    try {
+        answer = await _ucReviewPost('/api/upload/review', { session_id: sessionId });
+    } finally {
+        setBusy(false);
+    }
+    if (!answer.ok || !answer.data.preview) {
+        notify(answer.data.error || 'De controle kon niet worden geopend.', 'error', 7000);
+        return;
+    }
+    uploadCheck.generation += 1;
+    uploadCheck.revision += 1;
+    Object.assign(uploadCheck, { open: true, mode: 'review', review: answer.data.review, onAccepted: null,
+                                 input: { files: {}, planningMonth: '', sheet: '' }, check: answer.data.preview,
+                                 busy: false, acknowledged: true, unsettled: '', error: '', viewSheet: '',
+                                 viewFile: 'forecast', decided: false, sheetCache: {}, sheetLoading: {},
+                                 showSkipped: false, adjustments: null });
+    _ucTakeAdjustments(uploadCheck.check);
+    uploadCheck.review.stored = JSON.stringify(_ucAdjItems());
+    _ucDialogTexts();
+    document.getElementById('uploadCheckModal').style.display = 'flex';
+    renderUploadCheck();
+    const dialog = document.getElementById('uploadCheckDialog');
+    if (dialog) dialog.focus();
+}
+
+async function _ucCloseReview() {
+    if (!uploadCheck.open || uploadCheck.busy) return;
+    const decided = uploadCheck.decided;
+    const sessionId = uploadCheck.review && uploadCheck.review.session_id;
+    closeUploadCheck();
+    uploadCheck.mode = 'upload';
+    uploadCheck.review = null;
+    uploadCheck.adjustments = null;
+    _ucDialogTexts();
+    // A unit decision taken in the check holds already (and calculated the
+    // active instance again): the page shows what holds now.
+    if (decided && sessionId) await switchSession(sessionId);
+}
+
+async function _ucApplyReview() {
+    if (!uploadCheck.open || _uploadCheckBlocker()) return;
+    const generation = uploadCheck.generation;
+    const review = uploadCheck.review;
+    uploadCheck.busy = true;
+    let answer;
+    try {
+        _renderUploadCheckFooter();
+        setBusy(true, 'Toepassen op de instantie...');
+        try {
+            answer = await _ucReviewPost('/api/upload/review/apply', {
+                session_id: review.session_id, forecast_adjustments: uploadCheck.adjustments,
+                approved: uploadCheck.check.digest, state: review.state });
+        } finally {
+            setBusy(false);
+        }
+    } finally {
+        uploadCheck.busy = false;
+    }
+    if (generation !== uploadCheck.generation) return;
+    if (answer.ok && answer.data.success) {
+        closeUploadCheck();
+        uploadCheck.mode = 'upload';
+        uploadCheck.review = null;
+        uploadCheck.adjustments = null;
+        _ucDialogTexts();
+        const skipped = answer.data.skipped_edits || [];
+        let msg = answer.data.calculated ? 'Toegepast: de instantie is opnieuw berekend.'
+            : 'Toegepast: de instantie rekent er bij de volgende berekening mee.';
+        if (skipped.length) {
+            msg += ` ${_ucCount(skipped.length, 'planbewerking past', 'planbewerkingen passen')} niet meer en `
+                + `${skipped.length === 1 ? 'is' : 'zijn'} niet toegepast: ${skipped.slice(0, 5).join('; ')}${skipped.length > 5 ? ' …' : ''}`;
+        }
+        notify(msg, skipped.length ? 'warning' : 'success', skipped.length ? 12000 : 5000);
+        log(msg);
+        await switchSession(review.session_id);
+        return;
+    }
+    if (answer.data.preview) {
+        uploadCheck.check = answer.data.preview;
+        _ucTakeAdjustments(uploadCheck.check);
+    }
+    uploadCheck.error = answer.data.error
+        || (answer.failure ? 'De server antwoordde niet; of de wijziging is toegepast, is niet zeker. Sluit en open de controle opnieuw om te zien wat geldt.'
+            : 'HTTP ' + answer.status);
+    renderUploadCheck();
+    notify(uploadCheck.error, 'error', 7000);
+}
+
 function renderUploadCheck() {
     const body = document.getElementById('uploadCheckBody');
     if (!body) return;
@@ -14253,7 +14952,11 @@ function _uploadCheckHtml() {
         (check.refusals || []).forEach(text => {
             html += `<div class="uc-refusal" data-uc-refusal="1">${escapeHtml(text)}</div>`;
         });
-        html += _ucDecisionsHtml(check);
+        if (uploadCheck.mode === 'review') {
+            html += '<div class="uc-note" id="uploadCheckReviewNote">De planningsmaand en het blad van deze instantie staan vast '
+                + 'in deze controle; de planningsmaand wijzig je met Calculate.</div>';
+        }
+        html += _ucDecisionsHtml(check) + _ucUnitsHtml(check);
         html += _ucPlanSection(check) + _ucForecastSection(check) + _ucOtherFiles(check) + _ucNotices(check);
     }
     return html;
