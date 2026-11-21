@@ -615,3 +615,46 @@ def test_a_request_without_json_is_a_missing_instance_not_a_crash(app, url):
     response = app.client.post(url, data='geen json', content_type='text/plain')
 
     assert response.status_code == 404 and response.get_json()['error_kind'] == 'unknown_session'
+
+
+# ---------------------------------------------------------------------------
+# Fourth batch from mutation testing of the reader
+# ---------------------------------------------------------------------------
+
+def test_an_unreadable_cell_in_a_named_row_is_named_with_its_own_row():
+    rows = TABLE + [[None, '#REF!', 1.0, 1.0, 1.0, 1.0]]
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
+
+    assert any("rij 3, 2025-11: '#REF!'" in w for w in table.warnings)
+
+
+def test_zero_and_small_positive_volumes_of_a_named_row_are_not_negative():
+    rows = TABLE + [[None, 0.0, 0.5, -0.5, 1.0, 1.0]]
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
+
+    marks = {col: mark for (row, col), mark in table.cell_marks.items() if row == 3}
+    assert marks == {3: 'negative'}
+
+
+def test_a_total_that_is_right_while_a_row_leaves_a_month_empty_is_not_reported():
+    rows = [['Product Number Name', '2026/M01', '2026/M02'],
+            ['M1 - Een', 10.0, None],
+            ['M2 - Twee', 5.0, 7.0],
+            [None, 15.0, 7.0]]
+
+    table = read(rows)
+
+    assert table.totals_skipped == 1 and not any('niet de som' in w for w in table.warnings)
+
+
+def test_a_total_off_by_half_a_unit_is_reported():
+    rows = [['Product Number Name', '2026/M01', '2026/M02'],
+            ['M1 - Een', 10.0, 2.0],
+            [None, 10.5, 2.0]]
+
+    table = read(rows)
+
+    [warning] = [w for w in table.warnings if 'niet de som' in w]
+    assert 'in 1 maand(en)' in warning and '2026-01: 10,5 in de rij, 10,0 opgeteld' in warning
