@@ -569,6 +569,11 @@ def create_edits_blueprint(
         if baseline_is_clean:
             restore_engine_state(current_engine, baseline)
             engine = current_engine
+            # The restored rows were calculated with the baseline's PAP. The
+            # session field is what every rebuild reads (N1): without this a
+            # rebuild brought back the PAP from before the reset.
+            if baseline.get('purchased_and_produced') is not None:
+                sess['purchased_and_produced'] = global_config.get('purchased_and_produced')
         else:
             engine = build_clean_engine_for_session(sess)
             if engine is None:

@@ -137,8 +137,9 @@ def stored_sessions(prepared):
 
 
 def uploaded(prepared):
+    """The names of the stored files: every accepted upload has a folder of its own."""
     folder = prepared["data_dir"] / "uploads"
-    return sorted(p.name for p in folder.iterdir()) if folder.exists() else []
+    return sorted(p.name for p in folder.rglob("*") if p.is_file()) if folder.exists() else []
 
 
 def month_row(page, index, count=3):
@@ -250,28 +251,30 @@ def test_a_reload_before_the_first_calculation_keeps_what_was_approved(check_pag
     """Approve, reload the page, calculate: the plan starts in the month that
     was approved, over the horizon that was approved. The page used to come
     back with empty fields, and the calculation then started in the month of
-    the master data."""
+    the master data. The horizon is the master data's (N39): a calculation and
+    a rebuild take it, so the check shows it, whatever the field says."""
     page = check_page
     wanted = add_months(prepared["start"], 1)
+    horizon = prepared["horizon"]
     choose(page, prepared)
     page.fill("#planningMonth", wanted)
     page.fill("#monthsForecast", "6")
     page.evaluate("uploadMultiFiles()")
     expect(page.locator("#uploadCheckLead")).to_have_text(
         f"Het plan begint in {month_name(wanted)} en loopt t/m "
-        f"{month_name(add_months(wanted, 5))} (6 maanden).")
+        f"{month_name(add_months(wanted, horizon - 1))} ({horizon} maanden).")
     page.locator("#uploadCheckOk").click()
     expect(page.locator("#uploadCheckModal")).to_be_hidden()
 
     page.reload(wait_until="networkidle")
 
     expect(page.locator("#planningMonth")).to_have_value(wanted)
-    expect(page.locator("#monthsForecast")).to_have_value("6")
+    expect(page.locator("#monthsForecast")).to_have_value(str(horizon))
     with page.expect_response(lambda r: r.url.endswith("/api/calculate")) as calculated:
         page.locator("#calcBtn").click()
     assert calculated.value.ok, calculated.value.text()
     results = requests.get(prepared["base"] + "/api/results", timeout=TIMEOUT).json()
-    assert results["periods"] == [add_months(wanted, i) for i in range(6)]
+    assert results["periods"] == [add_months(wanted, i) for i in range(horizon)]
     assert page.js_errors == []
 
 

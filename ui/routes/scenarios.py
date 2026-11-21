@@ -1,5 +1,6 @@
 """Scenario save/load/compare routes."""
 
+import copy
 import json
 import uuid
 from collections import defaultdict
@@ -10,6 +11,8 @@ from flask import Blueprint, jsonify, request, send_file
 
 from ui.serializers import row_payload
 from modules.models import LineType
+from ui.state_snapshot import restore_engine_state, snapshot_engine_state
+from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK
 
 # Line types whose pending edits live in sess['capacity_overrides'] —
 # must match the branches in ui.volume_change.apply_volume_change.
@@ -100,6 +103,13 @@ def _added_products_warnings(sc: dict, sess: dict) -> list:
         'overgeslagen; voeg de producten toe of verwijder ze om de planning '
         'kloppend te maken.'
     ]
+
+
+# What loading a scenario changes on the session (see load_scenario).
+_LOAD_SESSION_KEYS = (
+    'pending_edits', 'value_aux_overrides', 'capacity_overrides', 'inventory_overrides',
+    'undo_stack', 'redo_stack', 'purchased_and_produced',
+)
 
 
 def create_scenarios_blueprint(
@@ -226,7 +236,7 @@ def create_scenarios_blueprint(
 
     @bp.route('/api/scenarios/load', methods=['POST'])
     def load_scenario():
-        """Restore a saved scenario into the active engine."""
+        """Restore a saved scenario into the active engine: all of it, or nothing."""
         sess, current_engine = get_active()
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
@@ -241,6 +251,29 @@ def create_scenarios_blueprint(
         if sc['session_id'] != active_session_id:
             return jsonify({'error': 'Scenario belongs to a different session'}), 403
 
+        # Loading changes the engine, the session and the shared config step
+        # by step. A failure in a later step left the session half restored
+        # with nothing to go back to (N21): now everything is put back as it was.
+        engine_before = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
+        session_before = {key: copy.deepcopy(sess[key]) for key in _LOAD_SESSION_KEYS if key in sess}
+        global_before = {key: copy.deepcopy(global_config.get(key))
+                         for key in ('valuation_params', 'purchased_and_produced')}
+        try:
+            return _load_scenario_into(sess, current_engine, sc, scenario_id)
+        except Exception as exc:
+            restore_engine_state(current_engine, engine_before, global_config)
+            for key in _LOAD_SESSION_KEYS:
+                sess.pop(key, None)
+            sess.update(session_before)
+            for key, value in global_before.items():
+                if value is None:
+                    global_config.pop(key, None)
+                else:
+                    global_config[key] = value
+            return jsonify({'error': ('Laden mislukt; de stand van voor het laden is teruggezet. '
+                                      f'({exc})')}), 500
+
+    def _load_scenario_into(sess, current_engine, sc, scenario_id):
         restored_results = {}
         for line_type, snap_rows in (sc.get('results') or {}).items():
             restored_results[line_type] = [
@@ -285,6 +318,9 @@ def create_scenarios_blueprint(
             pap_dict = parse_purchased_and_produced(sc_pap) if isinstance(sc_pap, str) else dict(sc_pap)
             current_engine.data.purchased_and_produced = pap_dict
             global_config['purchased_and_produced'] = format_purchased_and_produced(pap_dict)
+            # The session field is what every rebuild reads (N1): without it a
+            # rebuild brought back the PAP from before the load.
+            sess['purchased_and_produced'] = global_config['purchased_and_produced']
 
         results_dict = {
             line_type: [row_payload(row) for row in rows]
