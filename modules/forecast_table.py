@@ -441,6 +441,11 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         if r in forced:
             if not any(value is not None for value in row):
                 continue        # nothing to read: _mark_adjusted refuses the instruction
+            folded = ' '.join(label.casefold().split())
+            if _header_cells(row, min_col) or (_is_material_title(folded)
+                                               and not _holds_number(row, min_col)):
+                raise _misfit(f"rij {r + 1} is een kopregel (maanden of de titel van de "
+                              f"materiaalkolom) en kan geen materiaal {forced[r]} zijn.")
             scan.rows_under_other_header += scan.other_header_row is not None
             _scan_forced_row(scan, r, row, label, forced[r], period_columns)
             continue
@@ -786,7 +791,8 @@ def _mark_adjusted(scan: _Scan, adjustments, period_columns: List[Tuple[int, str
 
 
 def _check_named_columns(adjustments, header: Sequence[object], body, sheet: Sheet) -> None:
-    """A column the planner names (material, month) must hold something in the table."""
+    """A column the planner names (material, month, not to be read) must hold something
+    in the table as the file has it: the planner's own cells are no evidence of a column."""
     def empty(col):
         return _cell(header, col) is None and all(_cell(row, col) is None for row in body)
 
@@ -794,9 +800,10 @@ def _check_named_columns(adjustments, header: Sequence[object], body, sheet: She
         raise _misfit(f"kolom {_column_letter(adjustments.material_column)} is als materiaalkolom "
                       f"gekozen, maar is leeg op blad '{sheet.name}'.")
     for col, month in sorted(adjustments.column_months.items()):
-        if month is not None and empty(col):
-            raise _misfit(f"kolom {_column_letter(col)} is als maand {month} gekozen, maar is leeg "
-                          f"op blad '{sheet.name}'.")
+        if empty(col):
+            what = f"als maand {month} gekozen" if month is not None else "op 'niet lezen' gezet"
+            raise _misfit(f"kolom {_column_letter(col)} is {what}, maar is leeg op blad "
+                          f"'{sheet.name}'.")
 
 
 def _check_combined(rows: Sequence[ForecastRow], codes: Set[str]) -> None:
@@ -833,7 +840,7 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
         body = _adjusted_body(sheet, header_row, end, adjustments)
         forced = {row - 1: code for row, code in adjustments.read_rows.items()}
         ignored = {row - 1 for row in adjustments.ignored_rows}
-        _check_named_columns(adjustments, header, body, sheet)
+        _check_named_columns(adjustments, header, sheet.rows[header_row + 1:end], sheet)
     else:
         period_columns = _period_cells(header, min_col)
         body = sheet.rows[header_row + 1:end]
@@ -847,7 +854,16 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
         # candidate, so that naming the material column a month is caught below.
         dropped = {col for col, month in adjustments.column_months.items() if month is None}
         shown = [(c, k) for c, k in _period_cells(header, min_col) if c not in dropped]
-        material = _material_column(sheet, header_row, header, body, min_col, shown)
+        try:
+            material = _material_column(sheet, header_row, header, body, min_col, shown)
+        except ForecastLayoutError:
+            # A column titled as the material column holds no codes, and the
+            # planner named the material of rows himself: that column it is.
+            titled = [c for c, v in enumerate(header) if c >= min_col and c not in period_cols
+                      and _is_material_title(' '.join(_text(v).casefold().split()))]
+            if not adjustments.read_rows or len(titled) != 1:
+                raise
+            material = _forced_material_column(header, titled[0], period_cols, sheet)
     else:
         material = _material_column(sheet, header_row, header, body, min_col, period_columns)
     if adjustments:

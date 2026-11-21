@@ -273,3 +273,18 @@ Open, als besluit voor de klant en Apex:
 - **Duurzame commit en herstel na een crash** bij *Toepassen*, en een
   bewerking die een gewijzigde forecast overschrijft melden (planbewerkingen
   zijn absolute waarden).
+
+### Tweede ronde: review van de implementatie
+
+| Bevinding | Herstel |
+|---|---|
+| De kopregel van een tweede tabel kon zelf als materiaal worden aangewezen, en dan verdween haar grens | Een kopregel kan geen materiaal zijn: geweigerd |
+| Twee keer *Toepassen* vanuit één geopende controle kon allebei slagen | Statuscontrole, controle, vingerafdruk en opslag in één kritieke sectie; de status omvat ook parameters, planbewerkingen en overrides; een eenheidsbeslissing tijdens het toepassen geeft 409 |
+| Het herstel na een fout was ondiep: een bewerking die tijdens het herhalen werd gewijzigd, bleef gewijzigd | Diepe kopie van de instantie vóór er iets gebouwd wordt; de nieuwe engine wordt uit kopieën gebouwd |
+| *Alleen deze regel telt* gooide het materiaal weg dat de planner die regel had gegeven | De gekozen regel houdt al haar aanpassingen; de andere regels verliezen de hunne |
+| In de controle van een instantie kon via een ander blad het blad wisselen | Pagina en server weigeren aanpassingen op een ander blad dan dat van de instantie |
+| *Niet lezen* op een kolom buiten het bestand, of een kolom die alleen door een eigen cel gevuld leek | Geweigerd; kolommen worden beoordeeld op het bestand zoals het is |
+| Een bestand zonder materiaalnummers kon niet vanuit de pagina worden hersteld | *Lees als materiaal* en celcorrectie ook zonder lezing; een kolom met de titel van de materiaalkolom wordt die kolom zodra de planner de regels een materiaal geeft |
+| Recepten waar de component een eigen massa-eenheid heeft, ontbraken bij 'staat ook in' | Meegenomen; ook de componenten van een recept met alleen tonnen |
+| Een aanpassing zonder naam of tijd werd aanvaard | Naam en tijd verplicht |
+| Een verzoek van de controle van een instantie kon eindeloos wachten | 30 seconden voor een vraag, 10 minuten voor openen, controleren en toepassen |

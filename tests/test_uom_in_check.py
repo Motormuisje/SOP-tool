@@ -134,3 +134,25 @@ def test_UE05_a_recipe_whose_rows_all_carry_a_mass_unit_is_judged_too():
 
     assert suspects == []
     assert [(w.parent_material, w.total_ratio) for w in warnings] == [('MIX', pytest.approx(2.0))]
+
+
+def test_UE10_a_recipe_where_the_component_carries_its_own_mass_unit_is_named_too():
+    bom = [item('SLURRY1', 'POLYMEER', 3.0), item('SLURRY1', 'BASIS', 1.0),
+           item('POEDER', 'POLYMEER', 0.002), item('POEDER', 'BASIS2', 1.0)]
+    for row in bom[2:]:
+        row.component_uom = 'TO'
+
+    suspects, _warnings = analyze_bom(bom)
+
+    assert [(r['parent_material'], r['ratio']) for r in suspects[0].to_dict()['other_recipes']] == [
+        ('POEDER', 0.002)]
+
+
+def test_UE05_an_all_tonnes_recipe_warning_carries_its_components():
+    bom = [item('MIX', 'A', 1.2), item('MIX', 'B', 0.8)]
+    for row in bom:
+        row.component_uom = 'TO'
+
+    _suspects, warnings = analyze_bom(bom)
+
+    assert [c['component_material'] for c in warnings[0].to_dict()['components']] == ['A', 'B']

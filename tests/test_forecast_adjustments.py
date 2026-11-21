@@ -28,8 +28,16 @@ from tests.test_upload_check import MONTHS, TABLE, post, preview
 pytestmark = pytest.mark.no_fixture
 
 
+# Every answer says who gave it and when (the page always sends both).
+AUDIT = {'by': 'J. Planner', 'at': '2026-11-21T18:00:00'}
+
+
+def audited(item):
+    return dict(AUDIT, **item)
+
+
 def adjust(*items, sheet='Blad1', sha=None) -> Adjustments:
-    payload = {'version': 1, 'sheet': sheet, 'items': list(items)}
+    payload = {'version': 1, 'sheet': sheet, 'items': [audited(item) for item in items]}
     if sha:
         payload['file_sha256'] = sha
     return parse(payload)
@@ -100,8 +108,7 @@ def test_a_malformed_payload_is_refused():
 
 
 def test_the_stored_form_reads_back_as_the_same_instructions():
-    original = adjust({'kind': 'column_month', 'col': 4, 'month': None, 'by': 'J. Planner',
-                       'at': '2026-11-21T18:00:00'},
+    original = adjust({'kind': 'column_month', 'col': 4, 'month': None},
                       {'kind': 'cell', 'row': 5, 'col': 2, 'value': None, 'reason': '#REF!'},
                       {'kind': 'combine', 'code': 'M1'})
 
@@ -359,7 +366,7 @@ CORRECTION = {'kind': 'cell', 'row': 2, 'col': 3, 'value': 1000.0, 'reason': 'ja
 
 
 def payload(*items, sha=None):
-    body = {'version': 1, 'sheet': 'Blad1', 'items': list(items)}
+    body = {'version': 1, 'sheet': 'Blad1', 'items': [audited(item) for item in items]}
     if sha:
         body['file_sha256'] = sha
     return json.dumps(body)
@@ -546,3 +553,43 @@ def test_the_reading_rules_are_part_of_the_digest(app, monkeypatch):
     monkeypatch.setattr(upload_check_module, 'READER_VERSION', 999)
 
     assert preview(app)['digest'] != before
+
+
+# ---------------------------------------------------------------------------
+# Findings of the implementation review of 2026-11-21
+# ---------------------------------------------------------------------------
+
+def test_an_answer_without_a_name_or_a_time_is_refused():
+    with pytest.raises(AdjustmentError, match='naam ontbreekt'):
+        parse({'version': 1, 'sheet': 'Blad1', 'items': [
+            {'kind': 'ignore_row', 'row': 2, 'at': '2026-11-21T18:00:00'}]})
+    with pytest.raises(AdjustmentError, match='tijd ontbreekt'):
+        parse({'version': 1, 'sheet': 'Blad1', 'items': [{'kind': 'ignore_row', 'row': 2, 'by': 'X'}]})
+
+
+def test_the_header_of_a_second_table_cannot_be_named_a_material():
+    """Naming the second header a material and its row M2 read 40/50/60 as
+    November-January, with no blocking at all."""
+    with pytest.raises(ForecastLayoutError, match='rij 3 is een kopregel'):
+        read(SECOND_TABLE, adjust({'kind': 'read_row', 'row': 3, 'code': 'M9'},
+                                  {'kind': 'read_row', 'row': 4, 'code': 'M2'}))
+
+
+@pytest.mark.parametrize('items, message', [
+    ([{'kind': 'column_month', 'col': 40, 'month': None}], "kolom AO is op 'niet lezen' gezet, maar is leeg"),
+    ([{'kind': 'column_month', 'col': 40, 'month': '2026-04'},
+      {'kind': 'cell', 'row': 2, 'col': 40, 'value': 5.0, 'reason': 'x'}], 'kolom AO is als maand 2026-04 gekozen, maar is leeg'),
+])
+def test_a_column_that_is_not_in_the_file_is_refused_whatever_the_planner_fills_in(items, message):
+    with pytest.raises(ForecastLayoutError, match=message):
+        read(TABLE, adjust(*items))
+
+
+def test_a_file_whose_material_column_names_nothing_reads_once_the_planner_names_the_rows():
+    rows = [['Product Number Name'] + MONTHS, [None, 10.0, 20.0, 30.0, 40.0, 50.0]]
+    with pytest.raises(ForecastLayoutError, match='bevat geen materiaalnummers'):
+        read(rows)
+
+    table = read(rows, adjust({'kind': 'read_row', 'row': 2, 'code': 'M1'}))
+
+    assert values(table)['M1']['2026-01'] == 30.0 and table.material_header == 'Product Number Name'

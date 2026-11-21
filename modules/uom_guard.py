@@ -145,6 +145,7 @@ def _recipe_key(item: BOMItem) -> RecipeKey:
 def _bucket_recipes(
     bom: List[BOMItem],
     piece_components: Optional[set] = None,
+    trusted_items: Optional[Dict] = None,
 ) -> Tuple[Dict[RecipeKey, List[BOMItem]], Dict[RecipeKey, float], Dict[RecipeKey, float]]:
     """Split BOM rows into heuristic candidates, trusted mass, and output mass.
 
@@ -162,6 +163,9 @@ def _bucket_recipes(
     recipes: Dict[RecipeKey, List[BOMItem]] = {}
     trusted: Dict[RecipeKey, float] = {}
     outputs: Dict[RecipeKey, float] = {}
+    if trusted_items is None:
+        trusted_items = {}
+    trusted_items.clear()
     for item in bom:
         key = _recipe_key(item)
         if item.is_coproduct or item.quantity_per <= 0:
@@ -173,6 +177,7 @@ def _bucket_recipes(
             unit = str(item.component_uom).strip().upper()
             if unit in MASS_UNIT_FACTORS:
                 trusted[key] = trusted.get(key, 0.0) + item.quantity_per
+                trusted_items.setdefault(key, []).append(item)
             continue
         recipes.setdefault(key, []).append(item)
     return recipes, trusted, outputs
@@ -249,7 +254,8 @@ def analyze_bom(
     The balance is judged against the recipe's OUTPUT mass: 1 header unit
     plus coproduct quantities. All thresholds scale with that output.
     """
-    recipes, trusted, outputs = _bucket_recipes(bom, piece_components)
+    trusted_items: Dict[RecipeKey, List[BOMItem]] = {}
+    recipes, trusted, outputs = _bucket_recipes(bom, piece_components, trusted_items)
     parent_names = {_recipe_key(item): item.parent_name for item in bom}
     suspects: Dict[str, UomSuspect] = {}
     warnings: List[RecipeWarning] = []
@@ -267,7 +273,8 @@ def analyze_bom(
             # recipe is implausible all the same and the planner must see it.
             warnings.append(RecipeWarning(parent_material=parent, parent_name=parent_names.get(key, ''),
                                           production_version=pv, total_ratio=total,
-                                          residual_ratio=total))
+                                          residual_ratio=total,
+                                          components=_components_of(trusted_items.get(key, []))))
             continue
 
         if total <= flag_total * output:
@@ -279,7 +286,7 @@ def analyze_bom(
                 production_version=pv,
                 total_ratio=total,
                 residual_ratio=total,
-                components=_components_of(items),
+                components=_components_of(items + trusted_items.get(key, [])),
             ))
             continue
 
@@ -309,12 +316,13 @@ def analyze_bom(
                 production_version=pv,
                 total_ratio=total,
                 residual_ratio=remaining,
-                components=_components_of(items),
+                components=_components_of(items + trusted_items.get(key, [])),
             ))
 
-    # Where else each suspect occurs without being suspect there.
-    for key, items in recipes.items():
-        for item in items:
+    # Where else each suspect occurs without being suspect there, also in rows
+    # that carry their own mass unit.
+    for key in list(recipes) + [k for k in trusted_items if k not in recipes]:
+        for item in recipes.get(key, []) + trusted_items.get(key, []):
             suspect = suspects.get(item.component_material)
             if suspect is None or key in flagged_in.get(item.component_material, ()):
                 continue
