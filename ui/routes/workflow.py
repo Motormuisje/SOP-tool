@@ -143,7 +143,7 @@ def create_workflow_blueprint(
         reads with those (the planner adjusting in the check), otherwise with
         the instance's own (docs/wizard-aanpassingen.md, Controle openen).
         """
-        data = request.get_json(silent=True) or {}
+        data = _json_object()
         found = _review_session(sessions, data.get('session_id'))
         if not isinstance(found, dict):
             return found
@@ -185,7 +185,7 @@ def create_workflow_blueprint(
         (`state`). A calculated instance is calculated again with its plan
         edits; the edits that no longer apply are named in the answer.
         """
-        data = request.get_json(silent=True) or {}
+        data = _json_object()
         from ui import uom_store
         from ui.locks import engine_rebuild_lock
         # One critical section from the state check to the stored result: two
@@ -372,6 +372,17 @@ def _review_state(sess) -> str:
     canonical = json.dumps({key: sess.get(key) for key in _REVIEW_STATE_KEYS}, sort_keys=True,
                            ensure_ascii=True, default=str)
     return hashlib.sha256(canonical.encode('ascii')).hexdigest()
+
+
+def _json_object() -> dict:
+    """The request's JSON object; {} for none, for malformed JSON and for JSON that is no
+    object. Thousands of nested brackets make the json module raise RecursionError, which
+    get_json(silent=True) does not catch: that too is no object, not a server error."""
+    try:
+        data = request.get_json(silent=True)
+    except RecursionError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _review_info(sess) -> dict:

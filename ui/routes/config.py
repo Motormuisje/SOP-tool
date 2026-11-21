@@ -454,7 +454,13 @@ def create_config_blueprint(
         change, so baseline, replay and downstream values stay consistent.
         """
         from ui import uom_store
-        data = request.get_json() or {}
+        try:
+            data = request.get_json(silent=True)
+        except RecursionError:          # thousands of nested brackets
+            data = None
+        if not isinstance(data, dict):
+            return jsonify({'error': 'Niet bewaard: het verzoek is geen JSON-object met beslissingen.',
+                            'saved': False}), 400
         decisions = data.get('decisions') or []
         if not isinstance(decisions, list):
             return jsonify({'error': 'decisions must be a list'}), 400

@@ -17,6 +17,7 @@ from ui.serializers import row_payload
 from modules.models import LineType
 # A malformed, non-finite or overflowing number is refused with a 400.
 from modules.numeric import finite_float as _finite_number
+from ui.locks import serialized_with_rebuilds
 from ui.pending_edits import trim_stack_group_aware
 from ui.state_snapshot import snapshot_engine_state
 from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK, recalculate_capacity_and_values
@@ -94,6 +95,7 @@ def create_edits_blueprint(
         }
 
     @bp.route('/api/update_volume', methods=['POST'])
+    @serialized_with_rebuilds
     def update_volume():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -123,6 +125,7 @@ def create_edits_blueprint(
         )
 
     @bp.route('/api/update_value_aux', methods=['POST'])
+    @serialized_with_rebuilds
     def update_value_aux():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -190,6 +193,7 @@ def create_edits_blueprint(
         })
 
     @bp.route('/api/reset_value_planning_edits', methods=['POST'])
+    @serialized_with_rebuilds
     def reset_value_planning_edits():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -326,6 +330,7 @@ def create_edits_blueprint(
         return response
 
     @bp.route('/api/undo', methods=['POST'])
+    @serialized_with_rebuilds
     def undo_edit():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -340,6 +345,7 @@ def create_edits_blueprint(
         return _move_group(sess, current_engine, undo_stack, redo_stack, 'old_value', forward=False)
 
     @bp.route('/api/redo', methods=['POST'])
+    @serialized_with_rebuilds
     def redo_edit():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -353,6 +359,7 @@ def create_edits_blueprint(
         return _move_group(sess, current_engine, redo_stack, undo_stack, 'new_value', forward=True)
 
     @bp.route('/api/update_volume_bulk', methods=['POST'])
+    @serialized_with_rebuilds
     def update_volume_bulk():
         """Apply a batch of cell edits as one undoable group (Fase 1.2).
 
@@ -473,6 +480,7 @@ def create_edits_blueprint(
         return send_file(buf, mimetype='application/json', as_attachment=True, download_name='edits.json')
 
     @bp.route('/api/edits/import', methods=['POST'])
+    @serialized_with_rebuilds
     def import_edits():
         sess, current_engine = get_active()
         if current_engine is None:
@@ -554,6 +562,7 @@ def create_edits_blueprint(
             return jsonify({'error': str(exc), 'trace': traceback.format_exc()}), 500
 
     @bp.route('/api/reset_edits', methods=['POST'])
+    @serialized_with_rebuilds
     def reset_edits():
         sess, current_engine = get_active()
         if current_engine is None:
