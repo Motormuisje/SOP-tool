@@ -527,7 +527,7 @@ def test_P4_an_instruction_that_changes_nothing_is_refused(items, message):
 def test_a_material_named_for_an_empty_row_is_refused_not_dropped():
     rows = TABLE + [[], ['M3 - Third', 1.0, 1.0, 1.0, 1.0, 1.0]]
 
-    with pytest.raises(ForecastLayoutError, match='rij 3 is als materiaal M7 aangewezen, maar de rij is leeg'):
+    with pytest.raises(ForecastLayoutError, match='rij 3 is als materiaal M7 aangewezen, maar is leeg in het bestand'):
         read(rows, adjust({'kind': 'read_row', 'row': 3, 'code': 'M7'}))
 
 

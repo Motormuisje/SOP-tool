@@ -439,8 +439,6 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
             continue
         label = _text(_cell(row, material_col))
         if r in forced:
-            if not any(value is not None for value in row):
-                continue        # nothing to read: _mark_adjusted refuses the instruction
             folded = ' '.join(label.casefold().split())
             if _header_cells(row, min_col) or (_is_material_title(folded)
                                                and not _holds_number(row, min_col)):
@@ -811,6 +809,9 @@ def _check_named_rows_are_no_headers(adjustments, sheet: Sheet, min_col: int) ->
     that turn its month labels into numbers do not make it a material row."""
     for row in sorted(adjustments.read_rows):
         original = sheet.rows[row - 1] if row - 1 < len(sheet.rows) else []
+        if not any(value is not None for value in original):
+            raise _misfit(f"rij {row} is als materiaal {adjustments.read_rows[row]} aangewezen, "
+                          f"maar is leeg in het bestand.")
         titled = any(_is_material_title(' '.join(_text(v).casefold().split())) for v in original)
         if _header_cells(original, min_col) or (titled and not _holds_number(original, min_col)):
             raise _misfit(f"rij {row} is in het bestand een kopregel (maanden of de titel van de "

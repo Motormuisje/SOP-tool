@@ -178,12 +178,6 @@ class Adjustments:
     def cells(self) -> Dict[Tuple[int, int], Optional[float]]:
         return {(item.row, item.col): item.value for item in self.items if item.kind == 'cell'}
 
-    @property
-    def structural(self) -> bool:
-        """True when the adjustments decide where the table is (not only what it holds)."""
-        return any(item.kind in ('header_row', 'material_column', 'last_row', 'column_month')
-                   for item in self.items)
-
     def __bool__(self) -> bool:
         return bool(self.items)
 
