@@ -38,6 +38,8 @@ def uom_suspects_payload(engine) -> dict:
         ],
         'overrides': uom_store.get_confirmed_overrides(),
         'dismissed': sorted(dismissed),
+        # Who decided, when, and the label of the unit (docs/wizard-aanpassingen.md).
+        'notes': uom_store.get_notes(),
         # Componenten waarvan de dosering na conversie < 0.1 g/ton uitkomt:
         # sterk signaal dat de bron intussen zelf gecorrigeerd is en de
         # opgeslagen factor dubbelop werkt. Console-only was onzichtbaar.

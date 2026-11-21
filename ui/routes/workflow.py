@@ -766,7 +766,7 @@ def _extract_views(loader):
     carries nor waits for three workbooks the planner may not look at.
     """
     from ui import uom_store
-    uom = upload_check.uom_state(loader, uom_store.get_dismissed())
+    uom = upload_check.uom_state(loader, uom_store.get_dismissed(), uom_store.get_notes())
     views = {kind: upload_check.extract_view(kind, None, loader, uom)
              for kind in ('bom', 'routing', 'stock')}
     return views, uom
