@@ -128,7 +128,32 @@ def test_an_ignored_second_header_is_named_by_its_own_row():
 
     table = read(rows, adjust({'kind': 'ignore_row', 'row': 3}, {'kind': 'read_row', 'row': 4, 'code': 'M2'}))
 
-    assert [b.problem.split(' opnieuw')[0] for b in table.blocking] == ["Op blad 'Blad1' staat in rij 3"]
+    assert [(b.problem, b.loaded_as) for b in table.blocking] == [(
+        "Op blad 'Blad1' staat in rij 3 opnieuw een rij met maandkoppen, anders dan de kopregel in rij 1 "
+        "(een tweede tabel?).",
+        "De 1 regel(s) vanaf die rij zijn gelezen met de maanden van de kopregel in rij 1.")]
+
+
+def test_the_plants_warning_leaves_out_exactly_the_rows_that_stopped_counting():
+    rows = [['Plant Name', 'Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['Maastricht', 'M1 - Parent', 1.0, 1.0, 1.0],
+            ['Winterswijk', 'M2 - Child', 2.0, 2.0, 2.0],
+            ['Ankerkade', 'M3 - Third', 3.0, 3.0, 3.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 3}))
+
+    (plants,) = [w for w in table.warnings if 'meer dan één plant' in w]
+    assert 'Maastricht' in plants and 'Ankerkade' in plants and 'Winterswijk' not in plants
+
+
+def test_a_second_table_whose_rows_all_stopped_counting_is_no_contradiction():
+    rows = [['Product Number Name', '2025/M11', '2025/M12', '2026/M01'], ['M1 - Parent', 10.0, 20.0, 30.0],
+            ['Product Number Name', '2026/M02', '2026/M03', '2026/M04'], ['M2 - Child', 40.0, 50.0, 60.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 4}))
+
+    assert table.blocking == [] and set(values(table)) == {'M1'}
+    assert table.row_roles[3] == 'other_header'
 
 
 def test_an_empty_row_in_the_table_has_no_role():
