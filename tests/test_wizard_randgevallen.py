@@ -102,6 +102,43 @@ def test_an_ignored_repeat_of_the_header_is_no_second_table():
     assert table.blocking == [] and set(values(table)) == {'M1', 'M2'}
 
 
+def test_an_ignored_repeat_of_a_header_of_two_months_is_no_second_table():
+    """A header of two months is a header by the title of its material column only."""
+    rows = [['Product Number Name', '2026/M01', '2026/M02'], ['M1 - Parent', 1.0, 2.0],
+            ['Product Number Name', '2026/M01', '2026/M02'], ['M2 - Child', 3.0, 4.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 3}))
+
+    assert table.blocking == [] and set(values(table)) == {'M1', 'M2'}
+
+
+def test_a_repeat_of_a_header_of_two_months_is_read_as_a_repeat():
+    rows = [['Product Number Name', '2026/M01', '2026/M02'], ['M1 - Parent', 1.0, 2.0],
+            ['Product Number Name', '2026/M01', '2026/M02'], ['M2 - Child', 3.0, 4.0]]
+
+    table = read(rows)
+
+    assert table.blocking == [] and table.row_roles[3] == 'header_repeat'
+    assert values(table) == {'M1': {'2026-01': 1.0, '2026-02': 2.0}, 'M2': {'2026-01': 3.0, '2026-02': 4.0}}
+
+
+def test_an_ignored_second_header_is_named_by_its_own_row():
+    rows = [['Product Number Name', '2025/M11', '2025/M12', '2026/M01'], ['M1 - Parent', 10.0, 20.0, 30.0],
+            ['Product Number Name', '2026/M02', '2026/M03', '2026/M04'], [None, 40.0, 50.0, 60.0]]
+
+    table = read(rows, adjust({'kind': 'ignore_row', 'row': 3}, {'kind': 'read_row', 'row': 4, 'code': 'M2'}))
+
+    assert [b.problem.split(' opnieuw')[0] for b in table.blocking] == ["Op blad 'Blad1' staat in rij 3"]
+
+
+def test_an_empty_row_in_the_table_has_no_role():
+    rows = [list(TABLE[0]), list(TABLE[1]), [], ['M2 - Child', 1.0, 1.0, 1.0, 1.0, 1.0]]
+
+    table = read(rows)
+
+    assert table.row_roles == {1: 'header', 2: 'material', 4: 'material'}
+
+
 def test_a_second_ignored_header_after_the_first_boundary_changes_nothing():
     rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
             ['M1 - Parent', 1.0, 2.0, 3.0],
