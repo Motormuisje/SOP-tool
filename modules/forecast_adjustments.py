@@ -31,6 +31,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
+from modules.forecast_table import MAX_VOLUME
+
 ADJUSTMENTS_KEY = 'forecast_adjustments'
 VERSION = 1
 
@@ -47,7 +49,9 @@ MAX_REASON = 500
 MAX_NAME = 100
 MAX_TEXT = 40
 
-_MONTH = re.compile(r'(\d{4})-(\d{2})')
+# ASCII digits only: \d also takes '２０２６-０１', which int() reads as 2026-01
+# while the month would be stored as typed, a key no plan month equals.
+_MONTH = re.compile(r'([0-9]{4})-([0-9]{2})')
 _SHA = re.compile(r'[0-9a-f]{64}')
 
 _FIELDS = {
@@ -182,11 +186,14 @@ class Adjustments:
     def __bool__(self) -> bool:
         return bool(self.items)
 
-    def columns_only(self) -> 'Adjustments':
-        """Only the answers about columns: what a candidate header is judged with."""
+    def for_rows(self, first: int, last: int) -> 'Adjustments':
+        """What a candidate header with the rows `first`..`last` (Excel rows) under it is
+        judged with: the answers about columns, and those about rows and cells in that span."""
         return Adjustments(sheet=self.sheet, file_sha256=self.file_sha256,
                            items=[item for item in self.items
-                                  if item.kind in ('material_column', 'column_month')])
+                                  if item.kind in ('material_column', 'column_month')
+                                  or (item.kind in ('ignore_row', 'read_row', 'cell')
+                                      and first <= item.row <= last)])
 
     # --- (de)serialisation ------------------------------------------------------
     def to_payload(self) -> Optional[dict]:
@@ -266,9 +273,15 @@ def _item(raw, index: int) -> Adjustment:
             raise AdjustmentError(f'{where}: de waarde ontbreekt (een getal, of leeg).')
         value = raw.get('value')
         if value is not None:
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise AdjustmentError(f'{where}: de waarde moet een getal zijn of leeg.')
-            value = float(value)
+            try:
+                value = float(value)          # an integer of 400 digits is no float
+            except OverflowError:
+                value = math.inf
+            if not abs(value) <= MAX_VOLUME:
+                raise AdjustmentError(f'{where}: de waarde moet een getal zijn of leeg, en ligt '
+                                      f'tussen -10^15 en 10^15.')
         values['value'] = value
     return Adjustment(**values)
 
@@ -315,4 +328,6 @@ def parse_json(text: Optional[str]) -> Adjustments:
         raw = json.loads(text)
     except ValueError as exc:
         raise AdjustmentError(f'De aanpassingen van de forecast zijn geen geldige JSON ({exc}).') from exc
+    except RecursionError as exc:      # thousands of nested brackets
+        raise AdjustmentError('De aanpassingen van de forecast zijn te diep genest.') from exc
     return parse(raw)

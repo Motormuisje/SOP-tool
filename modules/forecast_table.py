@@ -39,8 +39,13 @@ EXPECTED_SHEET = 'Blad1'
 # Goes up when the reader would read the same file differently. Part of the
 # fingerprint of an upload check (ui/upload_check.py): an approval given under
 # other reading rules is no approval of this reading.
-READER_VERSION = 2
+READER_VERSION = 3
 EXPECTED_MATERIAL_HEADER = 'Product Number Name'
+
+# A volume beyond this is no forecast (a code or a date pasted in a volume
+# cell, an exponent typed by mistake) and no sum of forecast volumes reaches
+# it; beyond it the plan's arithmetic would no longer be exact or finite.
+MAX_VOLUME = 1e15
 
 # Other titles the material column is known to carry. Compared after
 # lower-casing and collapsing whitespace.
@@ -61,8 +66,10 @@ MIN_STRUCTURAL_PERIODS = 3
 MAX_ROWS = 100_000
 MAX_COLS = 2_000
 
-# Matched against the header text with all whitespace removed.
-_PERIOD_RE = re.compile(r'(\d{4})[/-][Mm]?(\d{1,2})')
+# Matched against the header text with all whitespace removed. ASCII digits
+# only: \d also takes other scripts' digits ('２０２６'), and the year is kept
+# as written, so such a header would give months the plan does not have.
+_PERIOD_RE = re.compile(r'([0-9]{4})[/-][Mm]?([0-9]{1,2})')
 # '<code> - <name>': the code ends at the first dash that has whitespace on
 # both sides. A dash inside the code ('TSG06300-0025PS') is part of the code.
 # Hyphen, en dash and em dash; \s also matches a non-breaking space.
@@ -418,7 +425,8 @@ class _Scan:
 def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
                period_columns: List[Tuple[int, str]], material_col: int,
                material_title: str, forced: Optional[Dict[int, str]] = None,
-               ignored: Optional[Set[int]] = None) -> _Scan:
+               ignored: Optional[Set[int]] = None,
+               original: Optional[Sequence[Sequence[object]]] = None) -> _Scan:
     """Read every row under the header. `first_row` is the 0-based row of body[0].
 
     `material_title` is the normalised title of the material column ('' when
@@ -429,6 +437,10 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
     holds the 0-based rows the planner said do not count: they are not read,
     but a header among them still ends the table, so that ignoring the header
     of a second table never reads that table with the months of the first.
+    `original` is `body` as the file has it, when `body` holds the planner's
+    cells: whether a row is a header is judged on the file, so that cells
+    that turn the month labels of a second header into numbers never make it
+    a material row and read the table under it with the first one's months.
     """
     scan = _Scan()
     forced = forced or {}
@@ -437,33 +449,34 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         r = first_row + offset
         if not row and r not in forced:
             continue
+        source = original[offset] if original is not None else row
         label = _text(_cell(row, material_col))
         if r in forced:
             folded = ' '.join(label.casefold().split())
-            if _header_cells(row, min_col) or (_is_material_title(folded)
-                                               and not _holds_number(row, min_col)):
+            if _header_cells(source, min_col) or (_is_material_title(folded)
+                                                  and not _holds_number(source, min_col)):
                 raise _misfit(f"rij {r + 1} is een kopregel (maanden of de titel van de "
                               f"materiaalkolom) en kan geen materiaal {forced[r]} zijn.")
             scan.rows_under_other_header += scan.other_header_row is not None
             _scan_forced_row(scan, r, row, label, forced[r], period_columns)
             continue
         in_material_column = ' '.join(label.casefold().split())
-        as_header = _header_cells(row, min_col)
+        as_header = _header_cells(source, min_col)
         # The title of a material column in the material column names no
         # material: that row is a header, also with fewer months than
         # _header_cells wants (read as a material row, the rows under it got
         # the months of the first header).
         titled = (not as_header and _is_material_title(in_material_column)
-                  and not _holds_number(row, min_col))
+                  and not _holds_number(source, min_col))
         if r in ignored:
             if (as_header or titled) and scan.other_header_row is None:
-                months = as_header or _period_cells(row, min_col)
+                months = as_header or _period_cells(source, min_col)
                 if not (months == period_columns and in_material_column == material_title):
                     scan.other_header_row = r + 1
             scan.roles[r] = 'ignored'
             continue
         if as_header or titled:
-            months = as_header or _period_cells(row, min_col)
+            months = as_header or _period_cells(source, min_col)
             if months == period_columns and in_material_column == material_title:
                 scan.roles[r] = 'header_repeat'
                 continue                      # the header repeated inside the table
@@ -773,7 +786,11 @@ def _check_row_targets(adjustments, header_row: int, end: int, sheet: Sheet) -> 
 
 
 def _forced_material_column(header: Sequence[object], col: int, period_cols: Set[int],
-                            sheet: Sheet) -> _Column:
+                            sheet: Sheet, min_col: int, header_row: int) -> _Column:
+    if col < min_col:
+        # Left of an '@' anchor: the codes there belong to no row of this table.
+        raise _misfit(f"kolom {_column_letter(col)} is als materiaalkolom gekozen, maar ligt links "
+                      f"van de tabel op blad '{sheet.name}' (kopregel in rij {header_row + 1}).")
     if col in period_cols:
         raise _misfit(f"kolom {_column_letter(col)} is als materiaalkolom gekozen, maar is ook "
                       f"een maandkolom op blad '{sheet.name}'.")
@@ -808,7 +825,11 @@ def _mark_adjusted(scan: _Scan, adjustments, period_columns: List[Tuple[int, str
     month_of = dict(period_columns)
     adjusted = set()
     for (row, col) in sorted(adjustments.cells):
-        if scan.roles.get(row - 1) != 'material':
+        role = scan.roles.get(row - 1)
+        if role in ('other_header', 'header_repeat'):
+            raise _misfit(f"cel {_column_letter(col)}{row} ligt in rij {row}, een kopregel in het "
+                          f"bestand: een aangepaste cel maakt er geen materiaalregel van.")
+        if role != 'material':
             raise _misfit(f"cel {_column_letter(col)}{row} ligt in rij {row}, die geen "
                           f"materiaalregel is; geef de rij eerst een materiaal of laat de cel staan.")
         # Per row the last column of a month with a number counts: a cell left
@@ -898,7 +919,8 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
         forced, ignored = {}, set()
     period_cols = {c for c, _k in period_columns}
     if adjustments and adjustments.material_column is not None:
-        material = _forced_material_column(header, adjustments.material_column, period_cols, sheet)
+        material = _forced_material_column(header, adjustments.material_column, period_cols, sheet,
+                                           min_col, header_row)
     elif adjustments:
         # Judged on the months the header shows itself, less the columns the
         # planner said not to read: a column the planner gave a month stays a
@@ -914,7 +936,8 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                       and _is_material_title(' '.join(_text(v).casefold().split()))]
             if not adjustments.read_rows or len(titled) != 1:
                 raise
-            material = _forced_material_column(header, titled[0], period_cols, sheet)
+            material = _forced_material_column(header, titled[0], period_cols, sheet, min_col,
+                                               header_row)
     else:
         material = _material_column(sheet, header_row, header, body, min_col, period_columns)
     if adjustments:
@@ -927,7 +950,8 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
                 raise _misfit(f"cel {_column_letter(col)}{row} ligt niet in een maandkolom.")
     described = f"blad '{sheet.name}', kolom '{material.name}'"
     scan = _scan_body(body, header_row + 1, min_col, period_columns, material.col,
-                      ' '.join(material.header.casefold().split()), forced=forced, ignored=ignored)
+                      ' '.join(material.header.casefold().split()), forced=forced, ignored=ignored,
+                      original=sheet.rows[header_row + 1:end] if adjustments else None)
     if adjustments:
         _mark_adjusted(scan, adjustments, period_columns, header_row)
 
@@ -963,6 +987,16 @@ def _read_table(sheet: Sheet, header_row: int, min_col: int, notes: Sequence[str
         _check_combined(rows, adjustments.combined)
         rows = _combine_rows(rows, adjustments.combined)
     blocking, duplicate_warnings = _duplicate_findings(rows)
+    # After summing: two volumes of 1e308 are each a number, their sum is not.
+    huge = [(row.excel_row, key, value) for row in rows for key, value in row.values.items()
+            if not abs(value) <= MAX_VOLUME]
+    if huge:
+        excel_row, key, value = huge[0]
+        blocking.append(Blocking(
+            problem=(f"{len(huge)} volume(s) in de forecast zijn groter dan 10^15, wat geen forecast is "
+                     f"(bijvoorbeeld rij {excel_row}, {key}: {value:.3g})."),
+            loaded_as="Ze zijn zo gelezen.",
+            fix="Zet het juiste volume in het bestand, of pas de cel aan in de controle."))
     if scan.other_header_row is not None and scan.rows_under_other_header:
         blocking.append(Blocking(
             problem=(f"Op blad '{sheet.name}' staat in rij {scan.other_header_row} opnieuw een rij "
@@ -1128,11 +1162,14 @@ def _read_sheet(sheet: Sheet,
     complete: List[Tuple[int, ForecastTable]] = []
     errors: List[ForecastLayoutError] = []
     # Each candidate is judged with the planner's answers about the columns
-    # (which one names the materials, which month a column holds); the answers
-    # about rows belong to the table that is finally read.
-    probe = adjustments.columns_only() if adjustments else None
+    # (which one names the materials, which month a column holds) and those
+    # about the rows and cells under it: a repaired cell can be the only
+    # volume a table has. Answers about rows of another candidate, and the
+    # sums, belong to the table that is finally read.
     for index, header_row in enumerate(candidates):
         stop = candidates[index + 1] if index + 1 < len(candidates) else last
+        end = len(sheet.rows) if stop is None else min(stop, len(sheet.rows))
+        probe = adjustments.for_rows(header_row + 2, end) if adjustments else None
         try:
             complete.append((header_row, _read_table(sheet, header_row, 0, notes, formula_cells,
                                                      stop_row=stop, adjustments=probe)))
