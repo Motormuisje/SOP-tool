@@ -142,6 +142,15 @@ def uploaded(prepared):
     return sorted(p.name for p in folder.rglob("*") if p.is_file()) if folder.exists() else []
 
 
+def open_instance_month(prepared):
+    """The planning month of the instance that is open, as the server has it."""
+    body = requests.get(prepared["base"] + "/api/sessions", timeout=TIMEOUT).json()
+    active = body.get("active_session_id")
+    month = next(s["planning_month"] for group in (body.get("groups") or {}).values()
+                 for s in group if s["id"] == active)
+    return str(month).replace("/", "-")[:7]
+
+
 def month_row(page, index, count=3):
     """The label and the first `count` month cells of a row of the month table.
 
@@ -177,7 +186,12 @@ def test_the_month_of_the_instance_that_was_open_is_caught_before_anything_is_st
     forecast file has no columns that far back, will not be approved as it is."""
     page = check_page
     stale = page.input_value("#planningMonth")
-    assert stale == prepared["start"]         # restored by the page from the open instance
+    # Restored by the page from the open instance: the month it was calculated
+    # with (the server of these tests calculates in a fixed month, which need
+    # not be the start of the master data of the site's fixture).
+    assert stale == open_instance_month(prepared)
+    # An earlier cycle: the forecast file below has no columns that far back.
+    assert stale < add_months(prepared["start"], 4)
     before = (server_sessions(prepared), uploaded(prepared))
     choose(page, prepared, forecast="forecast_later")
 
