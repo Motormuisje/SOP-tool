@@ -122,6 +122,9 @@ def _save_record(record: dict) -> None:
             tmp_path.unlink()
         except OSError:
             pass
+        # Raised, not swallowed: the caller must not report a decision as
+        # saved that is not on disk (it would be gone after a restart).
+        raise
 
 
 def get_confirmed_overrides() -> Dict[str, float]:
