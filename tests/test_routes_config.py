@@ -654,3 +654,27 @@ def test_a_batch_with_a_decision_that_cannot_be_applied_is_refused_whole(config_
     assert body["error"].startswith("Niet bewaard:") and "Beslissing 2 (B)" in body["error"]
     assert uom_store.get_confirmed_overrides() == {}
     assert config_engine_app.rebuild_calls == []
+
+
+@pytest.mark.no_fixture
+def test_a_unit_decision_is_written_under_the_rebuild_lock(config_engine_app, tmp_path, monkeypatch):
+    """An apply of a reviewed instance holds the rebuild lock from its check to its
+    stored result; a decision written meanwhile would land halfway (review follow-up D2)."""
+    from ui import uom_store
+    from ui.locks import engine_rebuild_lock
+
+    uom_store.set_store_path(tmp_path / "uom_overrides.json")
+    held = []
+    real = uom_store.record_decisions
+
+    def recording(decisions):
+        # An RLock held by this thread can be taken again without blocking; one
+        # not held by anybody can be taken too. _is_owned says which it is.
+        held.append(engine_rebuild_lock._is_owned())
+        return real(decisions)
+    monkeypatch.setattr(uom_store, "record_decisions", recording)
+
+    response = config_engine_app.client.post("/api/uom/decisions", json={"decisions": [
+        {"component": "ADD", "action": "convert", "factor": 0.001}]})
+
+    assert response.get_json()["saved"] is True and held == [True]

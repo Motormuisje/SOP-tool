@@ -328,3 +328,16 @@ def test_a_unit_question_left_open_refuses_an_apply_too(app):
 
     assert response.status_code == 400 and 'eenheid' in response.get_json()['error']
     assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']
+
+
+def test_D3_no_adjustments_when_the_sheet_of_the_instance_cannot_be_told(app, monkeypatch):
+    import ui.routes.workflow as workflow
+
+    session_id = committed(app)
+    monkeypatch.setattr(workflow, '_review_sheet', lambda *_args: None)
+
+    response = app.client.post('/api/upload/review', json={
+        'session_id': session_id, 'forecast_adjustments': payload(CORRECTION)})
+
+    assert response.status_code == 400 and 'niet vast te stellen' in response.get_json()['error']
+    assert ADJUSTMENTS_KEY not in app.sessions[session_id]['extract_files']

@@ -19134,7 +19134,14 @@ async function _ucReviewPost(url, body, ms) {
     try {
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                        body: JSON.stringify(body), signal: controller.signal });
-        const data = await res.json().catch(() => ({}));
+        let data;
+        try {
+            data = await res.json();
+        } catch (err) {
+            // The headers came, the body did not before the deadline: no answer.
+            if (controller.signal.aborted) throw err;
+            data = {};
+        }
         return { ok: res.ok, status: res.status, data };
     } catch (err) {
         return { ok: false, status: 0, data: {}, failure: (err && err.message) || String(err) };
