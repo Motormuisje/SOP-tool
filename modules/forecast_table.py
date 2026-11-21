@@ -816,11 +816,12 @@ def _adjusted_body(sheet: Sheet, header_row: int, end: int, adjustments
 
 def _mark_adjusted(scan: _Scan, adjustments, period_columns: List[Tuple[int, str]],
                    header_row: int) -> None:
-    """Record the planner's rows and cells in the reading, and refuse what has no effect."""
-    for row in sorted(adjustments.read_rows):
-        if scan.roles.get(row - 1) != 'material':
-            raise _misfit(f"rij {row} is als materiaal {adjustments.read_rows[row]} aangewezen, "
-                          f"maar de rij is leeg of ligt buiten de tabel.")
+    """Record the planner's cells in the reading, and refuse those that have no effect.
+
+    A row named a material is always read as one (_scan_forced_row); a named
+    row outside the table, empty in the file or a header in the file was
+    refused before the scan (_check_row_targets, _check_named_rows_are_no_headers).
+    """
     cells_of = {r.excel_row: cells for r, cells in zip(scan.rows, scan.row_cells)}
     month_of = dict(period_columns)
     adjusted = set()

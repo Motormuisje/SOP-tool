@@ -125,9 +125,61 @@ def test_the_anchored_table_reads_its_own_material():
 
 @pytest.mark.parametrize('extra', [[], [{'kind': 'header_row', 'row': 2}]])
 def test_forced_material_column_cannot_cross_the_anchor_boundary(extra):
-    with pytest.raises(ForecastLayoutError, match='kolom A is als materiaalkolom gekozen, maar ligt '
-                                                   'links van de tabel'):
+    with pytest.raises(ForecastLayoutError, match="kolom A is als materiaalkolom gekozen, maar ligt "
+                                                   "links van de tabel op blad 'Blad1' \\(kopregel in rij 2\\)"):
         read(ANCHORED, adjust({'kind': 'material_column', 'col': 0}, *extra))
+
+
+def test_the_table_may_stop_at_the_last_row_of_the_sheet():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 1.0, 2.0, 3.0], ['M2 - Child', 4.0, 5.0, 6.0]]
+
+    table = read(rows, adjust({'kind': 'last_row', 'row': 3}))
+
+    assert set(values(table)) == {'M1', 'M2'}
+
+
+def test_a_column_filled_in_the_first_row_under_the_header_only_can_be_named():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03', None],
+            ['M1 - Parent', 1.0, 2.0, 3.0, 4.0], ['M2 - Child', 1.0, 2.0, 3.0, None]]
+
+    table = read(rows, adjust({'kind': 'column_month', 'col': 4, 'month': '2026-04'}))
+
+    assert values(table)['M1']['2026-04'] == 4.0
+
+
+def test_a_code_column_under_a_month_title_is_found_once_the_planner_drops_that_month():
+    """'2026/M01' typed above the codes: every column reads as a month and none names
+    the materials, until the planner says that column holds no month."""
+    rows = [['2026/M01', '2026/M02', '2026/M03', '2026/M04'],
+            ['M1 - Parent', 1.0, 2.0, 3.0], ['M2 - Child', 4.0, 5.0, 6.0]]
+    with pytest.raises(ForecastLayoutError):
+        read(rows)
+
+    table = read(rows, adjust({'kind': 'column_month', 'col': 0, 'month': None}))
+
+    assert values(table) == {'M1': {'2026-02': 1.0, '2026-03': 2.0, '2026-04': 3.0},
+                             'M2': {'2026-02': 4.0, '2026-03': 5.0, '2026-04': 6.0}}
+
+
+def test_a_table_whose_every_material_row_is_taken_out_says_it_has_none():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+            ['M1 - Parent', 1.0, 2.0, 3.0], ['M2 - Child', 4.0, 5.0, 6.0]]
+
+    with pytest.raises(ForecastLayoutError) as refused:
+        read(rows, adjust({'kind': 'ignore_row', 'row': 2}, {'kind': 'ignore_row', 'row': 3}))
+
+    assert str(refused.value) == ("Forecast niet ingelezen. Op blad 'Blad1', kolom 'Product Number Name' "
+                                  "staat geen enkele materiaalregel onder de kopregel (rij 1).")
+
+
+def test_only_a_volume_below_zero_is_marked_negative():
+    rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'], ['M1 - Parent', 0.0, 0.5, -0.5]]
+
+    table = read(rows)
+
+    assert table.cell_marks == {(2, 3): 'negative'}
+    assert any('1 volumecel(len) zijn negatief' in w for w in table.warnings)
 
 
 def test_the_material_column_of_the_anchored_table_can_still_be_confirmed():
