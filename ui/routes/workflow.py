@@ -98,6 +98,7 @@ def create_workflow_blueprint(
             classify_upload_exception,
             save_sessions_to_disk,
             global_config,
+            get_active,
         )
 
     @bp.route('/api/upload/sheet', methods=['POST'])
@@ -912,6 +913,7 @@ def _upload_single_file(
     classify_upload_exception,
     save_sessions_to_disk,
     global_config=None,
+    get_active=None,
 ):
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
@@ -929,7 +931,10 @@ def _upload_single_file(
     folder = _new_upload_folder(out_upload_dir)
     file_path = folder / safe_name
     try:
-        folder.mkdir()
+        folder.mkdir()          # new: an existing folder is not this upload's, and is left alone
+    except Exception as exc:
+        return jsonify(classify_upload_exception(exc, 'opslaan upload')), 400
+    try:
         upload.save(str(file_path))
     except Exception as exc:
         shutil.rmtree(folder, ignore_errors=True)
@@ -963,7 +968,7 @@ def _upload_single_file(
             global_config,
         )
         session_id = str(uuid.uuid4())
-        sessions[session_id] = _session_payload(
+        session = _session_payload(
             session_id,
             file_path,
             upload.filename,
@@ -973,10 +978,9 @@ def _upload_single_file(
             months_actuals=months_actuals,
             months_forecast=months_forecast,
         )
-        set_active_session_id(session_id)
-        save_sessions_to_disk()
-
-        return jsonify({
+        # Put together before anything is registered: once the session is
+        # stored, nothing may still fail and report an upload that did not happen.
+        answer = jsonify({
             'success': True,
             'session_id': session_id,
             'filename': upload.filename,
@@ -986,9 +990,24 @@ def _upload_single_file(
             'months_forecast': months_forecast,
             'summary': _upload_summary(loader),
         })
+        active_before = ((get_active() if get_active else (None, None))[0] or {}).get('id')
+        sessions[session_id] = session
+        try:
+            set_active_session_id(session_id)
+            save_sessions_to_disk()
+        except Exception:
+            # An upload that answers with an error has changed nothing.
+            sessions.pop(session_id, None)
+            with contextlib.suppress(Exception):
+                set_active_session_id(active_before)
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+        return answer
     except Exception as exc:
         import traceback
         print(f'[upload-single] session error: {traceback.format_exc()}')
+        # No session reads the folder: it was not registered, or taken out again.
+        shutil.rmtree(folder, ignore_errors=True)
         return jsonify(classify_upload_exception(exc, 'sessie aanmaken')), 400
 
 

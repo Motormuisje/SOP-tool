@@ -18,6 +18,7 @@ from ui.state_snapshot import (
     restore_machines_from_snapshot,
     snapshot_engine_state,
 )
+from ui.locks import engine_rebuild_lock
 from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK
 from ui.workbench_state import master_content as engine_master_content
 from ui.workbench_state import snapshot as workbench_snapshot
@@ -289,35 +290,43 @@ def create_scenarios_blueprint(
         if not scenario_id or scenario_id not in scenarios:
             return jsonify({'error': 'Scenario not found'}), 404
 
-        active_session_id = get_active_session_id()
         sc = scenarios[scenario_id]
-        if sc['session_id'] != active_session_id:
+        # The session of the engine read above, not a second question which
+        # session is active: a switch in between would load another session's
+        # scenario into this one (review round 2, R5).
+        if sc['session_id'] != (sess or {}).get('id'):
             return jsonify({'error': 'Scenario belongs to a different session'}), 403
 
         # Loading changes the engine, the session and the shared config step
         # by step. A failure in a later step (valuation parameters, machines,
         # the workbench) left the session half restored with nothing to go
         # back to (N21): now everything is put back as it was.
-        engine_before = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
-        session_before = {key: copy.deepcopy(sess[key]) for key in _LOAD_SESSION_KEYS if key in sess}
-        global_before = {key: copy.deepcopy(global_config.get(key))
-                         for key in ('valuation_params', 'purchased_and_produced')}
-        fte_before = getattr(current_engine, 'fte_results', None)
-        try:
-            return _load_scenario_into(sess, current_engine, sc, scenario_id)
-        except Exception as exc:
-            restore_engine_state(current_engine, engine_before, global_config)
-            for key in _LOAD_SESSION_KEYS:
-                sess.pop(key, None)
-            sess.update(session_before)
-            for key, value in global_before.items():
-                if value is None:
-                    global_config.pop(key, None)
-                else:
-                    global_config[key] = value
-            current_engine.fte_results = fte_before
-            return jsonify({'error': ('Laden mislukt; de stand van voor het laden is teruggezet. '
-                                      f'({exc})')}), 500
+        # Under the lock of every full rebuild: a rebuild in between would swap
+        # the session's engine while this one is being restored (R6).
+        with engine_rebuild_lock:
+            engine_before = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
+            session_before = {key: copy.deepcopy(sess[key]) for key in _LOAD_SESSION_KEYS if key in sess}
+            global_before = {key: copy.deepcopy(global_config.get(key))
+                             for key in ('valuation_params', 'purchased_and_produced')}
+            # The workbench recalculation assigns new objects (it never edits
+            # them in place), so the references are what there is to put back.
+            fte_before = (getattr(current_engine, 'fte_results', None),
+                          getattr(current_engine, 'fte_engine', None))
+            try:
+                return _load_scenario_into(sess, current_engine, sc, scenario_id)
+            except Exception as exc:
+                restore_engine_state(current_engine, engine_before, global_config)
+                for key in _LOAD_SESSION_KEYS:
+                    sess.pop(key, None)
+                sess.update(session_before)
+                for key, value in global_before.items():
+                    if value is None:
+                        global_config.pop(key, None)
+                    else:
+                        global_config[key] = value
+                current_engine.fte_results, current_engine.fte_engine = fte_before
+                return jsonify({'error': ('Laden mislukt; de stand van voor het laden is teruggezet. '
+                                          f'({exc})')}), 500
 
     def _load_scenario_into(sess, current_engine, sc, scenario_id):
         restored_results = {}

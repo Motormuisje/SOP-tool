@@ -43,11 +43,15 @@ class BOMEngine:
         result: Dict[str, Dict[str, float]] = {}
         children = self.parent_children.get(parent_mat, [])
         for child, qty_per in children:
-            child_demand = {}
-            for period in self.periods:
-                parent_qty = production_plan.get(period, 0.0)
-                child_demand[period] = parent_qty * qty_per
-            result[child] = child_demand
+            # A component on two positions of one recipe needs both: summed,
+            # where the second row used to replace the first.
+            child_demand = result.get(child)
+            if child_demand is None:
+                result[child] = {period: production_plan.get(period, 0.0) * qty_per
+                                 for period in self.periods}
+            else:
+                for period in self.periods:
+                    child_demand[period] += production_plan.get(period, 0.0) * qty_per
         return result
 
     def create_dependent_demand_rows(
@@ -105,8 +109,7 @@ class BOMEngine:
             qty_per = None
             for b in self.data.bom:
                 if b.parent_material == parent_mat and b.component_material == child_mat:
-                    qty_per = b.quantity_per
-                    break
+                    qty_per = b.quantity_per if qty_per is None else qty_per + b.quantity_per
 
             rows.append(PlanningRow(
                     material_number=parent_mat,

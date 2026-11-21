@@ -1886,6 +1886,30 @@ def test_a_parent_with_several_boms_is_read_with_its_production_bom(app):
     assert 'verbruik 1 (stuklijst 00005231' in warning[0]
 
 
+def test_the_lowest_alternative_wins_also_when_the_column_was_read_as_float():
+    """Review round 2, R3: with a blank in the column pandas reads 2 and 10 as
+    '2.0' and '10.0', which sort the other way round as text. Without a
+    production BOM the warning must not call the kept one the production BOM."""
+    from modules.data_loader import DataLoader
+    from modules.models import BOMItem
+
+    def item(component, qty, alternative):
+        return BOMItem(plant='NLK1', parent_material='P', parent_name='Parent',
+                       component_material=component, component_name='', quantity_per=qty,
+                       bill_of_material='00000001', alternative_bom=alternative, bom_usage=None)
+
+    loader = DataLoader.__new__(DataLoader)
+    loader.load_warnings = []
+    loader.bom = [item('A', 0.5, '10.0'), item('B', 0.5, '10.0'), item('A', 0.3, '2.0'), item('C', 0.7, '2.0')]
+
+    loader._keep_one_bom_per_parent('BOM')
+
+    assert sorted((i.component_material, i.alternative_bom) for i in loader.bom) == [('A', '2.0'), ('C', '2.0')]
+    message = loader.load_warnings[0]['message']
+    assert 'alternatief 2)' in message and 'laagste verbruik' in message
+    assert 'gerekend wordt met de productiestuklijst' not in message
+
+
 def test_the_bom_is_shown_with_what_the_loader_took_every_row_for(app, extracts):
     check = preview(app, files=extracts)
 
