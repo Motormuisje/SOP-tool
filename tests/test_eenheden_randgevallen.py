@@ -92,6 +92,28 @@ def test_a_coproduct_raises_the_output_the_recipe_is_judged_against_by_its_own_q
     assert [(w.parent_material, w.total_ratio) for w in warnings] == [('ZEEF', 3.5)]
 
 
+# The greedy pick itself, with bounds that floats hold exactly (upper, lower, factor).
+@pytest.mark.parametrize('items, trusted, bounds, flagged, remaining', [
+    # stops as soon as the remainder is on the upper bound: B is not converted
+    ([('A', 2.0), ('B', 1.0)], 0.0, (2.0, 0.5, 0.5), ['A'], 2.0),
+    # a conversion that lands exactly on the lower bound is allowed
+    ([('A', 2.0)], 0.0, (0.4, 0.5, 0.25), ['A'], 0.5),
+    # ends exactly on the upper bound: nothing is taken back
+    ([('A', 1.0)], 0.5, (1.0, 0.25, 0.5), ['A'], 1.0),
+    # still too high: a line exactly as large as the upper bound is taken back
+    ([('A', 1.0)], 1.0, (1.0, 0.25, 0.5), [], 2.0),
+])
+def test_the_greedy_pick_on_its_bounds(items, trusted, bounds, flagged, remaining):
+    from modules.uom_guard import _flag_recipe
+    upper, lower, factor = bounds
+    rows = [item('MIX', code, qty) for code, qty in items]
+
+    picked, left = _flag_recipe(rows, trusted, upper, lower, factor)
+
+    assert [i.component_material for i in picked] == flagged
+    assert left == remaining
+
+
 # ---------------------------------------------------------------------------
 # The unit store
 # ---------------------------------------------------------------------------
@@ -103,6 +125,11 @@ def test_a_note_text_exactly_at_its_limit_is_accepted_one_more_is_not(key, limit
 
     assert uom_store.decision_problems([dict(decision, **{key: 'x' * limit})]) == []
     assert len(uom_store.decision_problems([dict(decision, **{key: 'x' * (limit + 1)})])) == 1
+
+
+@pytest.mark.parametrize('batch', [{'component': 'A'}, 'A', None, 5])
+def test_a_batch_that_is_no_list_is_one_problem(batch):
+    assert uom_store.decision_problems(batch) == ['De beslissingen zijn geen lijst.']
 
 
 @pytest.mark.parametrize('decision', [{'component': 'A', 'action': 'convert'},
@@ -159,6 +186,16 @@ def test_reading_a_store_skips_every_factor_that_cannot_apply(store):
     uom_store.set_store_path(store)
 
     assert uom_store.get_confirmed_overrides() == {'TWEE': 2.0, 'KG': 0.001}
+
+
+def test_reading_a_store_keeps_only_the_notes_of_decided_components(store):
+    store.write_text(json.dumps({
+        'overrides': {'KG': 0.001}, 'dismissed': {'LATEN': True},
+        'notes': {'KG': {'label': 'kg naar ton', 'by': 'S'}, 'LATEN': {'by': 'B'},
+                  'WEG': {'by': 'niemand beslist hierover'}, 'KAPOT': 'geen object'}}), encoding='utf-8')
+    uom_store.set_store_path(store)
+
+    assert uom_store.get_notes() == {'KG': {'label': 'kg naar ton', 'by': 'S'}, 'LATEN': {'by': 'B'}}
 
 
 @pytest.mark.parametrize('content', ['[1, 2]', '{kapot', '"tekst"'])

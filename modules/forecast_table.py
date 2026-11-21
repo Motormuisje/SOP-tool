@@ -455,11 +455,8 @@ def _scan_body(body: Sequence[Sequence[object]], first_row: int, min_col: int,
         source = original[offset] if original is not None else row
         label = _text(_cell(row, material_col))
         if r in forced:
-            folded = ' '.join(label.casefold().split())
-            if _header_cells(source, min_col) or (_is_material_title(folded)
-                                                  and not _holds_number(source, min_col)):
-                raise _misfit(f"rij {r + 1} is een kopregel (maanden of de titel van de "
-                              f"materiaalkolom) en kan geen materiaal {forced[r]} zijn.")
+            # No header in the file: _check_named_rows_are_no_headers refused that
+            # before the scan, on every cell of the row.
             scan.rows_under_other_header += scan.other_header_row is not None
             _scan_forced_row(scan, r, row, label, forced[r], period_columns)
             continue
