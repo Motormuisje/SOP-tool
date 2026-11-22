@@ -173,6 +173,33 @@ def test_a_table_whose_every_material_row_is_taken_out_says_it_has_none():
                                   "staat geen enkele materiaalregel onder de kopregel (rij 1).")
 
 
+MARKED = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'],
+          ['M1 - Parent', 1.0, 2.0, 3.0], ['M2 - Child', 4.0, 5.0, 6.0]]
+
+
+def test_a_header_row_just_below_the_sheet_is_refused_by_name():
+    with pytest.raises(ForecastLayoutError, match="de kopregel \\(rij 4\\) ligt onder de laatste rij van "
+                                                   "blad 'Blad1' \\(rij 3\\)"):
+        read(MARKED, adjust({'kind': 'header_row', 'row': 4}))
+
+
+def test_a_table_cannot_stop_on_its_marked_header_but_can_on_the_row_under_it():
+    with pytest.raises(ForecastLayoutError, match='de tabel stopt na rij 1, boven of op de kopregel \\(rij 1\\)'):
+        read(MARKED, adjust({'kind': 'last_row', 'row': 1}))
+
+    assert set(values(read(MARKED, adjust({'kind': 'last_row', 'row': 2})))) == {'M1'}
+
+
+def test_a_table_above_the_marked_header_is_named_with_both_rows():
+    rows = [['Artikel', '2025/M01', '2025/M02', '2025/M03'], ['M9 - Oud', 7.0, 8.0, 9.0], []] + MARKED
+
+    table = read(rows)
+
+    assert [(b.problem, b.loaded_as) for b in table.blocking] == [(
+        "Op blad 'Blad1' staat boven de kopregel in rij 4 nog een tabel met maandkolommen (kopregel in rij 1).",
+        "Alleen de tabel vanaf rij 4 is gelezen; de regels erboven niet.")]
+
+
 def test_only_a_volume_below_zero_is_marked_negative():
     rows = [['Product Number Name', '2026/M01', '2026/M02', '2026/M03'], ['M1 - Parent', 0.0, 0.5, -0.5]]
 
