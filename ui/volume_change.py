@@ -342,24 +342,14 @@ def recalc_material_subtree(
         inventory_overrides=inventory_overrides,
     )
 
-    queue = list(root_children.keys())
-    visited = {root_material}
-    while queue:
-        child_mat = queue.pop(0)
-        if child_mat in visited:
-            continue
-        visited.add(child_mat)
-        grandchildren = recalc_one_material(
-            current_engine,
-            child_mat,
-            inv_eng,
-            bom_eng,
-            periods_list,
-            override_forecast=False,
-            preserve_l05=True,
-            inventory_overrides=inventory_overrides,
-        )
-        queue.extend(gc for gc in grandchildren if gc not in visited)
+    from ui.cascade import cascade_descendants, material_count
+    cascade_descendants(
+        root_children,
+        lambda child_mat: recalc_one_material(
+            current_engine, child_mat, inv_eng, bom_eng, periods_list,
+            override_forecast=False, preserve_l05=True, inventory_overrides=inventory_overrides),
+        material_count(current_engine), root=root_material)
+
 
 def recalculate_capacity_and_values(current_engine, sess):
     """Run capacity + value planning after volume cascades."""
@@ -742,23 +732,13 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
 
         # Full downstream cascade: recalculate every affected child (and deeper levels)
         inv_eng = InventoryEngine(current_engine.data)
-        queue = list(children_demand.keys())
-        visited = {material_number}
-        while queue:
-            child_mat = queue.pop(0)
-            if child_mat in visited:
-                continue
-            visited.add(child_mat)
-            grandchildren = recalc_one_material(
-                current_engine,
-                child_mat,
-                inv_eng,
-                bom_eng,
-                periods_list,
-                override_forecast=False,
-                inventory_overrides=_inventory_overrides,
-            )
-            queue.extend(gc for gc in grandchildren if gc not in visited)
+        from ui.cascade import cascade_descendants, material_count
+        cascade_descendants(
+            children_demand,
+            lambda child_mat: recalc_one_material(
+                current_engine, child_mat, inv_eng, bom_eng, periods_list,
+                override_forecast=False, inventory_overrides=_inventory_overrides),
+            material_count(current_engine), root=material_number)
 
         if not defer_recalc:
             recalculate_capacity_and_values(current_engine, sess)
