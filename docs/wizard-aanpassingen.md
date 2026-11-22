@@ -341,6 +341,14 @@ test die op de oude code faalt:
 | Een cel die ongewijzigd werd opgeslagen, werd afgerond op zes decimalen | Houdt het exacte getal |
 | `1.234` is in het Nederlands 1234 en in het Engels 1,234 (`1,234` andersom): een factor 1.000, ook als deler van een eenheid | De pagina zegt eerst hoe ze het getal leest; nogmaals opslaan bevestigt |
 
+Buiten de wizard, gevonden door de voorraadbalans-invariant op het
+Winterswijk-werkboek (22-11): na een planbewerking werd een component met twee
+ouders één keer herberekend, op het eerste pad. Zijn voorraad en inkoopplan
+hoorden dan bij de vraag van de eerste ouder alleen (mangaanerts 150000535:
+19,8 t verschil). De cascade herberekent zo'n component nu na elke ouder
+(`ui/cascade.cascade_descendants`, `tests/test_cascade_volgorde.py`). Het
+Maastricht-werkboek heeft zo'n component niet onder één forecastmateriaal.
+
 Nagegaan zonder fout, met test: een eenheidsfactor komt precies één keer in de
 afgeleide vraag (berekenen, opnieuw, herstart, toepassen) en verdwijnt weer na
 intrekken; *Toepassen* herhaalt de echte planbewerkingen en noemt precies de
