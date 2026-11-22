@@ -319,6 +319,67 @@ def test_a_plan_edit_during_an_apply_waits_and_is_neither_lost_nor_left_out(app,
     assert live['M1']['2026-01'] == (100.0 if store_fails else 1000.0)
 
 
+@pytest.mark.parametrize('seed', range(3))
+def test_after_any_mix_of_edits_and_applies_the_live_engine_is_what_a_rebuild_gives(app, seed):
+    """Threads edit plan cells and apply corrections at once, from fixed seeds. Every
+    write is serialised with every build, so whatever order they took, the live plan
+    must be the plan a rebuild from what is stored gives (and every edit answered 200
+    is in what is stored). A consistency check only: it also passed before the edit
+    routes took the rebuild lock (the window is too narrow to hit by chance); the
+    test above, which holds the apply in that window, is the one that fails then."""
+    import copy
+    import random
+    import time
+    from ui.engine_rebuild import build_clean_engine_for_session
+    add_routes(app, edits=True)
+
+    def slow_replay(sess, engine):
+        skipped = real_replay(sess, engine)
+        time.sleep(0.05)
+        return skipped
+    app.replay['fn'] = slow_replay
+    session_id = committed(app)
+    calculate(app)
+    answers = []
+
+    def worker(index):
+        rnd = random.Random(seed * 100 + index)
+        client = app.app.test_client()
+        for _ in range(5):
+            if rnd.random() < 0.6:
+                month, value = rnd.choice(['2026-02', '2026-03']), float(rnd.randint(1, 900))
+                status = client.post('/api/update_volume', json={
+                    'line_type': DF, 'material_number': 'M1', 'period': month, 'new_value': value}).status_code
+                answers.append(('edit', month, value, status))
+            else:
+                body = payload(dict(CORRECTION, value=float(rnd.randint(1, 900))))
+                opened = client.post('/api/upload/review', json={'session_id': session_id}).get_json()
+                checked = client.post('/api/upload/review', json={
+                    'session_id': session_id, 'forecast_adjustments': body}).get_json()
+                status = client.post('/api/upload/review/apply', json={
+                    'session_id': session_id, 'forecast_adjustments': body,
+                    'approved': checked['preview']['digest'], 'state': opened['review']['state']}).status_code
+                answers.append(('apply', None, body['items'][0]['value'], status))
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(300)
+
+    assert all(status in (200, 409) for *_rest, status in answers), answers
+    assert all(status == 200 for kind, *_rest, status in answers if kind == 'edit'), answers
+    sess = app.sessions[session_id]
+    copied = copy.deepcopy({k: v for k, v in sess.items() if k not in ('engine', 'clean_engine')})
+    rebuilt = build_clean_engine_for_session(copied, {})
+    with app.app.app_context():
+        real_replay(copied, rebuilt)
+    assert demand(sess['engine']) == demand(rebuilt), (seed, answers)
+    edited = {month for kind, month, _value, status in answers if kind == 'edit' and status == 200}
+    for month in edited:
+        assert pending_edit_key(DF, 'M1', '', month) in sess['pending_edits'], (seed, month)
+
+
 def test_a_calculate_during_an_apply_waits_and_calculates_with_the_applied_reading(app):
     session_id = committed(app)
     calculate(app)
