@@ -111,4 +111,5 @@ def master_counts(master: dict) -> dict:
         'valuation_params': 1 if master.get('valuation_params') else 0,
     }
     counts.update({name: len(master.get(name) or {}) for name in FTE_DATASETS})
+    counts['boat_plan'] = sum(len(months or {}) for months in (master.get('boat_plan') or {}).values())
     return counts

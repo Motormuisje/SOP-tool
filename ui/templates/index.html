@@ -997,6 +997,7 @@
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('fte',this)">Capaciteit &amp; FTE</button>
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('inzet',this)">Machine-inzet</button>
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('inventory',this)">Inventory</button>
+            <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('boats',this)">Botenplanning</button>
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" id="momTabBtn" onclick="showTab('mom',this)">MoM</button>
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('log',this)">Log</button>
             <button class="tab-btn text-slate-400 px-4 py-2 rounded-lg whitespace-nowrap text-xs md:text-sm flex-shrink-0" onclick="showTab('config',this);loadConfigTab()">Config</button>
@@ -1564,6 +1565,40 @@
 
         <!-- Machine-inzet Tab (fase 1: omstellingen & combinaties;
              de planning is de bron, dit tabblad leest) -->
+        <div id="boats-tab" class="tab-content hidden">
+            <div id="boatsEmpty" class="card rounded-xl p-6 text-slate-400 text-sm">Botenplanning laden...</div>
+            <div id="boatsBody" class="hidden">
+                <div class="card rounded-xl p-6 mb-4">
+                    <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
+                        <h3 class="font-semibold">Botenplanning per grondstof</h3>
+                        <span id="boatsVersion" class="text-xs text-slate-500"></span>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-3">Vul per grondstof en per maand in hoeveel er met de boot binnenkomt. Een boot is de inkoopontvangst
+                        (lijn 06) van die maand: de planning rondt haar niet af op de bestelhoeveelheid en bestelt in die maand niets bij. In de maanden
+                        zonder boot rekent de planning zoals altijd; een <span style="color:#fbbf24">ontvangst zonder boot</span> is aanvoer die nog niet is afgesproken.
+                        De boten staan in de masterdata: ze gelden voor elke instantie en blijven staan bij een nieuwe maandupload.
+                        De <b>levertijd</b> bepaalt hoeveel maanden eerder de bestelling in het inkoopplan (lijn 07) staat.</p>
+                    <div id="boatsStale" class="hidden mb-3 px-3 py-2 rounded text-sm" style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35)"></div>
+                    <div class="flex flex-wrap items-center gap-3 mb-3 text-xs">
+                        <input id="boatsSearch" type="text" placeholder="Zoek op nummer of naam" oninput="renderBoatPlan()"
+                               class="bg-slate-700 rounded px-2 py-1 text-xs" style="width:220px">
+                        <label class="flex items-center gap-1 text-slate-300"><input id="boatsOnlyRaw" type="checkbox" checked onchange="renderBoatPlan()"> alleen grondstoffen</label>
+                        <label class="flex items-center gap-1 text-slate-300"><input id="boatsOnlyWith" type="checkbox" onchange="renderBoatPlan()"> alleen met boten</label>
+                        <span id="boatsCount" class="text-slate-500"></span>
+                        <span class="flex-1"></span>
+                        <span id="boatsDirty" class="hidden" style="color:#fbbf24">niet opgeslagen wijzigingen</span>
+                        <button id="boatsResetBtn" onclick="resetBoatPlan()" disabled class="px-3 py-1 rounded bg-slate-700 text-slate-200 disabled:opacity-50">Ongedaan maken</button>
+                        <button id="boatsSaveBtn" onclick="saveBoatPlan()" disabled class="btn-success text-white px-3 py-1 rounded disabled:opacity-50">Opslaan en herberekenen</button>
+                    </div>
+                    <div class="overflow-x-auto" style="max-height:68vh;overflow-y:auto">
+                        <table id="boatsTable" class="text-xs" style="border-collapse:separate;border-spacing:0"></table>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-3">Onder elk invulveld: <b>ontv.</b> = de inkoopontvangst die de open instantie nu rekent,
+                        <b>vrd</b> = de voorraad aan het eind van de maand (<span style="color:#f87171">rood</span>: onder de minimale doelvoorraad).
+                        De maanden rechts van de streep liggen voorbij de planningshorizon: een boot die daar staat, telt mee zodra de planning die maand bereikt.</p>
+                </div>
+            </div>
+        </div>
         <div id="inzet-tab" class="tab-content hidden">
             <div id="inzetEmpty" class="card rounded-xl p-6 text-slate-400 text-sm">Voer eerst een berekening uit.</div>
             <div id="inzetBody" class="hidden">
@@ -2685,6 +2720,7 @@ function showTab(name, btn) {
     if (name === 'fte') loadFteWorkbench();
     if (name === 'inzet') loadMachineInzet();
     if (name === 'inventory') loadInventoryData();
+    if (name === 'boats') loadBoatPlan();
     if (name === 'config') loadConfigTab();
     if (name === 'mom') loadMoMTab();
 }
@@ -16342,6 +16378,302 @@ async function exportDB() {
 }
 
 // Legacy viewMoM â€” now just switches to the MoM tab
+
+// ---------------------------------------------------------------------------
+// Botenplanning: vaste aanvoer per grondstof en maand (masterdata).
+// ---------------------------------------------------------------------------
+let _boatState = { data: null, boats: {}, leadTimes: {}, loadSeq: 0, saving: false };
+
+const _BOAT_MONTHS = ['jan', 'feb', 'mrt', 'apr', 'mei', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+function _boatMonthLabel(period) {
+    return _BOAT_MONTHS[parseInt(period.slice(5, 7), 10) - 1] + " '" + period.slice(2, 4);
+}
+
+function _boatNumber(value, digits = 1) {
+    if (value === null || value === undefined || Number.isNaN(Number(value))) return '';
+    return Number(value).toLocaleString('nl-NL', { maximumFractionDigits: digits });
+}
+
+function _boatHasChanges() {
+    return Object.keys(_boatState.boats).some(m => Object.keys(_boatState.boats[m]).length > 0)
+        || Object.keys(_boatState.leadTimes).length > 0;
+}
+
+function _boatRow(material) {
+    return ((_boatState.data || {}).rows || []).find(r => r.material === material);
+}
+
+// De hoeveelheid die het scherm voor een maand toont: de eigen, nog niet
+// opgeslagen invoer, anders wat in de masterdata staat.
+function _boatValue(row, period) {
+    const edits = _boatState.boats[row.material] || {};
+    if (Object.prototype.hasOwnProperty.call(edits, period)) return edits[period];
+    const stored = row.boats[period];
+    return stored === undefined ? null : stored;
+}
+
+// Invoer die nog niet is opgeslagen overleeft elke verversing: ze zegt "zet
+// deze maand op X", en dat blijft waar, ook als de masterdata intussen door
+// iemand anders is gewijzigd. Wat intussen al zo in de masterdata staat, is
+// geen wijziging meer en valt weg.
+function _boatPruneDrafts() {
+    const rows = ((_boatState.data || {}).rows) || [];
+    const byMaterial = Object.fromEntries(rows.map(r => [r.material, r]));
+    for (const material of Object.keys(_boatState.boats)) {
+        const row = byMaterial[material];
+        const edits = _boatState.boats[material];
+        if (row) {
+            for (const period of Object.keys(edits)) {
+                if (Math.abs((edits[period] || 0) - (row.boats[period] || 0)) < 1e-9) delete edits[period];
+            }
+        }
+        if (!Object.keys(edits).length) delete _boatState.boats[material];
+    }
+    for (const material of Object.keys(_boatState.leadTimes)) {
+        const row = byMaterial[material];
+        if (row && row.lead_time_set && row.lead_time === _boatState.leadTimes[material]) delete _boatState.leadTimes[material];
+    }
+}
+
+async function loadBoatPlan() {
+    const mine = ++_boatState.loadSeq;
+    try {
+        const res = await fetch('/api/boat_plan');
+        const data = await res.json();
+        if (mine !== _boatState.loadSeq) return;
+        if (!res.ok || data.error) {
+            document.getElementById('boatsEmpty').textContent = data.error || 'Botenplanning niet beschikbaar.';
+            document.getElementById('boatsEmpty').classList.remove('hidden');
+            document.getElementById('boatsBody').classList.add('hidden');
+            return;
+        }
+        _boatState.data = data;
+        _boatPruneDrafts();
+        document.getElementById('boatsEmpty').classList.add('hidden');
+        document.getElementById('boatsBody').classList.remove('hidden');
+        // Staat de cursor in een invulveld, dan tekent het scherm niet opnieuw:
+        // dat zou de tekst wissen die nog niet is vastgelegd. Het veld legt
+        // zichzelf vast bij het verlaten en tekent het scherm dan alsnog.
+        const active = document.activeElement;
+        const typing = active && active.tagName === 'INPUT' && active.closest
+            && active.closest('#boatsTable');
+        if (!typing) renderBoatPlan();
+    } catch (err) {
+        notify('Botenplanning laden mislukt: ' + err, 'error', 5000);
+    }
+}
+
+function renderBoatPlan() {
+    const data = _boatState.data;
+    if (!data) return;
+    const search = (document.getElementById('boatsSearch').value || '').trim().toLowerCase();
+    const onlyRaw = document.getElementById('boatsOnlyRaw').checked;
+    const onlyWith = document.getElementById('boatsOnlyWith').checked;
+    const horizon = new Set(data.periods);
+    const lastPlanned = data.periods[data.periods.length - 1];
+
+    const hasBoats = row => data.timeline.some(p => (_boatValue(row, p) || 0) > 0)
+        || row.boats_before > 0 || row.boats_after > 0;
+    const rows = data.rows.filter(row => {
+        const withBoats = hasBoats(row);
+        if (onlyWith && !withBoats) return false;
+        if (onlyRaw && row.product_type !== 'Raw Material' && !withBoats) return false;
+        if (search && !(row.material.toLowerCase().includes(search) || (row.name || '').toLowerCase().includes(search))) return false;
+        return true;
+    });
+
+    const cellBorder = 'border-bottom:1px solid rgba(255,255,255,0.06);';
+    const sticky = (left, extra = '') => `position:sticky;left:${left}px;z-index:2;background:#1e293b;${extra}`;
+    let html = '<thead><tr>'
+        + `<th class="text-left px-2 py-2" style="${sticky(0, 'top:0;z-index:4;min-width:250px;')}${cellBorder}">Grondstof</th>`
+        + `<th class="text-right px-2 py-2" style="${sticky(250, 'top:0;z-index:4;min-width:92px;')}${cellBorder}" title="Levertijd in maanden: zoveel maanden eerder staat de bestelling in het inkoopplan">Levertijd</th>`
+        + `<th class="text-right px-2 py-2" style="${sticky(342, 'top:0;z-index:4;min-width:70px;border-right:1px solid rgba(255,255,255,0.15);')}${cellBorder}" title="Bestelhoeveelheid waarop de planning een gewone bestelling afrondt">MOQ</th>`;
+    for (const period of data.timeline) {
+        const beyond = !horizon.has(period);
+        const edge = period === lastPlanned ? 'border-right:2px solid rgba(148,163,184,0.5);' : '';
+        html += `<th class="text-right px-2 py-2 whitespace-nowrap" style="position:sticky;top:0;z-index:3;background:#1e293b;min-width:92px;${cellBorder}${edge}${beyond ? 'color:#64748b;' : ''}"`
+            + ` title="${beyond ? 'Voorbij de planningshorizon van de open instantie' : period}">${_boatMonthLabel(period)}</th>`;
+    }
+    html += '</tr></thead><tbody>';
+
+    for (const row of rows) {
+        const leadEdited = Object.prototype.hasOwnProperty.call(_boatState.leadTimes, row.material);
+        const lead = leadEdited ? _boatState.leadTimes[row.material] : row.lead_time;
+        const notes = [];
+        if (!row.in_master) notes.push('niet in de masterdata');
+        else if (!row.active) notes.push('inactief');
+        if (data.planned && row.receipt === null) notes.push('geen inkoopontvangst in deze instantie');
+        if (row.boats_before) notes.push(`${row.boats_before} boot/boten in eerdere maanden`);
+        if (row.boats_after) notes.push(`${row.boats_after} boot/boten na ${_boatMonthLabel(data.timeline[data.timeline.length - 1])}`);
+        html += '<tr>'
+            + `<td class="px-2 py-1 align-top" style="${sticky(0)}${cellBorder}"><div class="font-semibold">${escapeHtml(row.material)}</div>`
+            + `<div class="text-slate-400" style="max-width:235px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(row.name || '')}">${escapeHtml(row.name || '')}</div>`
+            + (notes.length ? `<div style="color:#fbbf24">${escapeHtml(notes.join(' · '))}</div>` : '') + '</td>'
+            + `<td class="px-2 py-1 text-right align-top whitespace-nowrap" style="${sticky(250)}${cellBorder}">`
+            + `<input type="text" inputmode="numeric" value="${escapeHtml(String(lead))}" data-boat-lead="${escapeHtml(row.material)}" onchange="editBoatLeadTime(this)"`
+            + ` class="bg-slate-700 rounded px-1 py-0.5 text-right text-xs" style="width:44px;${leadEdited ? 'outline:1px solid #fbbf24;' : ''}"`
+            + ` title="${row.lead_time_set ? 'Levertijd uit de masterdata' : 'Geen levertijd in de masterdata: de planning rekent met 1 maand'}"> mnd</td>`
+            + `<td class="px-2 py-1 text-right align-top text-slate-400" style="${sticky(342, 'border-right:1px solid rgba(255,255,255,0.15);')}${cellBorder}">${row.moq === null || row.moq === undefined ? '' : _boatNumber(row.moq)}</td>`;
+        for (const period of data.timeline) {
+            const value = _boatValue(row, period);
+            const edited = Object.prototype.hasOwnProperty.call(_boatState.boats[row.material] || {}, period);
+            const edge = period === lastPlanned ? 'border-right:2px solid rgba(148,163,184,0.5);' : '';
+            let below = '';
+            if (horizon.has(period) && row.receipt) {
+                const receipt = row.receipt[period] || 0;
+                const stock = row.inventory ? row.inventory[period] : null;
+                const target = row.target ? row.target[period] : null;
+                const stored = row.boats[period] || 0;
+                const loose = receipt > 0 && !(stored > 0);
+                const low = stock !== null && (stock < 0 || (target !== null && stock < target - 1e-9));
+                below = `<div class="whitespace-nowrap" style="color:${loose ? '#fbbf24' : '#64748b'}" title="${loose ? 'De planning rekent hier een ontvangst waarvoor nog geen boot is ingevuld' : 'Inkoopontvangst (lijn 06) in de open instantie'}">ontv. ${_boatNumber(receipt, 0)}</div>`
+                    + (stock === null ? '' : `<div class="whitespace-nowrap" style="color:${low ? '#f87171' : '#64748b'}" title="Voorraad eind van de maand${target !== null ? '; minimale doelvoorraad ' + _boatNumber(target, 0) : ''}">vrd ${_boatNumber(stock, 0)}</div>`);
+            }
+            html += `<td class="px-1 py-1 text-right align-top" style="${cellBorder}${edge}">`
+                + `<input type="text" inputmode="decimal" value="${value === null || value === undefined || value === 0 ? '' : escapeHtml(_boatNumber(value, 3))}"`
+                + ` data-boat-material="${escapeHtml(row.material)}" data-boat-period="${period}" onchange="editBoatCell(this)" placeholder="-"`
+                + ` class="bg-slate-700 rounded px-1 py-0.5 text-right text-xs" style="width:80px;${edited ? 'outline:1px solid #fbbf24;' : (value > 0 ? 'background:rgba(34,197,94,0.18);' : '')}">`
+                + below + '</td>';
+        }
+        html += '</tr>';
+    }
+    if (!rows.length) {
+        html += `<tr><td class="px-2 py-4 text-slate-400" colspan="${3 + data.timeline.length}">Geen grondstoffen bij deze filters.</td></tr>`;
+    }
+    html += '</tbody>';
+    document.getElementById('boatsTable').innerHTML = html;
+    document.getElementById('boatsCount').textContent = `${rows.length} van ${data.rows.length} materialen`;
+    document.getElementById('boatsVersion').textContent = `masterdata versie ${data.version}`
+        + (data.planned ? '' : ' · geen berekende instantie: het scherm toont alleen de boten');
+
+    const dirty = _boatHasChanges();
+    document.getElementById('boatsDirty').classList.toggle('hidden', !dirty);
+    document.getElementById('boatsSaveBtn').disabled = !dirty || _boatState.saving;
+    document.getElementById('boatsSaveBtn').textContent = data.planned ? 'Opslaan en herberekenen' : 'Opslaan';
+    document.getElementById('boatsResetBtn').disabled = !dirty || _boatState.saving;
+    const stale = document.getElementById('boatsStale');
+    if (data.stale && !dirty) {
+        stale.innerHTML = 'De open instantie rekent nog met een eerdere stand van de boten of de levertijd. '
+            + '<button onclick="recalcBoatPlan()" class="underline" style="color:#fbbf24">Herbereken</button> om de cijfers hieronder bij te werken.';
+        stale.classList.remove('hidden');
+    } else {
+        stale.classList.add('hidden');
+    }
+}
+
+function editBoatCell(input) {
+    const material = input.dataset.boatMaterial;
+    const period = input.dataset.boatPeriod;
+    const row = _boatRow(material);
+    if (!row) return;
+    let raw = String(input.value).trim();
+    // '4.000' is nl-NL-groepering, geen 4,0: punten als duizendtal weglaten.
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)) raw = raw.replace(/\./g, '');
+    const parsed = (raw === '' || raw === '-') ? 0 : parseLocaleNumber(raw);
+    if (Number.isNaN(parsed) || parsed < 0 || !Number.isFinite(parsed)) {
+        notify('Een boot is een hoeveelheid van 0 of meer; laat het veld leeg als er geen boot komt.', 'error', 5000);
+        renderBoatPlan();
+        return;
+    }
+    const stored = row.boats[period] || 0;
+    const edits = _boatState.boats[material] || {};
+    if (Math.abs(parsed - stored) < 1e-9) delete edits[period];
+    else edits[period] = parsed;
+    if (Object.keys(edits).length) _boatState.boats[material] = edits; else delete _boatState.boats[material];
+    renderBoatPlan();
+}
+
+function editBoatLeadTime(input) {
+    const material = input.dataset.boatLead;
+    const row = _boatRow(material);
+    if (!row) return;
+    const raw = String(input.value).trim();
+    const max = (_boatState.data || {}).max_lead_time || 24;
+    if (!/^\d+$/.test(raw) || parseInt(raw, 10) > max) {
+        notify(`De levertijd is een heel aantal maanden van 0 tot ${max}.`, 'error', 5000);
+        renderBoatPlan();
+        return;
+    }
+    const value = parseInt(raw, 10);
+    if (value === row.lead_time && row.lead_time_set) delete _boatState.leadTimes[material];
+    else if (value === row.lead_time && !row.lead_time_set && value === 1) delete _boatState.leadTimes[material];
+    else _boatState.leadTimes[material] = value;
+    renderBoatPlan();
+}
+
+function resetBoatPlan() {
+    _boatState.boats = {};
+    _boatState.leadTimes = {};
+    renderBoatPlan();
+}
+
+// Herberekenen kan naar de Planning-tab springen (eenheidsverdenking); wie
+// vanuit de botenplanning rekent, komt hier terug.
+async function _boatRecalc() {
+    if (typeof runCalc === 'function') await runCalc();
+    if (_activeTabName !== 'boats') showTab('boats', null);
+    else await loadBoatPlan();
+}
+
+async function recalcBoatPlan() {
+    await _boatRecalc();
+}
+
+async function saveBoatPlan() {
+    const data = _boatState.data;
+    if (!data || _boatState.saving || !_boatHasChanges()) return;
+    if (typeof isBusy === 'function' && isBusy()) { notify('Wacht tot de lopende berekening klaar is.', 'warning', 4000); return; }
+    _boatState.saving = true;
+    renderBoatPlan();
+    try {
+        const boats = {};
+        // Wat nu verstuurd wordt. Invoer die tijdens het opslaan bijkomt, zit
+        // hier niet in en blijft daarna als niet-opgeslagen staan.
+        const sent = { boats: JSON.parse(JSON.stringify(_boatState.boats)), leadTimes: { ..._boatState.leadTimes } };
+        for (const [material, months] of Object.entries(sent.boats)) {
+            boats[material] = {};
+            for (const [period, quantity] of Object.entries(months)) boats[material][period] = quantity > 0 ? quantity : null;
+        }
+        const res = await fetch('/api/boat_plan', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base_version: data.version, boats, lead_times: sent.leadTimes }),
+        });
+        const saved = await res.json();
+        if (res.status === 409) {
+            notify('De masterdata is intussen door iemand anders gewijzigd. Het scherm is ververst; je invoer staat er nog, controleer en sla opnieuw op.', 'warning', 9000);
+            _boatState.saving = false;
+            await loadBoatPlan();
+            return;
+        }
+        if (!res.ok || saved.error) { notify(saved.error || 'Opslaan mislukt.', 'error', 7000); return; }
+        for (const [material, months] of Object.entries(sent.boats)) {
+            const edits = _boatState.boats[material] || {};
+            for (const [period, quantity] of Object.entries(months)) {
+                if (edits[period] === quantity) delete edits[period];
+            }
+            if (!Object.keys(edits).length) delete _boatState.boats[material];
+        }
+        for (const [material, value] of Object.entries(sent.leadTimes)) {
+            if (_boatState.leadTimes[material] === value) delete _boatState.leadTimes[material];
+        }
+        if (typeof _entityCache !== 'undefined') _entityCache = {};
+        for (const warning of (saved.warnings || [])) notify(warning, 'warning', 8000);
+        notify(`Botenplanning opgeslagen (masterdata versie ${saved.version}).`, 'success', 3500);
+        _boatState.saving = false;
+        // De knop zegt "opslaan en herberekenen": ook als een ander dezelfde
+        // boot al had opgeslagen en hier niets meer te bewaren viel, rekent de
+        // instantie daarna met de stand van de masterdata.
+        if (data.planned) await _boatRecalc();
+        else await loadBoatPlan();
+    } catch (err) {
+        notify('Opslaan mislukt: ' + err, 'error', 6000);
+    } finally {
+        _boatState.saving = false;
+        renderBoatPlan();
+    }
+}
+
 function viewMoM() { showTab('mom', null); }
 
 let _momData = null;

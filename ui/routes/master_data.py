@@ -23,6 +23,7 @@ _master_mutation_lock = threading.Lock()
 from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
+from modules import boat_plan
 from modules.master_data import FTE_DATASETS, hydrate_loader, serialize_master
 from ui import master_mirror, master_store
 
@@ -34,6 +35,7 @@ _DATASETS = {
     'machines': list,
     'safety_stock': dict,
     'purchase': dict,
+    boat_plan.DATASET: dict,
     'sales_prices': dict,
     'material_costs': dict,
     'machine_costs': dict,
@@ -79,7 +81,7 @@ def _workbook_diff(previous: dict, incoming: dict) -> dict:
         if prev_mats[mn] != new_mats[mn])
 
     dataset_changes = {}
-    for key in ('config', 'fte', 'machines', 'safety_stock', 'purchase',
+    for key in ('config', 'fte', 'machines', 'safety_stock', 'purchase', boat_plan.DATASET,
                 'sales_prices', 'material_costs', 'machine_costs',
                 'valuation_params', *FTE_DATASETS):
         if (previous.get(key) or None) != (incoming.get(key) or None):
@@ -341,7 +343,22 @@ def _validate_dataset_values(dataset: str, value, candidate: dict):
         return _validate_fte_values(value)
     if dataset in FTE_DATASETS and isinstance(value, dict):
         return _validate_fte_dataset_values(dataset, value, candidate)
+    if dataset == boat_plan.DATASET:
+        return boat_plan.check(
+            value, [m.get('material_number') for m in (candidate.get('materials') or [])])
     return None, []
+
+
+def keep_boat_plan(previous: dict, incoming: dict) -> None:
+    """Neem de botenplanning van de huidige store over in een import.
+
+    Het masterbestand van de klant bevat haar niet, en een masterwerkboek van
+    vóór het blad Botenplanning ook niet. Een import vervangt de hele
+    masterdata, dus zonder deze stap wist zo'n bestand stil de afgesproken
+    boten. Brengt de import zelf een botenplanning mee, dan geldt die.
+    """
+    if boat_plan.DATASET in (previous or {}) and boat_plan.DATASET not in incoming:
+        incoming[boat_plan.DATASET] = previous[boat_plan.DATASET]
 
 
 def _restore_derived_machine_fields(previous: dict, incoming: dict) -> None:
@@ -510,6 +527,8 @@ def create_master_data_blueprint(
                                          f'maar deze installatie draait op {current_site}. '
                                          'Importeren zou de masterdata van de verkeerde site '
                                          'installeren en is geweigerd.'}), 400
+        master.pop(boat_plan.DATASET, None)   # een klantwerkboek kent geen boten
+        keep_boat_plan((previous or {}).get('master') or {}, master)
         confirm = str(request.form.get('confirm')
                       or (request.get_json(silent=True) or {}).get('confirm')
                       or '').lower() in ('true', '1', 'yes')
@@ -588,6 +607,7 @@ def create_master_data_blueprint(
         # Actuals zijn maanddata en staan niet in het werkboek: behouden.
         incoming['purchase']['actuals'] = dict(
             (previous.get('purchase') or {}).get('actuals') or {})
+        keep_boat_plan(previous, incoming)
 
         # Werkboeken die vóór de F2-CF-bladen zijn geëxporteerd missen die
         # bladen. De import is een full-replace, dus zonder deze stap wist een

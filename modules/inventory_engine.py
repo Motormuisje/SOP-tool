@@ -22,6 +22,7 @@ CRITICAL LOGIC (verified against Excel VBA):
 
 import math
 from typing import Dict, List, Optional
+from modules import boat_plan
 from modules.models import PlanningRow, LineType
 from modules.data_loader import DataLoader
 
@@ -174,6 +175,17 @@ class InventoryEngine:
         fixed_production_plan = {k: float(v or 0.0) for k, v in (fixed_production_plan or {}).items()}
         fixed_purchase_receipt = {k: float(v or 0.0) for k, v in (fixed_purchase_receipt or {}).items()}
 
+        # Botenplanning (masterdata): een afgesproken boot is de ontvangst van
+        # zijn maand, waar in de horizon die ook ligt. Een handmatige bewerking
+        # van dezelfde maand in deze instantie gaat voor. Een bootmaand ligt
+        # vast: ook de PO-hoeveelheid uit het Purchase sheet schrijft er niet
+        # overheen (zie ProcessPurchaseReceipts hieronder). Zonder boten
+        # verandert hier niets: beide verzamelingen zijn dan leeg.
+        boat_receipts = boat_plan.receipts_for(self.data, mat_num, self.periods) if needs_purchase else {}
+        boat_periods = set(boat_receipts)
+        for p in boat_periods:
+            fixed_purchase_receipt.setdefault(p, boat_receipts[p])
+
         production_plan = {p: 0.0 for p in self.periods} if needs_production else None
         purchase_receipt = {p: 0.0 for p in self.periods} if needs_purchase else None
         purch_raw_need: Dict[str, float] = {}  # raw need before MOQ ceiling, per period
@@ -232,6 +244,13 @@ class InventoryEngine:
         if purchase_receipt is not None and mat_num in self.data.purchase_actuals:
             actuals_map = self.data.purchase_actuals[mat_num]
             for i, period in enumerate(self.periods):
+                if period in boat_periods:
+                    # Een bootmaand gaat voor op de PO-hoeveelheid uit het
+                    # Purchase sheet: de ontvangst van de eerste doorloop (de
+                    # boot, of een bewerking van die maand) blijft staan.
+                    if i > lead_time:
+                        break
+                    continue
                 if i < lead_time:
                     # Frozen period: always use actual PO qty (0 if no PO)
                     purchase_receipt[period] = actuals_map.get(period, 0.0)

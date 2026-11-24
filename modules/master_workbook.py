@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from modules import boat_plan
 from modules.master_data import FTE_DATASETS
 from modules.models import (
     FTE_PARAM_DEFAULTS,
@@ -63,6 +64,12 @@ SHEET_THROUGHPUT = 'Doorzet-overrides'
 SHEET_BENCHMARK = 'Benchmark doorzet'
 
 SHEET_CHANGEOVER = 'Omsteltijden'
+
+# Botenplanning: één regel per boot (materiaal, maand, hoeveelheid). Ook dit
+# blad is bij import optioneel: ontbreekt het, dan blijven de boten van de app
+# staan. Een blad met alleen de kopregel betekent: geen boten.
+SHEET_BOATS = 'Botenplanning'
+_BOAT_HEADERS = ['material', 'maand', 'hoeveelheid']
 
 FTE_DATASET_SHEETS = {
     'staffing_norms': SHEET_STAFFING,
@@ -302,6 +309,11 @@ def export_master_workbook(master: dict, path, site: str,
 
     _write_fte_dataset_sheets(wb, master)
 
+    _write_table(wb, SHEET_BOATS, _BOAT_HEADERS, [
+        {'material': material, 'maand': period, 'hoeveelheid': quantity}
+        for material, months in boat_plan.normalise(master.get(boat_plan.DATASET)).items()
+        for period, quantity in months.items()])
+
     path = Path(path)
     tmp = path.with_name(path.name + '.tmp')
     wb.save(str(tmp))
@@ -424,6 +436,9 @@ def parse_master_workbook(path) -> Tuple[dict, dict]:
             if sheet in sheets:
                 master[name] = guarded(
                     sheet, lambda ws=sheets[sheet], dc=dc: _parse_keyed_table(ws, dc))
+        if SHEET_BOATS in sheets:
+            master[boat_plan.DATASET] = guarded(
+                SHEET_BOATS, lambda: _parse_boats(sheets[SHEET_BOATS]))
         return master, meta
     finally:
         wb.close()
@@ -630,6 +645,40 @@ def _parse_purchase(ws) -> dict:
         # importroute behoudt de actuals van de huidige store.
         'actuals': {},
     }
+
+
+def _boat_month(value) -> str:
+    """'2026-11', of een datumcel: Excel maakt van een getypte maand graag een datum."""
+    if hasattr(value, 'strftime'):
+        return value.strftime('%Y-%m')
+    text = str(value if value is not None else '').strip()
+    if _ISO_DATE_RE.match(text):
+        return text[:7]
+    return text
+
+
+def _parse_boats(ws) -> dict:
+    plan: Dict[str, Dict[str, float]] = {}
+    for number, row in _read_table(ws, with_row_numbers=True):
+        material = str(row.get('material') if row.get('material') is not None else '').strip()
+        if isinstance(row.get('material'), float) and row['material'].is_integer():
+            material = str(int(row['material']))
+        if not material:
+            raise ValueError(f'rij {number}: het materiaalnummer ontbreekt.')
+        period = _boat_month(row.get('maand'))
+        quantity = row.get('hoeveelheid')
+        if quantity is None or (isinstance(quantity, str) and not quantity.strip()):
+            # Niet stil overslaan: een blad vol regels zonder hoeveelheid zou
+            # als 'geen boten' gelezen worden en de planning van de app wissen.
+            raise ValueError(f'rij {number}: de hoeveelheid ontbreekt. Verwijder de regel '
+                             f'om de boot te schrappen.')
+        if isinstance(quantity, str):
+            quantity = float(quantity)
+        months = plan.setdefault(material, {})
+        if period in months:
+            raise ValueError(f'rij {number}: {material} heeft al een boot in {period}.')
+        months[period] = quantity
+    return boat_plan.normalise(plan)
 
 
 # ------------------------------------------------------------ equivalents
