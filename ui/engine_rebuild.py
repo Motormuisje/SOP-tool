@@ -229,6 +229,26 @@ def build_clean_engine_for_session(
     return engine
 
 
+def build_candidate_engine(sess: dict, global_config: dict, extract_files: dict,
+                           master_data: dict, config_overrides: dict) -> PlanningEngine:
+    """De planning van deze instantie uit ANDERE bestanden en ANDERE masterdata
+    dan ze nu heeft, met dezelfde parameters. Voor een toets vooraf (zie
+    ui/routes/products.py, schrijven naar de bronbestanden): niets van wat hier
+    gebouwd wordt, raakt de instantie of de opgeslagen masterdata."""
+    params = sess.get('parameters') or {}
+    engine = PlanningEngine(
+        None,
+        planning_month=params.get('planning_month'),
+        months_actuals=int(params.get('months_actuals', 0) or 0),
+        months_forecast=resolve_months_forecast(params, global_config),
+        extract_files=extract_files,
+        config_overrides=config_overrides,
+        master_data=master_data,
+    )
+    engine.run()
+    return engine
+
+
 def install_clean_engine_baseline(
     sess: dict,
     engine,

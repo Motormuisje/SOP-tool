@@ -1,0 +1,198 @@
+# Toegevoegde producten naar de bronbestanden schrijven
+
+Een toegevoegd product ("Dynamische producten", Config) leeft in één instantie:
+het staat niet in de vier maandbestanden en niet in de masterdata, en wordt pas
+na het inlezen in de planning gezet. Op 26 november 2026 vroeg de klant om de
+ingevoerde Excel-bestanden aan te vullen met deze producten. Deze functie maakt
+van de toegevoegde producten van een instantie gewone producten: ze komen in de
+bestanden en in de masterdata, en de planning blijft precies dezelfde.
+
+## Wat de planner ziet
+
+In Config, kaart **Dynamische producten**, staan twee knoppen:
+
+- **Bronbestanden downloaden**: de vier bestanden waar de open instantie uit
+  rekent, als zip.
+- **Naar de bronbestanden schrijven…**: opent eerst een voorvertoning. Er is dan
+  nog niets bewaard.
+
+De voorvertoning toont per bestand welke regels erbij komen, met rijnummer en
+waarden, en welke gegevens in de masterdata komen. Daaronder staan de meldingen
+die de nieuwe bestanden geven en die de planner nog niet had gezien. Zou de
+planning veranderen, dan staan de verschillen erbij en is **Schrijven en
+doorvoeren** uitgeschakeld.
+
+Na het doorvoeren rekent de instantie uit de nieuwe bestanden, staan de
+producten in de masterdata en is de lijst met toegevoegde producten van de
+instantie leeg. De planning is dezelfde.
+
+## Wat er geschreven wordt
+
+De bestanden die zijn geüpload, worden nooit gewijzigd. Er komt een nieuwe set
+van vier in een eigen uploadmap (`upload_<datum-tijd>_<kenmerk>`) en de instantie
+leest voortaan die. Een bestand waar niets bij komt, wordt byte voor byte
+overgenomen.
+
+| Bestand | Wat erbij komt |
+|---|---|
+| BOM (`EXP_BOM`) | Een regel per stuklijstkoppeling, onder de laatste regel. Een nieuwe component van een bestaande ouder krijgt het recept dat de lader van die ouder gebruikt (stuklijstnummer, verbruik, alternatief, productieversie). Een ouder die het bestand nog niet kent, krijgt een eigen stuklijstnummer (het hoogste in het bestand plus één, minstens 90000000), verbruik 1 en alternatief 1. Header-hoeveelheid 1. |
+| | Eenheid: heeft het bestand een eenheidskolom, dan de eenheid waarin het die component al voert (anders `TO`), en de hoeveelheid omgerekend naar die eenheid. Zonder eenheidskolom, met een bevestigde omrekenfactor voor de component: de hoeveelheid in de eenheid van het bestand. |
+| Routing (`EXP_ROUTING`) | Een regel per routing: werkplek, basisaantal, standaardtijd. |
+| Stock (`SAPUI5 Export`) | Een regel als de startvoorraad niet 0 is: onbeperkte en totale voorraad = de startvoorraad, totale waarde en waarde onbeperkt = voorraad × voorraadwaarde per eenheid. Zo waardeert de planning de voorraad zoals voorheen. |
+| Forecast | Een regel per product met forecast, direct onder de laatste materiaalregel; wat eronder stond (totaalregel, notities) schuift mee naar beneden, met samengevoegde cellen, rijhoogte en verborgen rijen. Materiaalcel `<nummer> - <naam>`. |
+| Masterdata | Het materiaal (naam, soort, familie, voorraadwaarde), de veiligheidsvoorraad (ook als die 0 is), levertijd, bestelhoeveelheid en lidmaatschap van de inkooplijst, verdeling inkoop en productie, verkoopprijs en grondstofkost, precies zoals de instantie ermee rekende. |
+
+**Forecast.** In de kolom die de planning voor een planningsmaand leest, staat
+het volume van die maand. Dat geldt ook als het bestand op positie wordt
+gelezen (forecast op kalendermaand uit, zoals in Maastricht): dan staat het
+volume in de kolom "eerste kolom + actuals-maanden + 1 + i", niet in die van de
+eigen maand. In de latere maanden van het bestand komt dezelfde regel (het vaste
+volume per maand, of 0), zodat een langere horizon later hetzelfde rekent als
+met het toegevoegde product. De maanden vóór de planning blijven leeg. Een
+volume voor een maand die het bestand niet heeft, wordt niet geschreven en de
+voorvertoning zegt dat.
+
+**Totaalregel.** Een totaalregel die in een maand precies de som van de
+materiaalregels was, krijgt de nieuwe volumes erbij. Een totaalregel die al niet
+klopte, blijft zoals hij is (het bestand van september 2026 heeft er zo een).
+
+**Aanpassingen van de planner.** Alles wat naar een rij wijst (rij negeren, rij
+als materiaal lezen, celwaarde, einde van de tabel) schuift mee met de
+ingevoegde rijen, en de aanpassingen worden gebonden aan het nieuwe bestand.
+Een einde van de tabel op de laatste materiaalregel schuift mee, anders vielen
+de nieuwe regels erbuiten.
+
+**Getallen.** openpyxl schrijft een kommagetal met 16 cijfers, Excel bewaart
+er 17. Een kopie zou zo elk getal in het laatste cijfer veranderen
+(1234,5678901234567 werd 1234,567890123457; zo weigerde het echte
+forecastbestand eerst). Bij het opslaan van een kopie schrijft
+`modules/extract_writer.py` een kommagetal daarom in de kortste vorm die exact
+hetzelfde getal teruggeeft.
+
+**Waarden in plaats van formules.** In een bestand dat nieuwe regels krijgt,
+staat daarna de laatst berekende uitkomst van een formule, niet de formule.
+Onderdelen die de planning niet leest (zoals een Power Pivot-datamodel) kunnen
+verdwijnen.
+
+## De toets: dezelfde planning
+
+Voor de voorvertoning én bij het doorvoeren rekent de app twee planningen, met
+dezelfde parameters en dezelfde stand van de masterdata:
+
+- A: de bestanden van de instantie, met de toegevoegde producten;
+- B: de nieuwe bestanden, zonder toegevoegde producten, met de masterdata waar
+  de producten in staan.
+
+Vergeleken wordt:
+
+- elke planningslijn en elke regel van de waardeplanning, per materiaal,
+  hulpkolom en maand (relatief 1e-9, absoluut 1e-6);
+- de ingelezen gegevens zelf: de stuklijstregels van de producten (ook zonder
+  vraag, waar alle lijnen 0 zijn), de BOM-niveaus, routing, startvoorraad,
+  voorraadwaarde per eenheid en forecast van de producten, en voor alle
+  materialen de veiligheidsvoorraden, levertijden, bestelhoeveelheden,
+  inkooplijst, inkoopontvangsten, verdeling inkoop/productie, verkoopprijzen en
+  grondstofkosten;
+- elke regel die al in het BOM-, routing- en stockbestand stond: de lader moet
+  ze precies zo lezen als voorheen (ook welke regels hij overslaat en welk
+  recept hij kiest);
+- het forecastbestand met de echte lezer: elke bestaande regel leest zoals ze
+  las, elke nieuwe regel leest terug zoals ze geschreven is, en het bestand
+  krijgt geen nieuwe weigering;
+- heeft de instantie bewerkingen, dan worden die op beide planningen
+  nagespeeld (elk op een kopie van de sessie) en wordt opnieuw vergeleken; elke
+  bewerking moet op beide een plaats vinden.
+
+Eén verschil en er wordt niets geschreven; de voorvertoning toont de verschillen.
+
+## Weigeringen
+
+| Situatie | Melding in het kort |
+|---|---|
+| Instantie uit één werkboek | Kan alleen bij een instantie uit de vier maandbestanden. |
+| Geen toegevoegde producten | Niets te schrijven. |
+| Het nummer staat al in een van de bestanden | Schrijven zou die regels dubbel maken. |
+| Een nummer dat pandas als lege cel leest (`NA`, `null`, ...) | Geef het product een ander nummer. |
+| Een kolom met nummers waarin cellen leeg zijn | De nummers lezen dan als kommagetal; een nieuwe regel zou de bestaande regels anders laten lezen. |
+| Een verplichte kolom ontbreekt | Noemt de kolom. |
+| Een planningsmaand zonder kolom in het forecastbestand, terwijl het product er volume heeft | Noemt de maanden. |
+| Een Excel-tabel op het forecastblad, of samengevoegde cellen over de laatste materiaalregel heen | Daar is geen regel tussen te voegen. |
+| De planning zou veranderen | Toont de verschillen. |
+| Iets gewijzigd sinds de voorvertoning (producten, bestanden, masterdata, parameters) | Toont de nieuwe voorvertoning. |
+
+## Doorvoeren, en wat er mis kan gaan
+
+Alles gebeurt onder dezelfde vergrendeling als een herberekening, in deze
+volgorde:
+
+1. De nieuwe set staat volledig in een tijdelijke map en wordt in één keer de
+   nieuwe uploadmap.
+2. De masterdata wordt opgeslagen, alleen als niemand haar intussen wijzigde.
+   Anders: de nieuwe map gaat weg en er is niets veranderd.
+3. De instantie leest de nieuwe bestanden zonder toegevoegde producten en wordt
+   opnieuw opgebouwd (met haar bewerkingen). Lukt dat niet, dan gaat ze terug
+   naar haar eigen bestanden en de toegevoegde producten, en gaat de nieuwe map
+   weg. De masterdata kent de producten dan al; dat hindert niet (zie hierna),
+   en opnieuw schrijven maakt het af.
+4. De sessies worden bewaard. Bij de instantie komt een spoor
+   (`metadata.written_products`): wanneer, welke map, uit welke bestanden en de
+   producten zoals ze waren ingevoerd. De meldingen die de planner in de
+   voorvertoning zag, worden niet opnieuw getoond.
+
+Valt de app weg tussen stap 2 en 4, dan start de instantie op haar oude
+bestanden met de toegevoegde producten; opnieuw schrijven maakt het af. Er kan
+een map blijven staan die niemand leest.
+
+Er is bewust geen transactiejournaal: de app draait als één proces voor één
+planner, en elke tussenstand rekent.
+
+## Een product dat ook in de masterdata staat
+
+Vóór deze wijziging weigerde elke herberekening van een instantie waarvan een
+toegevoegd product ook in de masterdata stond ("bestaat al in het bronbestand").
+Dat gebeurde na het vinkje **Ook opnemen in de site-masterdata** in de
+productwizard, en zou na het schrijven ook een gedupliceerde instantie raken.
+
+Nu rekent een herberekening met het toegevoegde product als de masterdata het
+onder **dezelfde naam** kent en de bestanden het niet noemen, met een melding
+dat het product ook in de masterdata staat. Het product rekent dan alleen met
+wat het zelf zegt: een levertijd, bestelhoeveelheid, verdeling, prijs of kost
+die het leeg laat, komt niet uit de masterdata (een andere instantie kan die er
+bij het schrijven in gezet hebben). Een verdeling inkoop/productie die de
+instantie zelf instelde, blijft gelden. Onder een andere naam is het een ander
+materiaal en blijft het geweigerd, met een melding die dat zegt.
+
+Dezelfde regel geldt bij het toevoegen van een product: een product dat vanuit
+een andere instantie naar de bronbestanden is geschreven, kan zo ook in deze
+instantie worden toegevoegd en daarna in haar bestanden worden geschreven. Een
+nummer dat in de bestanden van de instantie staat, blijft geweigerd.
+
+## Gevolgen buiten deze instantie
+
+- De masterdata geldt voor elke instantie. Een andere instantie die opnieuw
+  wordt doorgerekend, kent de producten daarna ook. Haar eigen bestanden hebben
+  er geen stuklijst, routing, voorraad of forecast voor, maar een
+  veiligheidsvoorraad plant ze wel aan. Een gedupliceerde instantie deelt de
+  oude bestanden en houdt haar toegevoegde producten.
+- Een volgende maandupload bevat de producten alleen als ze dan ook in de
+  extracts uit SAP en in het forecastbestand staan.
+- Een maand-over-maandvergelijking die een eerdere instantie opnieuw
+  doorrekent, doet dat met de masterdata van nu.
+
+## Code
+
+| Onderdeel | Plaats |
+|---|---|
+| Regels in een kopie van een bestand schrijven | `modules/extract_writer.py` |
+| Wat er geschreven wordt, de masterdata, de toets | `modules/product_writeback.py` |
+| Product dat ook in de masterdata staat | `modules/product_overlay.py` (`validate_added_product`, `master_only_ok`) |
+| Planning uit andere bestanden en masterdata | `ui/engine_rebuild.py` (`build_candidate_engine`) |
+| Routes | `ui/routes/products.py` (`/api/products/added/write-back`, `/api/products/source-files`) |
+| Scherm | `ui/templates/index.html` (`openWriteBackDialog`, `downloadSourceFiles`) |
+| Testen | `tests/test_product_writeback.py`, `tests/test_product_writeback_routes.py` |
+
+## Niet in deze versie
+
+- Een instantie uit één werkboek (bijvoorbeeld "NF-01 meting").
+- Een controle bij de volgende maandupload op producten die in de masterdata
+  staan maar niet in de nieuwe extracts.

@@ -1812,7 +1812,11 @@
                   <span class="cfg-info">i<span class="cfg-tooltip">Producten die (nog) niet in het bronbestand staan. Ze worden per sessie bewaard en volledig doorgerekend: forecast, voorraad, productie/inkoop, capaciteit, waarde en export. Toevoegen, wijzigen of verwijderen herberekent de volledige planning.</span></span>
                   <span class="ml-2 text-xs px-2 py-0.5 rounded font-normal" style="background:rgba(139,92,246,0.15);color:#a78bfa" title="Dit is scenario-inhoud van deze instantie, geen configuratie: wat-als-producten die alleen in deze instantie meerekenen.">scenario-inhoud</span>
                 </h3>
-                <button id="btnAddProduct" onclick="openProductModal()" class="btn-primary px-3 py-1 rounded text-xs font-semibold text-white">+ Product toevoegen</button>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button id="btnDownloadSourceFiles" onclick="downloadSourceFiles()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1" title="De vier maandbestanden (BOM, routing, stock, forecast) waar deze instantie uit rekent, als zip.">Bronbestanden downloaden</button>
+                  <button id="btnWriteBack" onclick="openWriteBackDialog()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1" title="Zet de toegevoegde producten als regels in een nieuwe set van de vier bestanden en in de masterdata. Je ziet eerst wat er geschreven wordt.">Naar de bronbestanden schrijven&hellip;</button>
+                  <button id="btnAddProduct" onclick="openProductModal()" class="btn-primary px-3 py-1 rounded text-xs font-semibold text-white">+ Product toevoegen</button>
+                </div>
               </div>
               <p class="text-slate-500 text-xs mb-4">Gebruik een eigen nummerreeks (bijv. 9xxxxxxxx); nummers uit het bronbestand worden geweigerd. Nieuwe producten verschijnen niet in de maand-over-maand-vergelijking van eerdere cycli.</p>
               <div class="overflow-x-auto">
@@ -2047,6 +2051,22 @@
             <div class="flex justify-end gap-2 mt-4">
                 <button onclick="closeMasterKeyPicker()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5">Annuleren</button>
                 <button onclick="confirmMasterKeyPicker()" class="text-xs bg-blue-600 hover:bg-blue-500 rounded px-3 py-1.5">Toevoegen</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toegevoegde producten naar de bronbestanden schrijven: voorvertoning en bevestiging. -->
+    <div id="writeBackModal" style="display:none;position:fixed;inset:0;z-index:9300;background:rgba(2,6,23,0.82);align-items:flex-start;justify-content:center;overflow-y:auto;padding:32px 16px">
+        <div class="card rounded-xl p-6 w-full" style="max-width:920px">
+            <div class="flex justify-between items-start gap-3 mb-2">
+                <h3 class="font-semibold">Toegevoegde producten naar de bronbestanden schrijven</h3>
+                <button onclick="closeWriteBackDialog()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5">Sluiten</button>
+            </div>
+            <div id="writeBackBody"></div>
+            <div class="flex flex-wrap items-center justify-end gap-3 mt-4">
+                <span id="writeBackStatus" class="text-xs text-slate-400"></span>
+                <button onclick="closeWriteBackDialog()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-4 py-2">Annuleren</button>
+                <button id="writeBackConfirm" onclick="confirmWriteBack()" class="btn-primary px-6 py-2 rounded-lg text-sm font-semibold text-white">Schrijven en doorvoeren</button>
             </div>
         </div>
     </div>
@@ -15625,6 +15645,204 @@ async function loadMachineInzet({ withFte = true } = {}) {
         _renderInzetPlaceholders();
     } catch (err) {
         notify('Machine-inzet laden mislukt: ' + err, 'error', 5000);
+    }
+}
+
+// ── Toegevoegde producten naar de bronbestanden schrijven ──────────────
+// Voorvertoning en bevestiging zijn hetzelfde verzoek; de bevestiging stuurt
+// de vingerafdruk van wat de planner zag mee (docs/producten-naar-bronbestanden.md).
+let _writeBack = { preview: null, busy: false };
+
+function _writeBackRows(key, file) {
+    const rows = file.rows || [];
+    if (!rows.length) return '<span class="text-slate-500">geen nieuwe regels; het bestand wordt onveranderd overgenomen</span>';
+    const line = (r) => {
+        if (key === 'bom') {
+            return `rij ${r.row}: ${escapeHtml(r.parent)} gebruikt ${escapeHtml(r.component)}, hoeveelheid ${_fmtNlNum(r.quantity, 6)}${r.unit ? ' ' + escapeHtml(r.unit) : ''}`
+                + (r.new_recipe ? ' <span class="text-slate-500">(nieuwe stuklijst)</span>' : ' <span class="text-slate-500">(bij de bestaande stuklijst)</span>')
+                + (r.note ? ` <span class="text-amber-300">&middot; ${escapeHtml(r.note)}</span>` : '');
+        }
+        if (key === 'routing') {
+            return `rij ${r.row}: ${escapeHtml(r.material)} op ${escapeHtml(r.work_center)}, basisaantal ${_fmtNlNum(r.base_quantity, 4)}, standaardtijd ${_fmtNlNum(r.standard_time, 4)}`;
+        }
+        if (key === 'stock') return `rij ${r.row}: ${escapeHtml(r.material)}, voorraad ${_fmtNlNum(r.stock, 3)}${r.value ? `, waarde ${_inzetEur(r.value)}` : ''}`;
+        const months = Object.entries(r.volumes || {}).map(([m, v]) => `${escapeHtml(m)}: ${_fmtNlNum(v, 3)}`).join(' &middot; ');
+        const later = r.later_months
+            ? ` <span class="text-slate-500">&middot; en ${r.later_months} latere maand(en) van het bestand: ${(r.later_values || []).map(v => _fmtNlNum(v, 3)).join(' / ')}</span>` : '';
+        const dropped = (r.dropped || []).length
+            ? ` <span class="text-amber-300">&middot; niet geschreven (het bestand heeft die maand niet): ${(r.dropped).map(escapeHtml).join(', ')}</span>` : '';
+        return `rij ${r.row}: ${escapeHtml(r.material)} &mdash; ${months}${later}${dropped}`;
+    };
+    return rows.map(r => `<div>${line(r)}</div>`).join('');
+}
+
+function _renderWriteBack(data, problem) {
+    const labels = { bom: 'BOM', routing: 'Routing', stock: 'Stock', forecast: 'Forecast' };
+    const products = (data.products || []).map(p => `<span class="font-mono">${escapeHtml(p.material_number)}</span> ${escapeHtml(p.name)}`).join(', ');
+    const known = (data.in_master || []).length
+        ? `<div class="text-amber-300 text-xs mt-1">Staat al in de masterdata en krijgt de gegevens van het toegevoegde product: ${(data.in_master).map(escapeHtml).join(', ')}.</div>` : '';
+    const files = Object.keys(labels).map(key => {
+        const file = (data.files || {})[key] || { name: '', rows: [] };
+        return `<tr><td class="p-2 align-top text-slate-300 whitespace-nowrap">${labels[key]}<div class="text-[10px] text-slate-500" style="max-width:190px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(file.name)}</div></td>
+            <td class="p-2 text-xs text-slate-200" data-write-back-file="${key}">${_writeBackRows(key, file)}</td></tr>`;
+    }).join('');
+    const num = (v, dec = 3) => (v === null || v === undefined || v === 0) ? '&mdash;' : _fmtNlNum(v, dec);
+    const master = (data.master || []).map(p => `<tr>
+        <td class="p-1 font-mono">${escapeHtml(p.material_number)}</td><td class="p-1">${escapeHtml(p.name)}</td>
+        <td class="p-1">${escapeHtml(_productTypeLabel(p.product_type))}${p.product_family ? ' &middot; ' + escapeHtml(p.product_family) : ''}</td>
+        <td class="p-1 text-right">${num(p.safety_stock)}</td><td class="p-1 text-right">${p.lead_time ? p.lead_time + ' mnd' : '&mdash;'}</td>
+        <td class="p-1 text-right">${num(p.moq)}</td><td class="p-1 text-right">${p.sales_price ? _inzetEur(p.sales_price) : '&mdash;'}</td>
+        <td class="p-1 text-right">${p.raw_material_cost ? _inzetEur(p.raw_material_cost) : '&mdash;'}</td></tr>`).join('');
+    const masterBlock = master ? `<div class="mt-3"><div class="text-xs text-slate-300 mb-1"><b>In de masterdata</b> &mdash; geldt voor elke instantie</div>
+        <table class="w-full text-xs text-slate-200" data-write-back-master><thead><tr class="text-slate-500">
+        <th class="p-1 text-left">Nummer</th><th class="p-1 text-left">Naam</th><th class="p-1 text-left">Soort</th>
+        <th class="p-1 text-right">Veiligheidsvoorraad</th><th class="p-1 text-right">Levertijd</th><th class="p-1 text-right">MOQ</th>
+        <th class="p-1 text-right">Prijs</th><th class="p-1 text-right">Grondstofkost</th></tr></thead><tbody>${master}</tbody></table>
+        <div class="text-xs text-slate-400 mt-1">Een andere instantie die opnieuw wordt doorgerekend, kent deze producten daarna ook. Haar eigen bestanden hebben er geen stuklijst, routing, voorraad of forecast voor; een veiligheidsvoorraad plant ze wel aan.</div></div>` : '';
+    const warnings = (data.warnings || []).length
+        ? `<div class="mt-3 p-3 rounded text-xs" style="background:rgba(245,158,11,0.12)"><b class="text-amber-300">Meldingen bij de nieuwe bestanden</b>
+            <div class="text-slate-400 mb-1">Met het doorvoeren geef je aan dat je ze gezien hebt; ze worden daarna niet opnieuw getoond.</div>
+            ${data.warnings.map(w => `<div class="text-slate-200">&bull; ${escapeHtml(w)}</div>`).join('')}</div>` : '';
+    const differences = (data.differences || []).length
+        ? `<div class="mt-3 p-3 rounded text-xs" style="background:rgba(239,68,68,0.14)" data-write-back-differences><b style="color:#fca5a5">De planning zou veranderen; er wordt niets geschreven</b>
+            ${data.differences.map(d => `<div class="text-slate-200">&bull; ${escapeHtml(d)}</div>`).join('')}</div>` : '';
+    document.getElementById('writeBackBody').innerHTML = `
+        ${problem ? `<div class="mb-3 p-3 rounded text-xs" style="background:rgba(239,68,68,0.14);color:#fca5a5">${escapeHtml(problem)}</div>` : ''}
+        <p class="text-sm text-slate-300">Hiermee worden de toegevoegde producten van deze instantie gewone producten: ${products}.</p>${known}
+        <ul class="text-xs text-slate-400 mt-2 space-y-1" style="list-style:disc;padding-left:18px">
+            <li>Er komt een <b class="text-slate-200">nieuwe set van de vier bestanden</b> met de regels hieronder erin. De bestanden die zijn ge&uuml;pload blijven bewaard zoals ze zijn; deze instantie leest voortaan de nieuwe set. Met <i>Bronbestanden downloaden</i> haal je ze op.</li>
+            <li>De producten komen in de <b class="text-slate-200">masterdata</b> en zijn daarmee bekend in elke instantie. Stuklijst, routing, voorraad en forecast hebben ze alleen in deze bestanden.</li>
+            <li>De producten verdwijnen uit de lijst <i>Dynamische producten</i> van deze instantie; hoe ze waren ingevoerd, blijft bij de instantie bewaard. <b class="text-slate-200">De planning verandert niet</b>: dat is vooraf nagerekend, lijn voor lijn, ook met je bewerkingen.</li>
+            <li>Een vast volume per maand komt in elke maand van het forecastbestand vanaf het begin van de planning.</li>
+            <li>In een bestand dat nieuwe regels krijgt, staan daarna waarden in plaats van formules; onderdelen die de planning niet leest (zoals een datamodel) kunnen verdwijnen. Een bestand zonder nieuwe regels wordt ongewijzigd overgenomen.</li>
+            <li>Een volgende maandupload bevat deze producten alleen als ze dan ook in de nieuwe bestanden uit SAP en in het forecastbestand staan.</li>
+        </ul>
+        <table class="w-full text-sm mt-3" style="border-collapse:collapse"><tbody>${files}</tbody></table>
+        ${masterBlock}${warnings}${differences}`;
+    const confirm = document.getElementById('writeBackConfirm');
+    const blocked = (data.differences || []).length > 0;
+    confirm.disabled = blocked;
+    confirm.style.opacity = blocked ? '0.4' : '';
+    document.getElementById('writeBackStatus').textContent = '';
+}
+
+async function _writeBackRequest(approved) {
+    // De bevestiging noemt de instantie van de voorvertoning: is intussen een
+    // andere geopend, dan weigert de server in plaats van die te beschrijven.
+    const body = approved ? { approved, session_id: (_writeBack.preview || {}).session_id } : {};
+    const res = await fetch('/api/products/added/write-back', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json().catch(() => null) };
+}
+
+async function openWriteBackDialog() {
+    if (_writeBack.busy) return;
+    if (!(_addedProductsData.added_products || []).length) {
+        notify('Deze instantie heeft geen toegevoegde producten om weg te schrijven.', 'info', 5000);
+        return;
+    }
+    _writeBack.busy = true;
+    notify('De bestanden worden nagerekend. Dat duurt even…', 'info', 120000);
+    try {
+        const { status, data } = await _writeBackRequest(null);
+        if (!data || !data.digest) { notify((data && data.error) || 'De voorvertoning is mislukt.', 'error', 10000); return; }
+        _writeBack.preview = data;
+        _renderWriteBack(data, status === 409 ? data.error : null);
+        document.getElementById('writeBackModal').style.display = 'flex';
+        notify('Voorvertoning klaar: er is nog niets geschreven.', 'info', 2500);
+    } catch (err) {
+        notify('De voorvertoning is mislukt: ' + err, 'error', 8000);
+    } finally {
+        _writeBack.busy = false;
+    }
+}
+
+function closeWriteBackDialog() {
+    if (_writeBack.busy) return;
+    document.getElementById('writeBackModal').style.display = 'none';
+    _writeBack.preview = null;
+}
+
+async function confirmWriteBack() {
+    if (_writeBack.busy || !_writeBack.preview) return;
+    _writeBack.busy = true;
+    const confirm = document.getElementById('writeBackConfirm');
+    confirm.disabled = true;
+    document.getElementById('writeBackStatus').textContent = 'Bezig met schrijven en herberekenen…';
+    try {
+        const { status, data } = await _writeBackRequest(_writeBack.preview.digest);
+        // Een serverfout of een onleesbaar antwoord: de server kan het wel
+        // hebben doorgevoerd. Zelfde weg als een antwoord dat niet aankomt.
+        if (data === null || status >= 500) throw new Error('geen bruikbaar antwoord');
+        if (status === 409 && data.session_changed) {
+            document.getElementById('writeBackModal').style.display = 'none';
+            _writeBack.preview = null;
+            notify(data.error, 'warning', 10000);
+            return;
+        }
+        if (status === 409 && data.digest) {
+            // Er is iets gewijzigd sinds de voorvertoning: toon de nieuwe.
+            _writeBack.preview = data;
+            _renderWriteBack(data, data.error);
+            return;
+        }
+        if (status !== 200 || data.error) {
+            document.getElementById('writeBackStatus').textContent = '';
+            confirm.disabled = false;
+            notify(data.error || 'Het schrijven is mislukt.', 'error', 12000);
+            return;
+        }
+        document.getElementById('writeBackModal').style.display = 'none';
+        _writeBack.preview = null;
+        if (data.active === false) {
+            // Intussen is in een ander venster een andere instantie geopend: haar
+            // planning hoort niet op dit scherm. Opnieuw ophalen wat er nu open is.
+            notify('De producten staan in de bronbestanden van de instantie waar je begon. Intussen is een andere instantie geopend; die wordt nu getoond.', 'info', 12000);
+            try { await loadAddedProducts(); await loadResults(); } catch (e) { /* de melding volstaat */ }
+            return;
+        }
+        // Eerst zeggen dat het gelukt is: de planning opnieuw tekenen duurt even.
+        const n = (data.products_written || []).length;
+        notify(`${n} product(en) staan nu in de bronbestanden en in de masterdata (versie ${data.master_version}). De planning is ongewijzigd.`, 'success', 12000);
+        _addedProductsData.added_products = data.added_products || [];
+        await _applyPapResult(data);
+        renderAddedProductsTable();
+        _entityCache = {};
+        if (typeof loadMasterDataStatus === 'function') loadMasterDataStatus();
+        log(`Toegevoegde producten naar de bronbestanden geschreven: ${(data.products_written || []).map(p => p.material_number).join(', ')}`);
+    } catch (err) {
+        // Geen bruikbaar antwoord: de server kan het wel hebben doorgevoerd.
+        // Niet 'mislukt' zeggen, maar de stand opnieuw ophalen.
+        document.getElementById('writeBackModal').style.display = 'none';
+        _writeBack.preview = null;
+        notify('Het antwoord van de server kwam niet aan; de uitkomst is onbekend. De lijst en de planning worden opnieuw opgehaald: staan de producten er niet meer bij, dan is het doorgevoerd.', 'warning', 15000);
+        try { await loadAddedProducts(); await loadResults(); } catch (e) { /* de melding hierboven volstaat */ }
+    } finally {
+        _writeBack.busy = false;
+    }
+}
+
+async function downloadSourceFiles() {
+    try {
+        const res = await fetch('/api/products/source-files');
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            notify(data.error || 'Downloaden mislukt.', 'error', 7000);
+            return;
+        }
+        const name = ((res.headers.get('Content-Disposition') || '').match(/filename="?([^";]+)"?/) || [])[1] || 'Bronbestanden.zip';
+        const url = URL.createObjectURL(await res.blob());
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+        notify('Downloaden mislukt: ' + err, 'error', 7000);
     }
 }
 

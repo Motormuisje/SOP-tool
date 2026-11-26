@@ -1,0 +1,413 @@
+"""Toegevoegde producten naar de bronbestanden schrijven: de routes.
+
+Een echte instantie uit vier bestanden, echte masterdata, echte herbouw. De
+toetsen zijn orakels: het plan na het wegschrijven is het plan van ervoor, het
+plan na een herstart is het plan van nu, en de bestanden waar de instantie uit
+kwam hebben nog dezelfde bytes.
+"""
+
+import copy
+import hashlib
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from modules import product_writeback
+from modules.models import LineType
+from modules.product_writeback import plan_differences
+from tests.test_forecast_upload import app, calculate, upload  # noqa: F401 - app is a fixture
+from tests.test_routes_master_data import store_env  # noqa: F401 - fixture
+from tests.test_wizard_integratie import real_replay, restarted
+from ui import master_store
+from ui.volume_change import apply_volume_change
+
+pytestmark = pytest.mark.no_fixture
+
+DF = LineType.DEMAND_FORECAST.value
+NEW = '900000001'
+PRODUCT = dict(
+    material_number=NEW, name='Nieuw product', product_type='bulk', product_family='Testfamilie',
+    volumes={'2026-01': 40.0, '2026-02': 55.5, '2026-03': 0.0},
+    starting_stock=12.5, safety_stock=7.0,
+    bom_as_parent=[{'component': 'M2', 'qty_per': 0.25}],
+    routing=[{'work_center': 'PBA01', 'base_quantity': 100.0, 'standard_time': 3.0}],
+    sales_price=310.0, default_inventory_value=120.0)
+
+
+def _sha(path) -> str:
+    return hashlib.sha256(Path(str(path)).read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def shop(app):  # noqa: F811
+    """De testapp met de productroutes erbij, rond dezelfde sessies, en één
+    doorgerekende instantie uit de vier bestanden."""
+    from ui.engine_rebuild import (
+        build_candidate_engine,
+        build_clean_engine_for_session,
+        get_session_config_overrides,
+    )
+    from ui.routes.products import create_products_blueprint
+
+    def get_active():
+        session_id = app.get_active_session_id()
+        sess = app.sessions.get(session_id) if session_id else None
+        return sess, sess.get('engine') if sess else None
+
+    app.app.register_blueprint(create_products_blueprint(
+        get_active, {}, lambda: None, lambda: app.save_calls.append('products'),
+        lambda sess, params=None: build_clean_engine_for_session(sess, {}, params),
+        lambda sess, engine, clear_machine_overrides=True: None,
+        lambda sess, engine: (app.replay_hook or real_replay)(sess, engine),
+        lambda engine: (app.payload_hook or (lambda built: {}))(engine), lambda engine: {},
+        upload_dir=lambda: app.upload_path,
+        get_session_config_overrides=lambda sess: get_session_config_overrides(sess, {}),
+        build_candidate_engine=lambda sess, files, master, overrides: build_candidate_engine(
+            sess, {}, files, master, overrides)))
+    app.replay_hook = None
+    app.payload_hook = None
+    assert upload(app, app.extracts).status_code == 200
+    calculate(app)
+    app.sid = app.get_active_session_id()
+    app.sess = app.sessions[app.sid]
+    return app
+
+
+def add(shop, **changes):
+    response = shop.client.post('/api/products/added', json={**PRODUCT, **changes})
+    assert response.status_code == 200, response.get_json()
+    return shop.sess['engine']
+
+
+def write_back(shop, approved=None):
+    body = {} if approved is None else {'approved': approved}
+    return shop.client.post('/api/products/added/write-back', json=body)
+
+
+def folders(shop):
+    return sorted(p.name for p in Path(shop.upload_path).iterdir())
+
+
+def master_version():
+    return master_store.get_current_master_record()['version']
+
+
+def products_of(shop):
+    return [dict(p) for p in shop.sess['added_products']]
+
+
+# ---------------------------------------------------------------------------
+# Voorvertoning
+# ---------------------------------------------------------------------------
+def test_the_preview_shows_what_would_be_written_and_stores_nothing(shop):
+    add(shop)
+    files, before_folders, version = dict(shop.sess['extract_files']), folders(shop), master_version()
+    response = write_back(shop)
+    body = response.get_json()
+    assert response.status_code == 200 and body['preview'] is True and body['digest']
+    assert body['differences'] == []
+    assert [len(body['files'][key]['rows']) for key in ('bom', 'routing', 'stock', 'forecast')] == [
+        1, 1, 1, 1]
+    assert body['files']['forecast']['rows'][0]['volumes'] == {
+        '2026-01': 40.0, '2026-02': 55.5, '2026-03': 0.0}
+    assert body['products'] == [{'material_number': NEW, 'name': 'Nieuw product'}]
+    assert folders(shop) == before_folders                      # ook geen tussenmap
+    assert master_version() == version
+    assert shop.sess['extract_files'] == files and len(shop.sess['added_products']) == 1
+
+
+def test_the_same_preview_twice_gives_the_same_digest(shop):
+    add(shop)
+    assert write_back(shop).get_json()['digest'] == write_back(shop).get_json()['digest']
+
+
+# ---------------------------------------------------------------------------
+# Doorvoeren
+# ---------------------------------------------------------------------------
+def test_confirming_moves_the_product_into_files_and_master_and_the_plan_stays(shop):
+    before = add(shop)
+    written = products_of(shop)
+    old_files = dict(shop.sess['extract_files'])
+    old_bytes = {key: _sha(old_files[key]) for key in product_writeback.FILE_KEYS}
+    version = master_version()
+
+    digest = write_back(shop).get_json()['digest']
+    response = write_back(shop, digest)
+    body = response.get_json()
+    assert response.status_code == 200 and body['success'], body
+    after = shop.sess['engine']
+
+    # Hetzelfde plan, nu uit de bestanden.
+    assert plan_differences(before, after, written) == []
+    assert shop.sess['added_products'] == [] and body['added_products'] == []
+    assert after.config_overrides.get('added_products') in (None, [])
+    # Een nieuwe map met een volledige set; de oude bestanden zijn niet aangeraakt.
+    new_files = shop.sess['extract_files']
+    assert Path(new_files['bom']).parent.name == body['folder'] != Path(old_files['bom']).parent.name
+    assert all(Path(new_files[key]).is_file() for key in product_writeback.FILE_KEYS)
+    assert {key: _sha(old_files[key]) for key in product_writeback.FILE_KEYS} == old_bytes
+    assert not [name for name in folders(shop) if name.startswith('_staging_')]
+    # De masterdata kent het product, één versie verder.
+    record = master_store.get_current_master_record()
+    assert record['version'] == version + 1 == body['master_version']
+    assert NEW in {m['material_number'] for m in record['master']['materials']}
+    assert record['master']['safety_stock'][NEW]['safety_stock'] == 7.0
+    # En het product is geen lege huls in de planning uit de bestanden.
+    demand = {row.material_number: row.values for row in after.results[DF]}
+    assert demand[NEW]['2026-02'] == 55.5
+
+
+def test_after_a_restart_the_instance_plans_the_same_from_the_new_files(shop, tmp_path):
+    add(shop)
+    write_back(shop, write_back(shop).get_json()['digest'])
+    live = shop.sess['engine']
+    sess, engine = restarted(shop, shop.sid, tmp_path / 'herstart')
+    assert sess['added_products'] == []
+    assert plan_differences(live, engine, []) == []
+
+
+def test_an_edit_on_the_products_row_survives_the_move(shop):
+    add(shop)
+    with shop.app.app_context():
+        assert apply_volume_change(shop.sess, shop.sess['engine'], DF, NEW, '2026-02',
+                                   70.0).get_json()['success']
+    write_back(shop, write_back(shop).get_json()['digest'])
+    demand = {row.material_number: row.values for row in shop.sess['engine'].results[DF]}
+    assert demand[NEW]['2026-02'] == 70.0 and demand[NEW]['2026-01'] == 40.0
+    assert shop.sess['pending_edits']
+
+
+def test_edits_that_would_not_land_the_same_way_refuse_the_move(shop):
+    """Met bewerkingen speelt de voorvertoning ze na op beide planningen. Vindt een
+    bewerking op de nieuwe bestanden geen plaats, dan wordt er niets geschreven."""
+    add(shop)
+    with shop.app.app_context():
+        assert apply_volume_change(shop.sess, shop.sess['engine'], DF, NEW, '2026-02',
+                                   70.0).get_json()['success']
+    calls = []
+
+    def loses_an_edit_on_the_new_files(sess, engine):
+        calls.append(engine)
+        if '_staging_' in str((engine.data.extract_files or {}).get('bom')):
+            return ['een bewerking die niet meer past']
+        return real_replay(sess, engine)
+
+    shop.replay_hook = loses_an_edit_on_the_new_files
+    files, version = dict(shop.sess['extract_files']), master_version()
+    response = write_back(shop)
+    assert len(calls) == 2
+    assert response.status_code == 409
+    assert any('bewerking' in line for line in response.get_json()['differences'])
+    assert shop.sess['extract_files'] == files and master_version() == version
+    assert len(shop.sess['pending_edits']) == 1           # de sessie zelf is niet aangeraakt
+
+
+def test_writing_again_has_nothing_left_to_write(shop):
+    add(shop)
+    write_back(shop, write_back(shop).get_json()['digest'])
+    again = write_back(shop)
+    assert again.status_code == 400 and 'geen toegevoegde producten' in again.get_json()['error']
+    # Het nummer is nu van het bronbestand: opnieuw toevoegen wordt geweigerd.
+    refused = shop.client.post('/api/products/added', json=PRODUCT)
+    assert refused.status_code == 400 and 'bestaat al' in refused.get_json()['error']
+
+
+# ---------------------------------------------------------------------------
+# Weigeren zonder iets te veranderen
+# ---------------------------------------------------------------------------
+def _nothing_changed(shop, files, version, products):
+    assert shop.sess['extract_files'] == files
+    assert products_of(shop) == products
+    assert master_version() == version
+    assert not [name for name in folders(shop) if name.startswith('_staging_')]
+    assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
+
+
+def test_a_stale_confirmation_writes_nothing(shop):
+    add(shop)
+    files, version, products = dict(shop.sess['extract_files']), master_version(), products_of(shop)
+    digest = write_back(shop).get_json()['digest']
+    assert write_back(shop, 'x' * 64).status_code == 409
+    _nothing_changed(shop, files, version, products)
+    # De producten veranderen na de voorvertoning: de oude vingerafdruk geldt niet meer.
+    add(shop, safety_stock=9.0)
+    stale = write_back(shop, digest)
+    assert stale.status_code == 409 and stale.get_json()['changed'] is True
+    assert stale.get_json()['digest'] != digest
+    _nothing_changed(shop, files, version, products_of(shop))
+
+
+def test_a_plan_that_would_differ_is_refused_with_the_differences(shop, monkeypatch):
+    add(shop)
+    files, version, products = dict(shop.sess['extract_files']), master_version(), products_of(shop)
+    real = product_writeback.master_with_products
+
+    def forgets_the_safety_stock(master, items):
+        candidate = real(master, items)
+        candidate['safety_stock'][NEW]['safety_stock'] = 0.0
+        return candidate
+
+    monkeypatch.setattr(product_writeback, 'master_with_products', forgets_the_safety_stock)
+    response = write_back(shop)
+    body = response.get_json()
+    assert response.status_code == 409 and body['differences']
+    assert any(NEW in line for line in body['differences'])
+    _nothing_changed(shop, files, version, products)
+
+
+def test_a_master_that_changed_meanwhile_removes_the_new_folder(shop, monkeypatch):
+    add(shop)
+    files, version, products = dict(shop.sess['extract_files']), master_version(), products_of(shop)
+    digest = write_back(shop).get_json()['digest']
+    import ui.routes.master_data as master_routes
+    monkeypatch.setattr(master_routes, '_save_with_version_check', lambda *a, **k: None)
+    assert write_back(shop, digest).status_code == 409
+    _nothing_changed(shop, files, version, products)
+
+
+def test_a_rebuild_that_fails_after_the_master_was_saved_leaves_a_working_instance(shop, monkeypatch):
+    """Het ergste moment: de masterdata kent het product al, de instantie is nog
+    niet omgezet. Ze houdt haar oude bestanden en de overlay, en rekent verder."""
+    add(shop)
+    files, products = dict(shop.sess['extract_files']), products_of(shop)
+    digest = write_back(shop).get_json()['digest']
+    import ui.routes.products as product_routes
+    # Maak het nieuwe forecastbestand onleesbaar zodra de toets voorbij is.
+    original = product_routes.os.replace
+
+    def replace_and_break(source, target):
+        original(source, target)
+        if Path(target).is_dir():           # de nieuwe map, niet het opslaan van de masterdata
+            (Path(target) / Path(files['forecast']).name).write_bytes(b'geen excel')
+
+    monkeypatch.setattr(product_routes.os, 'replace', replace_and_break)
+    response = write_back(shop, digest)
+    assert response.status_code == 400
+    assert shop.sess['extract_files'] == files and products_of(shop) == products
+    # De masterdata heeft het product; de instantie bouwt toch nog (overlay geldt).
+    assert NEW in {m['material_number']
+                   for m in master_store.get_current_master_record()['master']['materials']}
+    from ui.engine_rebuild import build_clean_engine_for_session
+    assert NEW in build_clean_engine_for_session(shop.sess, {}).data.materials
+
+
+def test_a_rebuild_that_fails_late_puts_the_whole_instance_back(shop):
+    """Mislukt het opnieuw opbouwen pas na het installeren en het naspelen van de
+    bewerkingen, dan staat de instantie daarna precies zoals ervoor: dezelfde
+    engine, dezelfde bestanden, dezelfde bewerkingen en producten."""
+    add(shop)
+    with shop.app.app_context():
+        assert apply_volume_change(shop.sess, shop.sess['engine'], DF, NEW, '2026-02',
+                                   70.0).get_json()['success']
+    engine_before = shop.sess['engine']
+    files = dict(shop.sess['extract_files'])
+    pending = copy.deepcopy(shop.sess['pending_edits'])
+    products = products_of(shop)
+    digest = write_back(shop).get_json()['digest']
+    calls = []
+
+    def breaks_after_the_rebuild(engine):
+        calls.append(engine)
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = breaks_after_the_rebuild
+    response = write_back(shop, digest)
+    assert response.status_code == 400 and calls and calls[0] is not engine_before
+    assert shop.sess['engine'] is engine_before
+    assert shop.sess['extract_files'] == files
+    assert shop.sess['pending_edits'] == pending
+    assert products_of(shop) == products
+    assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
+    assert 'written_products' not in (shop.sess.get('metadata') or {})
+    # De masterdata kent het product al; opnieuw schrijven maakt het af.
+    shop.payload_hook = None
+    again = write_back(shop, write_back(shop).get_json()['digest'])
+    assert again.status_code == 200 and shop.sess['added_products'] == []
+
+
+def test_a_confirmation_for_another_instance_than_the_open_one_is_refused(shop):
+    add(shop)
+    preview = write_back(shop).get_json()
+    assert preview['session_id'] == shop.sid
+    files, version = dict(shop.sess['extract_files']), master_version()
+    refused = shop.client.post('/api/products/added/write-back',
+                               json={'approved': preview['digest'], 'session_id': 'een-andere'})
+    assert refused.status_code == 409 and refused.get_json()['session_changed'] is True
+    assert shop.sess['extract_files'] == files and master_version() == version
+    done = shop.client.post('/api/products/added/write-back',
+                            json={'approved': preview['digest'], 'session_id': shop.sid}).get_json()
+    assert done['success'] and done['active'] is True and done['session_id'] == shop.sid
+
+
+def test_choosing_the_forecast_sheet_after_the_preview_needs_a_new_preview(shop):
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    shop.sess['extract_files'] = {**shop.sess['extract_files'], 'forecast_sheet': 'Blad1'}
+    stale = write_back(shop, digest)
+    assert stale.status_code == 409 and stale.get_json()['changed'] is True
+
+
+def test_an_instance_from_one_workbook_is_refused(shop):
+    add(shop)
+    shop.sess['extract_files'] = None
+    response = write_back(shop)
+    assert response.status_code == 400 and 'één werkboek' in response.get_json()['error']
+    assert shop.client.get('/api/products/source-files').status_code == 400
+
+
+def test_without_products_there_is_nothing_to_write(shop):
+    response = write_back(shop)
+    assert response.status_code == 400 and 'geen toegevoegde producten' in response.get_json()['error']
+
+
+# ---------------------------------------------------------------------------
+# Andere instanties, en de bestanden zelf
+# ---------------------------------------------------------------------------
+def test_a_duplicate_keeps_its_files_and_its_overlay_and_still_rebuilds(shop):
+    """Een gedupliceerde instantie deelt de bestanden en heeft de producten nog
+    als overlay. Na het wegschrijven staat het product ook in de masterdata; de
+    duplicaat moet blijven rekenen, uit de oude bestanden."""
+    from ui.engine_rebuild import build_clean_engine_for_session
+    before = add(shop)
+    shared = shop.sess['extract_files']
+    twin = {'id': 'twin', 'parameters': dict(shop.sess['parameters']),
+            'extract_files': shared, 'added_products': products_of(shop),
+            'file_path': shop.sess.get('file_path')}
+    written = products_of(shop)
+    write_back(shop, write_back(shop).get_json()['digest'])
+    assert twin['extract_files'] is shared and shop.sess['extract_files'] is not shared
+    assert set(shared) == set(product_writeback.FILE_KEYS)       # de gedeelde dict is niet gewijzigd
+    rebuilt = build_clean_engine_for_session(twin, {})
+    assert plan_differences(before, rebuilt, []) == []
+    assert plan_differences(rebuilt, shop.sess['engine'], written) == []
+
+
+def test_the_download_gives_the_four_files_the_instance_reads(shop):
+    add(shop)
+    before = shop.client.get('/api/products/source-files')
+    assert before.status_code == 200
+    names = sorted(Path(shop.sess['extract_files'][key]).name for key in product_writeback.FILE_KEYS)
+    assert sorted(zipfile.ZipFile(io.BytesIO(before.data)).namelist()) == names
+    write_back(shop, write_back(shop).get_json()['digest'])
+    after = zipfile.ZipFile(io.BytesIO(shop.client.get('/api/products/source-files').data))
+    for key in product_writeback.FILE_KEYS:
+        path = Path(shop.sess['extract_files'][key])
+        assert hashlib.sha256(after.read(path.name)).hexdigest() == _sha(path)
+    import openpyxl
+    stock = openpyxl.load_workbook(io.BytesIO(after.read(Path(shop.sess['extract_files']['stock']).name)))
+    assert [row[0].value for row in stock['SAPUI5 Export'].iter_rows(min_row=2)][-1] == NEW
+
+
+def test_what_the_planner_saw_is_not_shown_again(shop):
+    add(shop)
+    write_back(shop, write_back(shop).get_json()['digest'])
+    engine = shop.sess['engine']
+    acknowledged = shop.sess['metadata']['acknowledged']
+    assert acknowledged['load_warnings'] == [[w['source'], w['message']]
+                                             for w in engine.data.load_warnings]
+    record = shop.sess['metadata']['written_products'][-1]
+    assert [p['material_number'] for p in record['products']] == [NEW]
+    assert record['folder'] == Path(shop.sess['extract_files']['bom']).parent.name
+    assert write_back(shop).status_code == 400

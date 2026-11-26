@@ -5,11 +5,23 @@ delete rebuilds the engine via the same flow as a structural config change
 (build clean engine → install baseline → replay pending edits).
 """
 
-from typing import Callable
+import copy
+import hashlib
+import io
+import json
+import os
+import shutil
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Callable, Optional
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 from ui.serializers import row_payload
+from modules import product_writeback
+from modules.forecast_adjustments import ADJUSTMENTS_KEY
 from modules.product_overlay import normalize_material_number, validate_added_product
 from ui.locks import engine_rebuild_lock
 
@@ -67,6 +79,9 @@ def create_products_blueprint(
     replay_pending_edits: Callable[[dict, object], None],
     moq_warnings_payload: Callable[[object], dict],
     value_results_payload: Callable[[object], dict],
+    upload_dir: Optional[Callable[[], object]] = None,
+    get_session_config_overrides: Optional[Callable[[dict], dict]] = None,
+    build_candidate_engine: Optional[Callable[..., object]] = None,
 ) -> Blueprint:
     bp = Blueprint('products', __name__)
 
@@ -164,6 +179,13 @@ def create_products_blueprint(
                     # overlay; an edit of an existing added product is not a
                     # collision.
                     allow_numbers=old_numbers,
+                    # Dezelfde regel als bij elke herberekening: een nummer dat
+                    # alleen de masterdata kent, onder dezelfde naam, is dit
+                    # product (bv. vanuit een andere instantie naar de
+                    # bronbestanden geschreven). Zonder dit hing de uitkomst
+                    # ervan af of de planning in het geheugen ouder was dan de
+                    # laatste wijziging van de masterdata.
+                    master_only_ok=True,
                 )
             except ValueError as exc:
                 return jsonify({'error': str(exc)}), 400
@@ -207,5 +229,300 @@ def create_products_blueprint(
             save_global_config()
             save_sessions_to_disk()
         return jsonify(payload)
+
+    # -- Toegevoegde producten naar de bronbestanden schrijven -----------------
+    # docs/producten-naar-bronbestanden.md. De vier bestanden van de instantie
+    # worden nooit gewijzigd: er komt een nieuwe set naast, en de instantie
+    # leest voortaan die. Voorvertoning en bevestiging doen hetzelfde werk; de
+    # bevestiging voert het alleen door als wat de planner zag nog klopt.
+
+    def _files_of(sess) -> Optional[dict]:
+        files = sess.get('extract_files') or {}
+        if all(files.get(key) for key in product_writeback.FILE_KEYS):
+            return files
+        return None
+
+    def _sha256(path) -> str:
+        digest = hashlib.sha256()
+        with open(str(path), 'rb') as handle:
+            for block in iter(lambda: handle.read(1 << 20), b''):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def _open_warnings(sess, engine, folders) -> list:
+        """Meldingen van deze planning die de planner nog niet gezien heeft. De
+        map van de bestanden staat in sommige meldingen; die telt niet mee."""
+        def plain(text):
+            for folder in folders:
+                text = str(text).replace(str(folder), '')
+            return text
+        acknowledged = ((sess.get('metadata') or {}).get('acknowledged') or {})
+        seen = {(source, plain(message))
+                for source, message in acknowledged.get('load_warnings') or []}
+        return [f"{w.get('source')}: {plain(w.get('message'))}"
+                for w in (getattr(engine.data, 'load_warnings', None) or [])
+                if (w.get('source'), plain(w.get('message'))) not in seen]
+
+    def _copied(value):
+        try:
+            return copy.deepcopy(value)
+        except Exception:
+            return value          # iets dat niet te kopiëren is, wordt ook niet beschreven
+
+    def _has_edits(sess) -> bool:
+        return bool(sess.get('pending_edits') or sess.get('machine_overrides')
+                    or sess.get('value_aux_overrides'))
+
+    def _replayed_differences(sess, reference, candidate, products) -> list:
+        """De bewerkingen van de planner op beide planningen, elk op een kopie van
+        de sessie (het naspelen schrijft in de sessie): ook daarna moet het plan
+        hetzelfde zijn, en elke bewerking moet op beide een plaats vinden."""
+        skipped = []
+        for built in (reference, candidate):
+            shadow = {key: _copied(value) for key, value in sess.items() if key != 'engine'}
+            shadow['engine'] = built
+            skipped.append(sorted(replay_pending_edits(shadow, built) or []))
+        found = product_writeback.plan_differences(reference, candidate, products)
+        if skipped[0] != skipped[1]:
+            found.insert(0, 'niet elke bewerking van de planner valt na het schrijven op '
+                            'dezelfde plaats')
+        return found
+
+    def _write_back(sess, engine, approved: Optional[str]):
+        """Voorvertoning (approved is None) of bevestiging. Geeft (payload, status)."""
+        from ui import master_mirror, master_store
+        from ui.routes.master_data import (
+            _VERSION_CONFLICT_ERROR,
+            _save_with_version_check,
+            _validate_master,
+        )
+
+        if upload_dir is None or get_session_config_overrides is None or build_candidate_engine is None:
+            return {'error': 'Schrijven naar de bronbestanden is hier niet beschikbaar.'}, 400
+        try:
+            products = [validate_added_product(p) for p in _current_products(sess, engine)]
+        except ValueError as exc:
+            return {'error': str(exc)}, 400
+        if not products:
+            return {'error': 'Deze instantie heeft geen toegevoegde producten.'}, 400
+        files = _files_of(sess)
+        if files is None:
+            return {'error': 'Deze instantie is uit één werkboek gemaakt. Schrijven naar de '
+                             'bronbestanden kan alleen bij een instantie uit de vier '
+                             'maandbestanden (BOM, routing, stock en forecast).'}, 400
+        record = master_store.get_current_master_record()
+        if record is None:
+            return {'error': 'Geen masterdata in de app. Importeer eerst masterdata.'}, 400
+
+        overrides = dict(get_session_config_overrides(sess))
+        staging = Path(str(upload_dir())) / f'_staging_{uuid.uuid4().hex}'
+        old_folder = Path(str(files['bom'])).parent
+        try:
+            if not (sess.get('parameters') or {}):
+                return {'error': 'Kon de sessie niet herberekenen. Voer eerst een berekening uit.'}, 400
+            try:
+                # Beide planningen uit dezelfde stand van de masterdata; wat er
+                # intussen in de masterdata wijzigt, vangt het opslaan af.
+                reference = build_candidate_engine(sess, dict(files), record['master'], overrides)
+            except Exception as exc:
+                return {'error': f'De instantie is nu niet door te rekenen: {exc}'}, 400
+            try:
+                new_files, report = product_writeback.write_files(
+                    files, staging, reference.data, products, overrides.get('uom_overrides') or {})
+                candidate_master = product_writeback.master_with_products(record['master'], products)
+                _validate_master(candidate_master)
+            except product_writeback.WriteBackError as exc:
+                return {'error': str(exc)}, 400
+            except Exception as exc:
+                return {'error': f'Schrijven geweigerd: {exc}'}, 400
+
+            candidate_overrides = dict(overrides)
+            candidate_overrides.pop('added_products', None)
+            # Een inkoop/productie-verdeling die de planner voor deze instantie
+            # heeft ingesteld, vervangt die van de masterdata: de fractie van
+            # het product moet dan ook daar staan.
+            fractions = sess.get('purchased_and_produced')
+            if fractions is not None:
+                parsed = {}
+                for entry in str(fractions or '').split(','):
+                    parts = entry.strip().split(':')
+                    if len(parts) == 2:
+                        parsed[parts[0].strip()] = parts[1].strip()
+                for p in products:
+                    if p['pap_fraction'] is not None:
+                        parsed[p['material_number']] = repr(float(p['pap_fraction']))
+                fractions = ', '.join(f'{m}:{f}' for m, f in sorted(parsed.items()))
+                candidate_overrides['purchased_and_produced'] = fractions
+            try:
+                candidate = build_candidate_engine(sess, new_files, candidate_master,
+                                                   candidate_overrides)
+            except Exception as exc:
+                return {'error': f'De nieuwe bestanden zijn niet door te rekenen: {exc}'}, 400
+            differences = product_writeback.plan_differences(reference, candidate, products)
+            if not differences and _has_edits(sess):
+                differences = _replayed_differences(sess, reference, candidate, products)
+            warnings = _open_warnings(sess, candidate, [staging, old_folder])
+            rewritten = [key for key in product_writeback.FILE_KEYS if report[key]]
+            preview = {
+                'products': [{'material_number': p['material_number'], 'name': p['name']}
+                             for p in products],
+                'files': {key: {'name': Path(str(files[key])).name, 'rows': report[key]}
+                          for key in product_writeback.FILE_KEYS},
+                'rewritten': rewritten,
+                'master_version': record.get('version'),
+                'in_master': sorted(
+                    p['material_number'] for p in products
+                    if any(str(m.get('material_number')) == p['material_number']
+                           for m in (record['master'].get('materials') or []))),
+                'master': [{key: p[key] for key in (
+                    'material_number', 'name', 'product_type', 'product_family', 'safety_stock',
+                    'lead_time', 'moq', 'pap_fraction', 'sales_price', 'raw_material_cost',
+                    'default_inventory_value')} for p in products],
+                'warnings': warnings,
+                'differences': differences,
+            }
+            canonical = json.dumps({
+                'session': sess.get('id'), 'preview': preview, 'products': products,
+                'old': {key: _sha256(files[key]) for key in product_writeback.FILE_KEYS},
+                'adjustments': files.get(ADJUSTMENTS_KEY),
+                'sheet': files.get('forecast_sheet'),
+                'parameters': sess.get('parameters'),
+            }, sort_keys=True, default=str)
+            preview['digest'] = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+            if differences:
+                return {'error': 'De planning uit de nieuwe bestanden is niet dezelfde als de '
+                                 'planning met de toegevoegde producten. Er is niets geschreven.',
+                        **preview}, 409
+            if approved is None:
+                return {'success': True, 'preview': True, **preview}, 200
+            if approved != preview['digest']:
+                return {'error': 'De producten, de bestanden of de masterdata zijn gewijzigd '
+                                 'sinds de voorvertoning. Er is niets geschreven; bekijk de '
+                                 'voorvertoning opnieuw.', 'changed': True, **preview}, 409
+
+            # -- Doorvoeren: eerst de bestanden, dan de masterdata, dan de instantie.
+            folder = (Path(str(upload_dir()))
+                      / f"upload_{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:8]}")
+            os.replace(str(staging), str(folder))
+            final_files = dict(new_files)
+            for key in product_writeback.FILE_KEYS:
+                final_files[key] = str(folder / Path(str(new_files[key])).name)
+            new_record = _save_with_version_check(record, candidate_master, edited=True)
+            if new_record is None:
+                shutil.rmtree(str(folder), ignore_errors=True)
+                return {'error': _VERSION_CONFLICT_ERROR}, 409
+            master_mirror.refresh_mirror()
+
+            # De sessie zoals ze was, om ze volledig terug te zetten als de herbouw
+            # mislukt: ook na het installeren en het naspelen van de bewerkingen.
+            snapshot = {key: _copied(value) for key, value in sess.items() if key != 'engine'}
+            engine_before = sess.get('engine')
+            sess['extract_files'] = final_files
+            if fractions is not None:
+                sess['purchased_and_produced'] = fractions
+            _set_products(sess, [])
+            try:
+                rebuilt, payload = _rebuild_and_payload(sess)
+            except Exception as exc:
+                # Niet alleen een weigering van de overlay: ook een bestand dat
+                # na het schrijven onleesbaar blijkt, mag de instantie niet
+                # halverwege laten staan.
+                rebuilt, payload = None, (jsonify({
+                    'error': f'De instantie is niet uit de nieuwe bestanden te herbouwen ({exc}). '
+                             f'Ze rekent verder met haar eigen bestanden en de toegevoegde '
+                             f'producten.'}), 400)
+            if rebuilt is None:
+                # De masterdata heeft de producten al; de instantie rekent
+                # verder met haar oude bestanden en de producten als overlay
+                # (een product dat ook in de masterdata staat, blijft rekenen:
+                # modules/product_overlay.py). De nieuwe map leest niemand.
+                sess.clear()
+                sess.update(snapshot)
+                sess['engine'] = engine_before
+                _set_products(sess, products)
+                shutil.rmtree(str(folder), ignore_errors=True)
+                response, status = payload
+                return response.get_json(), status
+            metadata = sess.setdefault('metadata', {})
+            # De planner heeft de open meldingen in de voorvertoning gezien; de
+            # nieuwe map staat in hun tekst. De masterdatacheck kent geen map en
+            # blijft zoals hij was.
+            acknowledged = dict(metadata.get('acknowledged') or {})
+            acknowledged['load_warnings'] = [[w.get('source'), w.get('message')] for w in
+                                             (getattr(rebuilt.data, 'load_warnings', None) or [])]
+            metadata['acknowledged'] = acknowledged
+            # Wat er geschreven is, met de producten zoals ze waren: de overlay
+            # zelf is weg, dit is het spoor.
+            metadata.setdefault('written_products', []).append({
+                'at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                'folder': folder.name,
+                'from_files': {key: str(files[key]) for key in product_writeback.FILE_KEYS},
+                'master_version': new_record.get('version'),
+                'digest': preview['digest'],
+                'products': copy.deepcopy(products),
+            })
+            save_global_config()
+            save_sessions_to_disk()
+            payload.update({'written': preview['files'], 'products_written': preview['products'],
+                            'master_version': new_record.get('version'), 'folder': folder.name})
+            return payload, 200
+        finally:
+            shutil.rmtree(str(staging), ignore_errors=True)
+
+    @bp.route('/api/products/added/write-back', methods=['POST'])
+    def write_added_products_to_files():
+        """Zonder ``approved``: de voorvertoning (er wordt niets bewaard). Met
+        ``approved`` = de vingerafdruk van de voorvertoning: doorvoeren."""
+        sess, engine = get_active()
+        if sess is None:
+            return jsonify({'error': _ERR_NO_SESSION}), 400
+        if engine is None or getattr(engine, 'data', None) is None:
+            return jsonify({'error': _ERR_NO_ENGINE}), 400
+        body = request.get_json(force=True, silent=True)
+        if not isinstance(body, dict):
+            body = {}
+        approved = body.get('approved')
+        if approved is not None and not isinstance(approved, str):
+            return jsonify({'error': 'Ongeldige bevestiging.'}), 400
+        wanted = body.get('session_id')
+        with engine_rebuild_lock:
+            if wanted is not None and wanted != sess.get('id'):
+                return jsonify({
+                    'error': 'Intussen is een andere instantie geopend. Er is niets geschreven; '
+                             'open de voorvertoning opnieuw.',
+                    'session_changed': True}), 409
+            payload, status = _write_back(sess, engine, approved)
+            if status == 200 and approved is not None:
+                # Een ander venster kan intussen een andere instantie hebben
+                # geopend: dan hoort deze planning niet meer op het scherm.
+                active, _active_engine = get_active()
+                payload['active'] = active is sess
+        payload['session_id'] = sess.get('id')
+        return jsonify(payload), status
+
+    @bp.route('/api/products/source-files', methods=['GET'])
+    def download_source_files():
+        """De vier maandbestanden waar de open instantie uit rekent, als zip."""
+        sess, _engine = get_active()
+        if sess is None:
+            return jsonify({'error': _ERR_NO_SESSION}), 400
+        files = _files_of(sess)
+        if files is None:
+            return jsonify({'error': 'Deze instantie is uit één werkboek gemaakt; er zijn geen '
+                                     'vier maandbestanden om te downloaden.'}), 400
+        missing = [key for key in product_writeback.FILE_KEYS
+                   if not Path(str(files[key])).is_file()]
+        if missing:
+            return jsonify({'error': f"Niet gevonden: het {', '.join(missing)}-bestand van deze "
+                                     f"instantie."}), 404
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for key in product_writeback.FILE_KEYS:
+                archive.write(str(files[key]), arcname=Path(str(files[key])).name)
+        buffer.seek(0)
+        label = ''.join(ch if ch.isalnum() or ch in ' -_' else '_'
+                        for ch in str(sess.get('custom_name') or sess.get('filename') or 'instantie'))
+        return send_file(buffer, mimetype='application/zip', as_attachment=True,
+                         download_name=f'Bronbestanden {label.strip()[:60]}.zip')
 
     return bp

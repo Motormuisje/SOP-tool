@@ -266,4 +266,7 @@ def test_add_rejects_workbook_collision_with_dutch_error(browser_page):
         "flat_volume": 1.0,
     }, timeout=60)
     assert resp.status_code == 400
-    assert "bestaat al in het bronbestand" in resp.json()["error"]
+    # In een bestand van de instantie: 'bestaat al in het bronbestand'. Alleen in
+    # de materiaallijst, onder een andere naam: 'staat in de masterdata als'.
+    error = resp.json()["error"]
+    assert "bestaat al in het bronbestand" in error or "staat in de masterdata als" in error, error
