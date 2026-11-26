@@ -349,6 +349,111 @@ def test_choosing_the_forecast_sheet_after_the_preview_needs_a_new_preview(shop)
     assert stale.status_code == 409 and stale.get_json()['changed'] is True
 
 
+def _change_the_master_elsewhere(**safety):
+    """Een wijziging in de masterdata vanuit een ander venster: de planning in
+    het geheugen van deze instantie wordt niet opnieuw opgebouwd."""
+    from ui.routes.master_data import _save_with_version_check
+    record = master_store.get_current_master_record()
+    candidate = copy.deepcopy(record['master'])
+    for number, value in safety.items():
+        entry = dict(candidate['safety_stock'].get(number) or {'material_number': number, 'lot_size': 0.0})
+        entry['safety_stock'] = value
+        candidate['safety_stock'][number] = entry
+    assert _save_with_version_check(record, candidate, edited=True) is not None
+
+
+def test_a_plan_on_screen_from_before_a_master_change_is_not_written(shop):
+    """De preview belooft dat de planning niet verandert. Is de planning op het
+    scherm van vóór een wijziging in de masterdata, dan zou het doorvoeren haar
+    toch veranderen: eerst opnieuw doorrekenen."""
+    add(shop)
+    _change_the_master_elsewhere(M2=999.0)
+    files, version, products = dict(shop.sess['extract_files']), master_version(), products_of(shop)
+    response = write_back(shop)
+    body = response.get_json()
+    assert response.status_code == 409 and body['stale'] is True
+    assert 'opnieuw door' in body['error'] and body['differences']
+    assert shop.sess['extract_files'] == files and master_version() == version
+    assert products_of(shop) == products
+    # Na het opnieuw doorrekenen (hier: het product opnieuw opslaan) gaat het wel.
+    add(shop)
+    assert write_back(shop).status_code == 200
+
+
+def test_a_rebuild_that_differs_from_the_checked_plan_is_put_back(shop, monkeypatch):
+    """Het doorvoeren rekent de instantie opnieuw uit de nieuwe bestanden. Leest
+    dat iets anders dan wat getoetst is (hier: een stockbestand dat tussen de
+    toets en het doorvoeren verandert), dan gaat alles terug."""
+    import openpyxl
+    add(shop)
+    files, products = dict(shop.sess['extract_files']), products_of(shop)
+    engine_before = shop.sess['engine']
+    digest = write_back(shop).get_json()['digest']
+    import ui.routes.products as product_routes
+    original = product_routes.os.replace
+
+    def replace_and_change_the_stock(source, target):
+        original(source, target)
+        if Path(target).is_dir():
+            stock = Path(target) / Path(files['stock']).name
+            wb = openpyxl.load_workbook(stock)
+            ws = wb['SAPUI5 Export']
+            ws.cell(row=2, column=3, value=51.0)          # M1: 50 wordt 51
+            ws.cell(row=2, column=5, value=51.0)
+            wb.save(stock)
+
+    monkeypatch.setattr(product_routes.os, 'replace', replace_and_change_the_stock)
+    response = write_back(shop, digest)
+    assert response.status_code == 400 and 'wijkt af van de controle' in response.get_json()['error']
+    assert shop.sess['engine'] is engine_before
+    assert shop.sess['extract_files'] == files and products_of(shop) == products
+    assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
+
+
+def test_the_open_instance_is_read_after_waiting_for_the_lock(shop):
+    """Een bevestiging die op de vergrendeling wacht terwijl een ander venster een
+    andere instantie opent, schrijft niets."""
+    import threading
+    import time
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    preview = write_back(shop).get_json()
+    other = {'id': 'andere', 'engine': shop.sess['engine'], 'added_products': [],
+             'parameters': dict(shop.sess['parameters'])}
+    files, version = dict(shop.sess['extract_files']), master_version()
+    result = {}
+    engine_rebuild_lock.acquire()
+    try:
+        worker = threading.Thread(target=lambda: result.setdefault('response', shop.client.post(
+            '/api/products/added/write-back',
+            json={'approved': preview['digest'], 'session_id': shop.sid})))
+        worker.start()
+        time.sleep(0.5)                                     # het verzoek wacht nu op de vergrendeling
+        shop.sessions['andere'] = other
+        shop.set_active_session_id('andere')
+    finally:
+        engine_rebuild_lock.release()
+    worker.join(120)
+    response = result['response']
+    assert response.status_code == 409 and response.get_json()['session_changed'] is True
+    assert shop.sess['extract_files'] == files and master_version() == version
+
+
+def test_a_lost_answer_can_be_asked_after(shop):
+    add(shop)
+    preview = write_back(shop).get_json()
+    before = shop.client.get('/api/products/added/write-back/outcome',
+                             query_string={'digest': preview['digest'], 'session_id': shop.sid}).get_json()
+    assert before == {'known': True, 'written': False, 'session_id': shop.sid}
+    assert write_back(shop, preview['digest']).status_code == 200
+    after = shop.client.get('/api/products/added/write-back/outcome',
+                            query_string={'digest': preview['digest'], 'session_id': shop.sid}).get_json()
+    assert after['known'] is True and after['written'] is True
+    other = shop.client.get('/api/products/added/write-back/outcome',
+                            query_string={'digest': preview['digest'], 'session_id': 'een-andere'}).get_json()
+    assert other['known'] is False
+
+
 def test_an_instance_from_one_workbook_is_refused(shop):
     add(shop)
     shop.sess['extract_files'] = None

@@ -15767,6 +15767,7 @@ function closeWriteBackDialog() {
 
 async function confirmWriteBack() {
     if (_writeBack.busy || !_writeBack.preview) return;
+    const asked = _writeBack.preview;
     _writeBack.busy = true;
     const confirm = document.getElementById('writeBackConfirm');
     confirm.disabled = true;
@@ -15796,7 +15797,8 @@ async function confirmWriteBack() {
         }
         document.getElementById('writeBackModal').style.display = 'none';
         _writeBack.preview = null;
-        if (data.active === false) {
+        if (data.active === false || (data.session_id && state.activeSessionId
+                                      && data.session_id !== state.activeSessionId)) {
             // Intussen is in een ander venster een andere instantie geopend: haar
             // planning hoort niet op dit scherm. Opnieuw ophalen wat er nu open is.
             notify('De producten staan in de bronbestanden van de instantie waar je begon. Intussen is een andere instantie geopend; die wordt nu getoond.', 'info', 12000);
@@ -15817,7 +15819,19 @@ async function confirmWriteBack() {
         // Niet 'mislukt' zeggen, maar de stand opnieuw ophalen.
         document.getElementById('writeBackModal').style.display = 'none';
         _writeBack.preview = null;
-        notify('Het antwoord van de server kwam niet aan; de uitkomst is onbekend. De lijst en de planning worden opnieuw opgehaald: staan de producten er niet meer bij, dan is het doorgevoerd.', 'warning', 15000);
+        notify('Het antwoord van de server kwam niet aan; de app vraagt na wat er gebeurd is…', 'warning', 30000);
+        let outcome = null;
+        try {
+            const res = await fetch(`/api/products/added/write-back/outcome?digest=${encodeURIComponent(asked.digest || '')}&session_id=${encodeURIComponent(asked.session_id || '')}`);
+            outcome = await res.json();
+        } catch (e) { outcome = null; }
+        if (outcome && outcome.known && outcome.written) {
+            notify('Het is doorgevoerd: de producten staan in de bronbestanden en in de masterdata. De planning wordt opnieuw opgehaald.', 'success', 12000);
+        } else if (outcome && outcome.known) {
+            notify('Er is niets geschreven. Je kunt het opnieuw proberen.', 'info', 12000);
+        } else {
+            notify('De uitkomst is onbekend: intussen is een andere instantie geopend, of de server antwoordt niet. Open de instantie opnieuw en kijk in Config bij Dynamische producten.', 'warning', 15000);
+        }
         try { await loadAddedProducts(); await loadResults(); } catch (e) { /* de melding hierboven volstaat */ }
     } finally {
         _writeBack.busy = false;

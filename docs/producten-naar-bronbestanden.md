@@ -12,7 +12,10 @@ bestanden en in de masterdata, en de planning blijft precies dezelfde.
 In Config, kaart **Dynamische producten**, staan twee knoppen:
 
 - **Bronbestanden downloaden**: de vier bestanden waar de open instantie uit
-  rekent, als zip.
+  rekent, als zip. Aanpassingen uit de controle van de upload (zoals een
+  kopregel of een gecorrigeerde cel) en de bladkeuze zitten niet in de
+  bestanden: die horen bij de instantie. Wie van de zip een nieuwe instantie
+  maakt, doet ze in de controle opnieuw.
 - **Naar de bronbestanden schrijven…**: opent eerst een voorvertoning. Er is dan
   nog niets bewaard.
 
@@ -77,7 +80,8 @@ verdwijnen.
 ## De toets: dezelfde planning
 
 Voor de voorvertoning én bij het doorvoeren rekent de app twee planningen, met
-dezelfde parameters en dezelfde stand van de masterdata:
+dezelfde parameters, dezelfde stand van de masterdata en, als de instantie een
+eigen werkboek heeft, dat werkboek als basis (zoals elke herberekening):
 
 - A: de bestanden van de instantie, met de toegevoegde producten;
 - B: de nieuwe bestanden, zonder toegevoegde producten, met de masterdata waar
@@ -105,6 +109,12 @@ Vergeleken wordt:
 
 Eén verschil en er wordt niets geschreven; de voorvertoning toont de verschillen.
 
+Daarnaast moet planning A gelijk zijn aan de planning die nu op het scherm
+staat. Is die van vóór een wijziging (bijvoorbeeld in de masterdata, vanuit een
+ander venster), dan zou het doorvoeren de getoonde cijfers toch veranderen; de
+voorvertoning vraagt dan eerst opnieuw door te rekenen. En na het doorvoeren
+wordt de herberekening van de instantie nog eens vergeleken met planning B.
+
 ## Weigeringen
 
 | Situatie | Melding in het kort |
@@ -118,7 +128,9 @@ Eén verschil en er wordt niets geschreven; de voorvertoning toont de verschille
 | Een planningsmaand zonder kolom in het forecastbestand, terwijl het product er volume heeft | Noemt de maanden. |
 | Een Excel-tabel op het forecastblad, of samengevoegde cellen over de laatste materiaalregel heen | Daar is geen regel tussen te voegen. |
 | De planning zou veranderen | Toont de verschillen. |
-| Iets gewijzigd sinds de voorvertoning (producten, bestanden, masterdata, parameters) | Toont de nieuwe voorvertoning. |
+| Iets gewijzigd sinds de voorvertoning (producten, bestanden, masterdata, parameters, bladkeuze) | Toont de nieuwe voorvertoning. |
+| De planning op het scherm is van vóór een wijziging (bijvoorbeeld in de masterdata) | Reken de instantie eerst opnieuw door. |
+| Intussen is een andere instantie geopend | Er is niets geschreven; open de voorvertoning opnieuw. |
 
 ## Doorvoeren, en wat er mis kan gaan
 
@@ -142,6 +154,16 @@ volgorde:
 Valt de app weg tussen stap 2 en 4, dan start de instantie op haar oude
 bestanden met de toegevoegde producten; opnieuw schrijven maakt het af. Er kan
 een map blijven staan die niemand leest.
+
+Komt het antwoord op het doorvoeren niet aan (of geeft de server een fout),
+dan vraagt de pagina na of het doorgevoerd is: bij de instantie staat elke
+geslaagde bevestiging met haar vingerafdruk (`metadata.written_products`). Die
+vraag wacht op een bevestiging die nog loopt. Is intussen een andere instantie
+geopend, dan zegt de pagina dat de uitkomst onbekend is.
+
+Het doorvoeren bepaalt pas na het wachten op de vergrendeling welke instantie
+open staat; is dat een andere dan in de voorvertoning, dan wordt er niets
+geschreven.
 
 Er is bewust geen transactiejournaal: de app draait als één proces voor één
 planner, en elke tussenstand rekent.

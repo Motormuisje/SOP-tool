@@ -361,6 +361,16 @@ def create_products_blueprint(
             differences = product_writeback.plan_differences(reference, candidate, products)
             if not differences and _has_edits(sess):
                 differences = _replayed_differences(sess, reference, candidate, products)
+            stale = []
+            if not differences:
+                # 'De planning verandert niet' gaat over de planning op het
+                # scherm. Is die van vóór een wijziging in de masterdata of de
+                # eenheden, dan zou het doorvoeren haar toch veranderen: eerst
+                # opnieuw doorrekenen.
+                stale = product_writeback.plan_differences(engine, reference, [])
+                if stale:
+                    differences = ['De planning op het scherm is niet meer die van de huidige '
+                                   'bestanden en masterdata.'] + stale
             warnings = _open_warnings(sess, candidate, [staging, old_folder])
             rewritten = [key for key in product_writeback.FILE_KEYS if report[key]]
             preview = {
@@ -389,6 +399,11 @@ def create_products_blueprint(
                 'parameters': sess.get('parameters'),
             }, sort_keys=True, default=str)
             preview['digest'] = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+            if stale:
+                return {'error': 'Reken de instantie eerst opnieuw door: de planning op het '
+                                 'scherm is van vóór een wijziging (bijvoorbeeld in de '
+                                 'masterdata). Er is niets geschreven.',
+                        'stale': True, **preview}, 409
             if differences:
                 return {'error': 'De planning uit de nieuwe bestanden is niet dezelfde als de '
                                  'planning met de toegevoegde producten. Er is niets geschreven.',
@@ -423,6 +438,12 @@ def create_products_blueprint(
             _set_products(sess, [])
             try:
                 rebuilt, payload = _rebuild_and_payload(sess)
+                if rebuilt is not None:
+                    # Wat de instantie nu rekent, moet de planning zijn die getoetst is.
+                    drift = product_writeback.plan_differences(candidate, rebuilt, [])
+                    if drift:
+                        raise ValueError('de herberekening wijkt af van de controle '
+                                         f'({drift[0]})')
             except Exception as exc:
                 # Niet alleen een weigering van de overlay: ook een bestand dat
                 # na het schrijven onleesbaar blijkt, mag de instantie niet
@@ -473,11 +494,6 @@ def create_products_blueprint(
     def write_added_products_to_files():
         """Zonder ``approved``: de voorvertoning (er wordt niets bewaard). Met
         ``approved`` = de vingerafdruk van de voorvertoning: doorvoeren."""
-        sess, engine = get_active()
-        if sess is None:
-            return jsonify({'error': _ERR_NO_SESSION}), 400
-        if engine is None or getattr(engine, 'data', None) is None:
-            return jsonify({'error': _ERR_NO_ENGINE}), 400
         body = request.get_json(force=True, silent=True)
         if not isinstance(body, dict):
             body = {}
@@ -486,6 +502,13 @@ def create_products_blueprint(
             return jsonify({'error': 'Ongeldige bevestiging.'}), 400
         wanted = body.get('session_id')
         with engine_rebuild_lock:
+            # Pas ná het wachten op de vergrendeling kijken welke instantie open
+            # staat: intussen kan een ander venster een andere hebben geopend.
+            sess, engine = get_active()
+            if sess is None:
+                return jsonify({'error': _ERR_NO_SESSION}), 400
+            if engine is None or getattr(engine, 'data', None) is None:
+                return jsonify({'error': _ERR_NO_ENGINE}), 400
             if wanted is not None and wanted != sess.get('id'):
                 return jsonify({
                     'error': 'Intussen is een andere instantie geopend. Er is niets geschreven; '
@@ -499,6 +522,24 @@ def create_products_blueprint(
                 payload['active'] = active is sess
         payload['session_id'] = sess.get('id')
         return jsonify(payload), status
+
+    @bp.route('/api/products/added/write-back/outcome', methods=['GET'])
+    def write_back_outcome():
+        """Is de bevestiging met deze vingerafdruk doorgevoerd? Voor een pagina
+        waarvan het antwoord niet aankwam. Wacht op een bevestiging die nog
+        loopt (zelfde vergrendeling) en antwoordt alleen over de instantie die
+        bevestigd werd."""
+        digest = str(request.args.get('digest') or '')
+        wanted = str(request.args.get('session_id') or '')
+        with engine_rebuild_lock:
+            sess, _engine = get_active()
+            if sess is None or (wanted and sess.get('id') != wanted):
+                return jsonify({'known': False,
+                                'session_id': sess.get('id') if sess else None})
+            records = ((sess.get('metadata') or {}).get('written_products') or [])
+            return jsonify({'known': True, 'session_id': sess.get('id'),
+                            'written': bool(digest) and any(
+                                record.get('digest') == digest for record in records)})
 
     @bp.route('/api/products/source-files', methods=['GET'])
     def download_source_files():

@@ -747,6 +747,34 @@ def test_a_number_with_a_leading_zero_is_refused(tmp_path):
     assert 'voorloopnul' in str(exc.value)
 
 
+def test_the_check_builds_on_the_same_sources_as_a_rebuild(monkeypatch):
+    """Een instantie met een eigen werkboek rekent met de materialen van dat
+    werkboek, met de app-masterdata eroverheen. De toets moet op dezelfde basis
+    rekenen, anders vergelijkt ze een andere planning dan die van de instantie."""
+    import ui.engine_rebuild as rebuild
+    seen = []
+
+    class Recorder:
+        def __init__(self, file_path, **kwargs):
+            seen.append((file_path, kwargs))
+
+        def run(self):
+            return None
+
+    monkeypatch.setattr(rebuild, 'PlanningEngine', Recorder)
+    monkeypatch.setattr('ui.master_source._store_master', lambda: ({'versie': 'nu'}, 7))
+    sess = {'file_path': 'C:/data/werkboek.xlsm', 'extract_files': {'bom': 'b.xlsx'},
+            'parameters': {'planning_month': '2026-01', 'months_actuals': 1, 'months_forecast': 3}}
+    rebuild.build_clean_engine_for_session(sess, {})
+    rebuild.build_candidate_engine(sess, {}, {'bom': 'nieuw.xlsx'}, {'versie': 'kandidaat'}, {})
+    (clean_path, clean), (candidate_path, candidate) = seen
+    assert clean_path == candidate_path == 'C:/data/werkboek.xlsm'
+    assert candidate['master_data'] == {'versie': 'kandidaat'}
+    assert candidate['extract_files'] == {'bom': 'nieuw.xlsx'}
+    for key in ('planning_month', 'months_actuals', 'months_forecast'):
+        assert candidate[key] == clean[key]
+
+
 def test_a_code_that_pandas_reads_as_empty_is_refused(tmp_path):
     products = [_product('NA', starting_stock=3.0)]
     reference = _engine(_master(), write_extract_files(tmp_path), [_product(flat_volume=1.0)])
