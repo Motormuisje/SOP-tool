@@ -488,8 +488,9 @@ class ChangeoverTime:
     """Omsteltijd per machine (uren per omstelling) — masterdata.
 
     Fase 1 van het machine-inzet-tabblad: op machineniveau, bewust simpel.
-    Het sleutelformaat laat een latere verfijning naar productovergangen
-    (MACHINE|VAN|NAAR met de machinewaarde als terugval) toe zonder migratie.
+    Een eigen tijd voor een bepaalde overgang (van product naar product) staat
+    in een aparte tabel, met deze waarde als terugval:
+    ``modules/changeover_matrix.py``.
     Rekent in fase 1 nergens in mee: het tabblad toont de geschatte
     omsteluren; doorwerking op het beschikbaarheidsvenster is fase 2.
 

@@ -143,6 +143,9 @@ class DataLoader:
         # Botenplanning (modules/boat_plan.py): vaste aanvoer per materiaal en
         # maand uit de masterdata van de app. Een werkboek kent ze niet.
         self.boat_plan: Dict[str, Dict[str, float]] = {}
+        # Omsteltijden per overgang (modules/changeover_matrix.py): per machine
+        # van product naar product, uit de masterdata van de app.
+        self.changeover_transitions: Dict[str, Dict[str, Dict[str, float]]] = {}
         self.purchased_and_produced: Dict[str, float] = {}
         self.bom_levels: Dict[str, int] = {}
         # BOM cycles found in the workbook (BUGS.md M6): detected and warned

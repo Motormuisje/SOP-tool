@@ -1612,7 +1612,7 @@
                         welke producten erop draaien, in welke <b>volgorde</b> (sleep een blok = wat-als van deze sessie) en waar de wissels zitten. Het aantal
                         omstellingen is een <b>schatting</b>: producten per maand min &eacute;&eacute;n &mdash; klik het getal rechts om het te overschrijven.
                         Omsteltijd en tarief zijn masterdata (gelden overal); zonder eigen tarief rekent het bord met het machinetarief uit de machinekosten.
-                        Kosten = omstellingen &times; omsteltijd &times; tarief.</p>
+                        Kosten = omstellingen &times; omsteltijd &times; tarief. Een overgang met een eigen tijd (<i>per overgang</i> op het bord, of Geavanceerd in Config &rarr; Omsteltijden) rekent met die tijd.</p>
                     <div id="inzetPlaceholders" class="hidden mb-3 px-3 py-2 rounded text-sm" style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35)"></div>
                     <div id="inzetKpis" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
                     <div class="flex gap-4" style="min-height:420px">
@@ -2047,6 +2047,40 @@
             <div class="flex justify-end gap-2 mt-4">
                 <button onclick="closeMasterKeyPicker()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5">Annuleren</button>
                 <button onclick="confirmMasterKeyPicker()" class="text-xs bg-blue-600 hover:bg-blue-500 rounded px-3 py-1.5">Toevoegen</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Omsteltijden per overgang: per machine een tabel van product naar product. -->
+    <div id="coMatrixModal" style="display:none;position:fixed;inset:0;z-index:9300;background:rgba(2,6,23,0.82);align-items:flex-start;justify-content:center;overflow-y:auto;padding:32px 16px">
+        <div class="card rounded-xl p-6 w-full" style="max-width:1180px">
+            <div class="flex flex-wrap justify-between items-start gap-3 mb-1">
+                <div>
+                    <h3 class="font-semibold">Omsteltijden per overgang</h3>
+                    <p class="text-xs text-slate-400 mt-1" style="max-width:760px">Per machine de omsteltijd van het ene product naar het andere, in uren.
+                        De rij is het product dat van de machine af gaat, de kolom het product dat erop komt.
+                        Een leeg vak rekent met de omsteltijd van de machine; 0 betekent dat de wissel geen tijd kost.</p>
+                </div>
+                <button onclick="closeChangeoverMatrix()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5">Sluiten</button>
+            </div>
+            <div class="flex flex-wrap items-end gap-4 mt-3 mb-3">
+                <label class="text-xs text-slate-400">Machine
+                    <select id="coMatrixMachine" onchange="coMatrixMachineChanged(this)" class="block mt-1 bg-slate-700 rounded px-2 py-1.5 text-sm text-slate-100" style="min-width:320px"></select>
+                </label>
+                <div id="coMatrixDefault" class="text-xs text-slate-300 pb-2"></div>
+            </div>
+            <div id="coMatrixNote" class="text-xs mb-2"></div>
+            <style>#coMatrixBody input::placeholder { color: #64748b; opacity: 1; }</style>
+            <div id="coMatrixBody" class="rounded-lg bg-slate-900" style="max-height:56vh;overflow:auto"></div>
+            <div class="flex flex-wrap items-center gap-2 mt-3">
+                <input id="coMatrixAdd" type="text" list="coMatrixProducts" placeholder="Materiaalnummer" class="bg-slate-700 rounded px-2 py-1.5 text-xs text-slate-100 w-48"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();coMatrixAddProduct()}">
+                <datalist id="coMatrixProducts"></datalist>
+                <button onclick="coMatrixAddProduct()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5" title="Voeg een product toe dat nog niet in de tabel staat">Product toevoegen</button>
+                <button onclick="coMatrixClear()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-3 py-1.5" title="Maakt alle vakken van deze machine leeg; pas definitief na Opslaan">Alles leegmaken</button>
+                <span class="flex-1"></span>
+                <span id="coMatrixStatus" class="text-xs text-slate-400"></span>
+                <button id="coMatrixSave" onclick="saveChangeoverMatrix()" class="btn-primary px-6 py-2 rounded-lg text-sm font-semibold text-white">Opslaan</button>
             </div>
         </div>
     </div>
@@ -6200,7 +6234,8 @@ async function openMasterDatasetModal(dataset) {
     document.getElementById('masterDatasetTitle').textContent = spec.label;
     const filterEl = document.getElementById('masterDatasetFilter');
     if (filterEl) filterEl.value = '';
-    body.innerHTML = _masterDatasetHtml(spec, data.value);
+    body.innerHTML = (dataset === 'changeover_times' ? _coMxConfigBar() : '') + _masterDatasetHtml(spec, data.value);
+    if (dataset === 'changeover_times') { _coMx.data = null; _coMxUpdateBadge(); }
     _wireMasterSuggest(dataset);
     document.getElementById('masterDatasetFooter').style.display = editable ? '' : 'none';
     const saveBtn = document.getElementById('btnSaveMasterDataset');
@@ -15593,6 +15628,281 @@ async function loadMachineInzet({ withFte = true } = {}) {
     }
 }
 
+// ── Omsteltijden per overgang (van product naar product) ───────────────
+// Masterdata, per machine. Het venster bewerkt één machine tegelijk en bewaart
+// haar hele tabel; de server vergelijkt met de versie die hier gelezen is.
+let _coMx = { data: null, machine: null, times: {}, added: [], saving: false };
+const _CO_MAX_HOURS = 744;
+
+function _coMxSorted(times) {
+    const out = {};
+    for (const from of Object.keys(times || {}).sort()) {
+        const row = {};
+        for (const to of Object.keys(times[from] || {}).sort()) {
+            const v = times[from][to];
+            if (v !== null && v !== undefined) row[to] = v;
+        }
+        if (Object.keys(row).length) out[from] = row;
+    }
+    return out;
+}
+
+function _coMxDirty() {
+    if (!_coMx.data || !_coMx.machine) return false;
+    const stored = (_coMx.data.machines[_coMx.machine] || {}).times || {};
+    return JSON.stringify(_coMxSorted(_coMx.times)) !== JSON.stringify(_coMxSorted(stored));
+}
+
+function _coMxCount(times) {
+    return Object.values(times || {}).reduce((n, row) => n + Object.keys(row || {}).length, 0);
+}
+
+async function _coMxFetch() {
+    const res = await fetch('/api/machine_inzet/transitions');
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'Laden mislukt.');
+    return data;
+}
+
+async function openChangeoverMatrix(machine = null) {
+    let data;
+    try { data = await _coMxFetch(); }
+    catch (err) { notify('Omsteltijden per overgang: ' + err.message, 'error', 6000); return; }
+    const codes = Object.keys(data.machines || {});
+    if (!codes.length) { notify('Er staan geen machines in de masterdata.', 'warning', 5000); return; }
+    _coMx = { data, machine: null, times: {}, added: [], saving: false };
+    const first = machine && data.machines[machine] ? machine
+        : codes.find(c => _coMxCount(data.machines[c].times) > 0)
+          || codes.find(c => data.machines[c].products.length > 1) || codes[0];
+    _coMxSelect(first);
+    document.getElementById('coMatrixModal').style.display = 'flex';
+}
+
+function _coMxSelect(code) {
+    _coMx.machine = code;
+    _coMx.times = JSON.parse(JSON.stringify((_coMx.data.machines[code] || {}).times || {}));
+    _coMx.added = [];
+    _coMxRender();
+}
+
+function coMatrixMachineChanged(select) {
+    if (_coMxDirty() && !confirm(`De wijzigingen voor ${_coMx.machine} zijn nog niet opgeslagen. Toch een andere machine openen?`)) {
+        select.value = _coMx.machine;
+        return;
+    }
+    _coMxSelect(select.value);
+}
+
+function closeChangeoverMatrix() {
+    if (_coMx.saving) return;
+    if (_coMxDirty() && !confirm('De wijzigingen zijn nog niet opgeslagen. Het venster toch sluiten?')) return;
+    document.getElementById('coMatrixModal').style.display = 'none';
+}
+
+function _coMxProducts() {
+    const machine = _coMx.data.machines[_coMx.machine];
+    const list = (machine.products || []).map(p => ({ ...p }));
+    const have = new Set(list.map(p => p.material));
+    for (const p of _coMx.added) if (!have.has(p.material)) { list.push(p); have.add(p.material); }
+    return list;
+}
+
+function _coMxStatus() {
+    const n = _coMxCount(_coMxSorted(_coMx.times));
+    const dirty = _coMxDirty();
+    document.getElementById('coMatrixStatus').innerHTML = `${n} overgang(en) met een eigen tijd`
+        + (dirty ? ' &middot; <span class="text-amber-300">nog niet opgeslagen</span>' : '');
+    document.getElementById('coMatrixSave').disabled = !dirty || _coMx.saving;
+    document.getElementById('coMatrixSave').style.opacity = (!dirty || _coMx.saving) ? '0.5' : '';
+}
+
+function _coMxRender() {
+    const data = _coMx.data;
+    const code = _coMx.machine;
+    const machine = data.machines[code];
+    const select = document.getElementById('coMatrixMachine');
+    select.innerHTML = Object.keys(data.machines).map(c => {
+        const m = data.machines[c];
+        const n = _coMxCount(m.times);
+        return `<option value="${escapeHtml(c)}" ${c === code ? 'selected' : ''}>${escapeHtml(c)}${m.name ? ' — ' + escapeHtml(m.name) : ''}${n ? ` (${n})` : ''}</option>`;
+    }).join('');
+
+    const base = machine.hours_per_changeover;
+    document.getElementById('coMatrixDefault').innerHTML = base === null || base === undefined
+        ? '<span class="text-amber-300">Deze machine heeft nog geen omsteltijd. Vul die eerst in bij Omsteltijden: zonder machinetijd toont het bord voor deze machine geen uren, ook niet voor de overgangen hieronder.</span>'
+        : `Omsteltijd van de machine: <b class="font-mono">${_fmtNlNum(base, 3)} u</b>. Die geldt voor elk leeg vak.`;
+
+    const products = _coMxProducts();
+    const all = new Map();
+    for (const m of Object.values(data.machines)) for (const p of m.products) if (!all.has(p.material)) all.set(p.material, p.name);
+    document.getElementById('coMatrixProducts').innerHTML = [...all.entries()]
+        .filter(([mat]) => !products.some(p => p.material === mat))
+        .map(([mat, name]) => `<option value="${escapeHtml(mat)}">${escapeHtml(name)}</option>`).join('');
+
+    const note = document.getElementById('coMatrixNote');
+    const body = document.getElementById('coMatrixBody');
+    if (products.length < 2) {
+        note.innerHTML = '';
+        body.innerHTML = `<div class="text-sm text-slate-400 p-4">${data.planned
+            ? 'Op deze machine draait in de open instantie minder dan twee producten.'
+            : 'Er is geen doorgerekende instantie open, dus de producten van deze machine zijn niet bekend.'}
+            Voeg hieronder de producten toe waartussen je een omsteltijd wilt vastleggen.</div>`;
+        _coMxStatus();
+        return;
+    }
+    const idle = products.filter(p => !p.runs).length;
+    note.innerHTML = idle && data.planned
+        ? `<span class="text-slate-500">Grijs: ${idle} product(en) zonder draaiuren op deze machine in de open instantie.</span>` : '';
+
+    const placeholder = base === null || base === undefined ? '—' : _fmtNlInput(base, 3);
+    const head = (p) => `<th class="px-1 py-1 text-[10px] font-normal ${p.runs || !data.planned ? 'text-slate-200' : 'text-slate-500'}"
+        style="position:sticky;top:0;z-index:2;background:#0f172a;min-width:74px;max-width:74px;vertical-align:bottom" title="${escapeHtml(p.material)} — ${escapeHtml(p.name || '')}">
+        <div class="font-mono">${escapeHtml(p.material)}</div>
+        <div class="text-slate-500" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name || '')}</div></th>`;
+    let html = `<table class="text-xs" style="border-collapse:separate;border-spacing:0"><thead><tr>
+        <th class="px-2 py-1 text-left text-[10px] font-normal text-slate-400" style="position:sticky;top:0;left:0;z-index:3;background:#0f172a;min-width:230px">van &darr; &nbsp; naar &rarr;</th>
+        ${products.map(head).join('')}</tr></thead><tbody>`;
+    for (const from of products) {
+        html += `<tr><td class="px-2 py-1 whitespace-nowrap ${from.runs || !data.planned ? 'text-slate-200' : 'text-slate-500'}"
+            style="position:sticky;left:0;z-index:1;background:#0f172a;max-width:230px;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(from.material)} — ${escapeHtml(from.name || '')}">
+            <span class="font-mono">${escapeHtml(from.material)}</span> <span class="text-slate-500">${escapeHtml(from.name || '')}</span></td>`;
+        for (const to of products) {
+            if (from.material === to.material) {
+                html += '<td class="text-center text-slate-600" style="background:rgba(51,65,85,0.35)">&middot;</td>';
+                continue;
+            }
+            const value = (_coMx.times[from.material] || {})[to.material];
+            const has = value !== null && value !== undefined;
+            html += `<td class="p-0.5"><input type="text" inputmode="decimal" value="${has ? escapeHtml(_fmtNlInput(value, 3)) : ''}" placeholder="${escapeHtml(placeholder)}"
+                data-co-from="${escapeHtml(from.material)}" data-co-to="${escapeHtml(to.material)}" onchange="coMatrixEdit(this)"
+                title="${escapeHtml(from.material)} naar ${escapeHtml(to.material)}"
+                class="rounded px-1 py-0.5 text-right text-xs text-slate-100" style="width:68px;background:${has ? '#475569' : '#1e293b'}"></td>`;
+        }
+        html += '</tr>';
+    }
+    body.innerHTML = html + '</tbody></table>';
+    _coMxStatus();
+}
+
+function coMatrixEdit(input) {
+    const from = input.dataset.coFrom;
+    const to = input.dataset.coTo;
+    const raw = String(input.value).trim();
+    const previous = (_coMx.times[from] || {})[to];
+    const restore = () => {
+        input.value = previous !== null && previous !== undefined ? _fmtNlInput(previous, 3) : '';
+    };
+    if (raw === '') {
+        if (_coMx.times[from]) {
+            delete _coMx.times[from][to];
+            if (!Object.keys(_coMx.times[from]).length) delete _coMx.times[from];
+        }
+        input.style.background = '#1e293b';
+        _coMxStatus();
+        return;
+    }
+    const value = parseLocaleNumber(raw);
+    if (Number.isNaN(value) || value < 0 || value > _CO_MAX_HOURS) {
+        notify(`Een omsteltijd is een aantal uren van 0 tot ${_CO_MAX_HOURS}. Maak het vak leeg om de machinetijd te gebruiken.`, 'error', 5000);
+        restore();
+        return;
+    }
+    (_coMx.times[from] = _coMx.times[from] || {})[to] = value;
+    input.value = _fmtNlInput(value, 3);
+    input.style.background = '#475569';
+    _coMxStatus();
+}
+
+function coMatrixAddProduct() {
+    const input = document.getElementById('coMatrixAdd');
+    const material = String(input.value).trim();
+    if (!material) return;
+    if (_coMxProducts().some(p => p.material === material)) {
+        notify(`${material} staat al in de tabel.`, 'warning', 4000);
+        return;
+    }
+    let name = '';
+    for (const m of Object.values(_coMx.data.machines)) {
+        const hit = m.products.find(p => p.material === material);
+        if (hit) { name = hit.name; break; }
+    }
+    _coMx.added.push({ material, name, runs: false });
+    input.value = '';
+    _coMxRender();
+}
+
+function coMatrixClear() {
+    if (!_coMxCount(_coMx.times)) return;
+    _coMx.times = {};
+    _coMxRender();
+}
+
+async function saveChangeoverMatrix() {
+    if (_coMx.saving || !_coMxDirty()) return;
+    // Een vak waarin nog getypt wordt, legt zichzelf eerst vast.
+    const active = document.activeElement;
+    if (active && active.dataset && active.dataset.coFrom) active.blur();
+    _coMx.saving = true;
+    _coMxStatus();
+    const machine = _coMx.machine;
+    const times = _coMxSorted(_coMx.times);
+    try {
+        const res = await fetch('/api/machine_inzet/transitions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base_version: _coMx.data.version, machine, times }),
+        });
+        const saved = await res.json().catch(() => ({}));
+        if (res.status === 409) {
+            // De masterdata is intussen gewijzigd. De tabel op het scherm
+            // blijft staan; nog een keer opslaan bewaart haar op de nieuwe versie.
+            try { _coMx.data = await _coMxFetch(); } catch (err) { /* de melding hieronder volstaat */ }
+            notify('De masterdata is intussen door iemand anders gewijzigd. Klik opnieuw op Opslaan om jouw tabel voor deze machine te bewaren.', 'warning', 8000);
+            return;
+        }
+        if (!res.ok || saved.error) { notify(saved.error || 'Opslaan mislukt.', 'error', 7000); return; }
+        _coMx.data = saved;
+        _coMx.times = JSON.parse(JSON.stringify(((saved.machines || {})[machine] || {}).times || {}));
+        const kept = new Set(((saved.machines || {})[machine] || { products: [] }).products.map(p => p.material));
+        _coMx.added = _coMx.added.filter(p => !kept.has(p.material));
+        const warnings = saved.warnings || [];
+        notify(`Omsteltijden per overgang voor ${machine} opgeslagen (masterdata versie ${saved.version}).`
+            + (warnings.length ? ' ' + warnings.join(' ') : ''), warnings.length ? 'warning' : 'success', warnings.length ? 9000 : 4000);
+        _coMxUpdateBadge();
+        if (typeof _activeTabName !== 'undefined' && _activeTabName === 'inzet') loadMachineInzet({ withFte: false });
+        if (typeof loadMasterDataStatus === 'function') loadMasterDataStatus();
+    } catch (err) {
+        notify('Opslaan mislukt: ' + err, 'error', 7000);
+    } finally {
+        _coMx.saving = false;
+        if (document.getElementById('coMatrixModal').style.display === 'flex') _coMxRender();
+    }
+}
+
+// De knop Geavanceerd boven de tabel Omsteltijden in Config.
+function _coMxConfigBar() {
+    return `<div class="flex flex-wrap items-center gap-3 px-2 py-2 mb-2 rounded" style="background:rgba(51,65,85,0.45)">
+        <button onclick="openChangeoverMatrix()" class="text-xs bg-blue-600 hover:bg-blue-500 rounded px-3 py-1.5 font-semibold text-white">Geavanceerd: per overgang&hellip;</button>
+        <span class="text-xs text-slate-400">Eén omsteltijd per machine is de regel. Met Geavanceerd leg je per machine een eigen tijd vast van het ene product naar het andere.
+            <span id="coMatrixBadge"></span></span></div>`;
+}
+
+async function _coMxUpdateBadge() {
+    const badge = document.getElementById('coMatrixBadge');
+    if (!badge) return;
+    try {
+        const data = _coMx.data && _coMx.data.count !== undefined ? _coMx.data : await _coMxFetch();
+        badge.textContent = data.count ? `Nu ${data.count} overgang(en) met een eigen tijd.` : 'Nog geen eigen tijden ingevuld.';
+    } catch (err) { badge.textContent = ''; }
+}
+
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('coMatrixModal');
+    if (e.key === 'Escape' && modal && modal.style.display === 'flex') {
+        e.stopImmediatePropagation();
+        closeChangeoverMatrix();
+    }
+}, true);
+
 // ── Aannames voor ontbrekende omsteltijden ─────────────────────────────
 // De klant levert omsteltijden later aan. Tot dan kan de tool per machine een
 // aanname invullen uit een vaste regel (per machinesoort). Een aanname staat
@@ -15753,7 +16063,9 @@ function _renderInzetKpis(codes) {
     document.getElementById('inzetKpis').innerHTML =
         tile('Omstellingen (horizon)', _fmtNlNum(horizon.changeovers || 0, 0),
              `${codes.length} machine(s) &middot; ${_fmtNlNum(horizon.run_hours || 0, 0)} draaiuren`)
-        + tile('Omsteluren', `${_fmtNlNum(horizon.changeover_hours || 0, 1)} u`, pct)
+        + tile('Omsteluren', `${_fmtNlNum(horizon.changeover_hours || 0, 1)} u`,
+               pct + ((horizon.extra_hours || 0) > 0.004
+                   ? ` &middot; <span class="text-amber-300" data-inzet-extra title="Zoveel omsteltijd kosten de gekozen volgordes samen meer dan de ideale volgorde per machine">${_fmtNlNum(horizon.extra_hours, 1)} u (${_inzetEur(horizon.extra_cost || 0)}) boven de ideale volgorde</span>` : ''))
         + tile('Omstelkosten', _inzetEur(horizon.cost || 0),
                'omsteluren &times; tarief (masterdata of machinetarief)')
         + tile('Invulstatus',
@@ -15982,11 +16294,14 @@ function _renderInzetBoard(code) {
                     <span class="font-mono font-semibold text-base">${escapeHtml(code)}</span>
                     <span class="text-slate-400 text-sm">${escapeHtml(machine.name || '')}${machine.machine_group ? ' &middot; groep ' + escapeHtml(machine.machine_group) : ''}</span>
                     ${seqBadge}
+                    <button class="text-xs text-blue-300 hover:underline" data-inzet-matrix="${escapeHtml(code)}" onclick="openChangeoverMatrix('${_jsArg(code)}')"
+                        title="Eigen omsteltijden van product naar product op deze machine">per overgang${machine.specific_times ? ` (${machine.specific_times})` : ''}&hellip;</button>
                 </div>
                 <div class="text-xs text-slate-400 mt-0.5">${seq.length} product(en) &middot; horizon
                     <span class="font-mono text-slate-100">${_fmtNlNum(total.changeovers || 0, 0)}&times;</span>
                     ${hoursPer !== null ? `&middot; <span class="font-mono text-slate-100">${_fmtNlNum(total.changeover_hours || 0, 1)} u</span> &middot; <span class="font-mono text-slate-100 font-semibold">${_inzetEur(total.cost || 0)}</span>${pct}` : '&middot; <span class="text-amber-300">geen omsteltijd ingevuld</span>'}
                 </div>
+                ${_inzetIdealLine(code, machine)}
             </div>
             <div class="flex gap-3 text-xs text-slate-400">
                 <label class="flex flex-col gap-0.5">Omsteltijd (u)
@@ -16002,16 +16317,30 @@ function _renderInzetBoard(code) {
             </div>
         </div>`;
 
+    // Met een ideale volgorde staat per maand ook het verschil ermee: bredere kolom.
+    const sideW = machine.ideal ? 235 : 170;
     const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => `<span>${_fmtNlNum(axis * f, 0)}${f === 1 ? ' u' : ''}</span>`).join('');
     const axisRow = `<div class="flex gap-2 items-end text-[10px] text-slate-500">
         <div style="flex:0 0 60px"></div>
         <div class="flex-1 flex justify-between border-b border-slate-700 pb-0.5">${ticks}</div>
-        <div style="flex:0 0 170px" class="text-right whitespace-nowrap">wissels &middot; uren &middot; kosten</div></div>`;
+        <div style="flex:0 0 ${sideW}px" class="text-right whitespace-nowrap">wissels &middot; uren &middot; kosten${machine.ideal ? ' &middot; t.o.v. ideaal' : ''}</div></div>`;
 
     const rows = periods.map(p => {
         const { est, count, isOverride, info } = _inzetCount(code, p);
         const active = seq.filter(mat => (hours[mat] || {})[p] > 0);
         const gapW = hoursPer !== null && hoursPer > 0 ? hoursPer / axis * 100 : 0;
+        // Elke wissel heeft zijn eigen breedte: de tijd van die overgang.
+        const pairs = info.transitions || [];
+        const pairW = i => {
+            const pair = pairs[i];
+            if (hoursPer === null) return 0;
+            return pair ? Math.max(0, pair.hours) / axis * 100 : gapW;
+        };
+        const pairTitle = i => {
+            const pair = pairs[i];
+            if (!pair) return `omstelling ${_fmtNlNum(hoursPer, 1)} u`;
+            return `omstelling ${pair.from} naar ${pair.to}: ${_fmtNlNum(pair.hours, 2)} u (${pair.specific ? 'eigen tijd van deze overgang' : 'omsteltijd van de machine'})`;
+        };
         // Wissels volgen het AANTAL (schatting of wat-als): bij een lager aantal
         // dan overgangen vallen de laatste gaten weg, bij een hoger aantal komt
         // het overschot als één breder gat achteraan. Zo tellen bord en getal
@@ -16029,8 +16358,8 @@ function _renderInzetBoard(code) {
                 ondragstart="_inzetDragStart(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragover="_inzetDragOver(event)"
                 ondragleave="_inzetDragLeave(event)" ondrop="_inzetDrop(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragend="_inzetDragEnd(event)"
                 title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')} — ${_fmtNlNum(h, 1)} u — sleep om de volgorde te wijzigen">${label}</div>`;
-            const gap = i < getekend && gapW > 0
-                ? `<div class="inzet-gap" style="flex:0 0 ${gapW.toFixed(2)}%;min-width:5px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px)" title="omstelling ${_fmtNlNum(hoursPer, 1)} u"></div>` : '';
+            const gap = i < getekend && pairW(i) > 0
+                ? `<div class="inzet-gap" data-inzet-pair="${pairs[i] && pairs[i].specific ? 'eigen' : 'machine'}" style="flex:0 0 ${pairW(i).toFixed(2)}%;min-width:5px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px);${pairs[i] && pairs[i].specific ? 'box-shadow:inset 0 0 0 1px #fde68a;' : ''}" title="${escapeHtml(pairTitle(i))}"></div>` : '';
             return block + gap;
         }).join('') + (overschot > 0 && gapW > 0
             ? `<div class="inzet-gap" style="flex:0 0 ${(gapW * overschot).toFixed(2)}%;min-width:5px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px)" title="${overschot} extra omstelling(en) volgens het wat-als aantal (${_fmtNlNum(hoursPer * overschot, 1)} u)"></div>` : '');
@@ -16038,15 +16367,22 @@ function _renderInzetBoard(code) {
         const label = uren !== null && uren !== undefined
             ? `<span class="${isOverride ? 'text-amber-300' : 'text-slate-500'}">${count}&times;</span> ${_fmtNlNum(uren, 1)} u &middot; <span class="font-semibold">${_inzetEur(info.cost || 0)}</span>`
             : `<span class="${isOverride ? 'text-amber-300' : 'text-slate-400'}">${count} omst.</span>`;
+        const dIdeal = machine.ideal ? (info.vs_ideal_hours || 0) : 0;
+        const vsIdeal = !machine.ideal ? ''
+            : `<span class="font-mono text-xs inline-block text-right" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:58px;color:${dIdeal > 0.004 ? '#fbbf24' : dIdeal < -0.004 ? '#6ee7b7' : '#475569'}"
+                title="${dIdeal > 0.004 ? 'Deze maand kost in deze volgorde meer omsteltijd dan in de ' + _inzetIdealName(machine.ideal)
+                    : dIdeal < -0.004 ? 'Deze maand kost in deze volgorde minder dan in de ' + _inzetIdealName(machine.ideal) + '; over de hele horizon is die toch goedkoper'
+                    : 'Deze maand kost evenveel als in de ' + _inzetIdealName(machine.ideal)}">${Math.abs(dIdeal) > 0.004 ? _inzetSigned(dIdeal) + ' u' : '='}</span>`;
         const title = `${active.length} product(en) · ${_fmtNlNum(info.hours || 0, 0)} draaiuren`
             + (isOverride ? ` · wat-als (schatting was ${est})` : ' · schatting: producten − 1')
+            + (info.specific ? ` · ${info.specific} overgang(en) met een eigen tijd` + (isOverride ? ' (bij een wat-als aantal: de gemiddelde tijd per wissel)' : '') : '')
             + (info.window_pct !== null && info.window_pct !== undefined ? ` · ${_fmtNlNum(info.window_pct, 1)}% van het groepsvenster (Line 11)` : '')
             + ' · klik om het aantal te overschrijven';
         return `<div class="flex gap-2 items-center" data-inzet-month="${escapeHtml(p)}">
             <div class="text-xs text-slate-300" style="flex:0 0 60px">${escapeHtml(p)}</div>
             <div class="flex-1 flex rounded overflow-hidden min-w-0" style="height:36px;background:rgba(51,65,85,0.45)">${segs}</div>
-            <div style="flex:0 0 170px" class="text-right whitespace-nowrap"><button class="font-mono text-xs hover:underline decoration-dotted" data-inzet-cell="${escapeHtml(p)}"
-                title="${escapeHtml(title)}" onclick="editInzetCell('${_jsArg(code)}','${_jsArg(p)}', this)">${label}</button></div>
+            <div style="flex:0 0 ${sideW}px" class="text-right whitespace-nowrap"><button class="font-mono text-xs hover:underline decoration-dotted" data-inzet-cell="${escapeHtml(p)}"
+                title="${escapeHtml(title)}" onclick="editInzetCell('${_jsArg(code)}','${_jsArg(p)}', this)">${label}</button>${vsIdeal}</div>
         </div>`;
     }).join('');
 
@@ -16055,7 +16391,8 @@ function _renderInzetBoard(code) {
         <div class="text-[11px] text-slate-500 border-t border-slate-700 pt-2 mt-2">
         <b class="text-slate-300">Volgorde wijzigen:</b> sleep een blok op het bord naar links of rechts van een ander product (in welke maand dan ook &mdash; de volgorde geldt voor de hele horizon).
         De volgorde is een wat-als van deze sessie en gaat mee in het scenario; Reset en een nieuwe berekening zetten hem uit.
-        De volgorde verandert het aantal en de kosten nog niet: omsteltijden per overgang (van&rarr;naar) volgen in fase 3.</div>`;
+        De volgorde verandert het aantal wissels niet. Heeft een overgang een eigen omsteltijd (<i>per overgang</i>, hierboven), dan verandert de volgorde wel de uren en de kosten;
+        het bord toont dan hoeveel de volgorde boven de ideale ligt, in totaal en per maand.</div>`;
     const legend = `<div class="text-[11px] text-slate-500 flex flex-wrap gap-4 mt-2">
         <span><span class="inline-block align-middle mr-1" style="width:14px;height:10px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px)"></span>omstelling${hoursPer !== null ? ` (${_fmtNlNum(hoursPer, 1)} u)` : ''}</span>
         <span><span class="inline-block align-middle mr-1 bg-blue-600" style="width:10px;height:10px"></span>product (breedte &asymp; draaiuren; elk blok houdt een handvat &mdash; exacte uren in de tooltip)</span>
@@ -16109,6 +16446,74 @@ function setInzetQuery(value) {
     _inzetState.query = value;
     const codes = _inzetSortedCodes(_inzetCodes().filter(_inzetMatches));
     _renderInzetRail(codes, _inzetCodes().length);
+}
+
+// ── Verschil met de ideale volgorde ────────────────────────────────────
+// De server zoekt per machine de volgorde met de minste omsteluren
+// (machine.ideal). 'Ideaal' heet ze alleen als bewezen is dat er niets beters
+// bestaat; anders is het de beste volgorde die gevonden is.
+function _inzetIdealName(ideal) {
+    return ideal && ideal.proven ? 'ideale volgorde' : 'beste gevonden volgorde';
+}
+
+function _inzetSigned(value, dec = 1) {
+    const text = _fmtNlNum(Math.abs(value), dec);
+    return (value < 0 ? '−' : '+') + text;
+}
+
+function _inzetIdealLine(code, machine) {
+    const ideal = machine.ideal;
+    if (!ideal) return '';
+    const name = _inzetIdealName(ideal);
+    const why = ideal.proven ? 'Geen enkele volgorde kost minder omsteltijd.'
+        : 'De zoektocht is afgebroken voordat alle volgordes waren uitgesloten: er kan een nog betere volgorde bestaan.';
+    if (ideal.is_ideal) {
+        return `<div class="text-xs mt-1" data-inzet-ideal="gelijk" style="color:#6ee7b7" title="${escapeHtml(why)}">
+            &#10003; Dit is de ${name}: ${_fmtNlNum(ideal.changeover_hours, 1)} u &middot; ${_inzetEur(ideal.cost)}.</div>`;
+    }
+    return `<div class="text-xs mt-1" style="display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px" data-inzet-ideal="boven">
+        <span class="text-amber-300 font-semibold" title="${escapeHtml(why)}">${_inzetSigned(ideal.extra_hours)} u &middot; +${_inzetEur(ideal.extra_cost)} boven de ${name}</span>
+        <span class="text-slate-400">(die kost ${_fmtNlNum(ideal.changeover_hours, 1)} u &middot; ${_inzetEur(ideal.cost)})</span>
+        <button class="text-blue-300 hover:underline" data-inzet-apply-ideal="${escapeHtml(code)}" onclick="applyIdealSequence('${_jsArg(code)}')"
+            title="Zet de producten van deze machine in de ${name}. Blijft een wat-als van deze sessie.">${ideal.proven ? 'Ideale' : 'Beste gevonden'} volgorde toepassen</button></div>`;
+}
+
+// Na een verschuiving: wat veranderde er, en hoe ver ligt de nieuwe volgorde
+// van de ideale af. `before` is de stand van de machine vóór de wijziging.
+function _inzetReportMove(code, before) {
+    const machine = ((_inzetState.data || {}).machines || {})[code];
+    if (!machine || !before) return;
+    const same = (machine.sequence || []).length === before.sequence.length
+        && (machine.sequence || []).every((m, i) => m === before.sequence[i]);
+    if (same) return;                       // de wijziging is niet doorgevoerd
+    const ideal = machine.ideal;
+    if (!ideal) return;                     // de volgorde doet er hier niet toe
+    const total = machine.total || {};
+    const dHours = (total.changeover_hours || 0) - before.hours;
+    const dCost = (total.cost || 0) - before.cost;
+    const name = _inzetIdealName(ideal);
+    const change = Math.abs(dHours) < 0.005
+        ? 'kost evenveel omsteltijd als daarvoor'
+        : `${_inzetSigned(dHours)} u (${dCost < 0 ? '−' : '+'}${_inzetEur(Math.abs(dCost))}) ten opzichte van daarvoor`;
+    const gap = ideal.is_ideal
+        ? `Dit is nu de ${name}.`
+        : `Nu ${_fmtNlNum(ideal.extra_hours, 1)} u (${_inzetEur(ideal.extra_cost)}) boven de ${name}.`;
+    notify(`Volgorde ${code}: ${change}. ${gap}`, ideal.is_ideal ? 'success' : (dHours > 0.005 ? 'warning' : 'info'), 7000);
+}
+
+function _inzetMoveSnapshot(code) {
+    const machine = ((_inzetState.data || {}).machines || {})[code];
+    if (!machine) return null;
+    return { sequence: [...(machine.sequence || [])],
+             hours: (machine.total || {}).changeover_hours || 0, cost: (machine.total || {}).cost || 0 };
+}
+
+async function applyIdealSequence(code) {
+    const machine = ((_inzetState.data || {}).machines || {})[code];
+    if (!machine || !machine.ideal) return;
+    const before = _inzetMoveSnapshot(code);
+    await _postInzetSequences(_inzetWatAlsSet({ [code]: [...machine.ideal.sequence] }));
+    _inzetReportMove(code, before);
 }
 
 // De volledige set die de server verwacht, opgebouwd uit wat het bord NU
@@ -16198,11 +16603,13 @@ function _inzetDropProduct(code, mat, targetMat, after) {
     seq.splice(to, 0, mat);
     const huidig = _inzetState.data.machines[code].sequence || [];
     if (seq.every((m, i) => m === huidig[i])) return;   // niets veranderd
-    _postInzetSequences(_inzetWatAlsSet({ [code]: seq }));
+    const before = _inzetMoveSnapshot(code);
+    _postInzetSequences(_inzetWatAlsSet({ [code]: seq })).then(() => _inzetReportMove(code, before));
 }
 
 function resetInzetSequence(code) {
-    _postInzetSequences(_inzetWatAlsSet({ [code]: null }));
+    const before = _inzetMoveSnapshot(code);
+    _postInzetSequences(_inzetWatAlsSet({ [code]: null })).then(() => _inzetReportMove(code, before));
 }
 
 // Omsteltijd en tarief = masterdata: write-through via de gewone PATCH met
