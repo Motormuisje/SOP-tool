@@ -127,6 +127,112 @@ def _as_number(value):
     return number if math.isfinite(number) else None
 
 
+def _number_fields(cls) -> dict:
+    """{veld: (geheel getal, mag leeg)} voor de velden van een modelklasse die
+    een getal zijn (int, float, of Optional daarvan)."""
+    import dataclasses
+    import typing
+    hints = typing.get_type_hints(cls)
+    out = {}
+    for field in dataclasses.fields(cls):
+        hint, optional = hints[field.name], False
+        args = typing.get_args(hint)
+        if typing.get_origin(hint) is typing.Union and type(None) in args:
+            rest = [arg for arg in args if arg is not type(None)]
+            if len(rest) == 1:
+                hint, optional = rest[0], True
+        if hint in (int, float):
+            out[field.name] = (hint is int, optional)
+    return out
+
+
+class _NotANumber(ValueError):
+    pass
+
+
+def _number_in(container, field, key, label, integer=False, optional=True):
+    """Controleer ``container[field]`` en zet een getal-als-tekst om in een getal.
+    Leeg (None) blijft zoals het was; lege tekst in een veld dat leeg mag zijn,
+    wordt None."""
+    from ui.parsers import parse_locale_number
+    raw = container.get(field)
+    if raw is None:
+        return
+    if isinstance(raw, str) and not raw.strip() and optional:
+        container[field] = None
+        return
+    number = parse_locale_number(raw)
+    if number is None or (integer and number != int(number)):
+        raise _NotANumber(f'ongeldig getal bij {key} ({label}).')
+    container[field] = int(number) if integer else number
+
+
+def _checked_numbers(dataset: str, value):
+    """Elk getalveld van een dataset, aan de serverkant gecontroleerd (B-04).
+
+    Het masterdatavenster weigert 'abc' als getal, maar een rechtstreeks
+    verzoek werd bewaard: de hydratie controleert geen types. Aanvaard wordt
+    een getal, of tekst die het venster ook als getal leest ('12,5',
+    '1.234,5'; ui/parsers.parse_locale_number), en die wordt als getal
+    bewaard. Geeft (de waarde met omgezette getallen, foutmelding of None)."""
+    import copy
+    from modules.models import (Machine, MachineCost, Material, RawMaterialCost,
+                                SafetyStockConfig, SalesPriceItem, ValuationParameters)
+
+    value = copy.deepcopy(value)
+
+    def record(cls, item, key):
+        for field, (integer, optional) in _number_fields(cls).items():
+            _number_in(item, field, key, field, integer, optional)
+
+    def keyed(mapping, label, integer=False, prefix=''):
+        for key in list(mapping):
+            _number_in(mapping, key, f'{prefix}{key}', label, integer, optional=False)
+
+    try:
+        if dataset == 'materials' and isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    record(Material, item, item.get('material_number'))
+        elif dataset == 'machines' and isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    record(Machine, item, item.get('machine_code'))
+                    if isinstance(item.get('availability_by_period'), dict):
+                        keyed(item['availability_by_period'], 'availability_by_period',
+                              prefix=f"{item.get('machine_code')} ")
+        elif dataset in ('safety_stock', 'sales_prices', 'material_costs', 'machine_costs') \
+                and isinstance(value, dict):
+            cls = {'safety_stock': SafetyStockConfig, 'sales_prices': SalesPriceItem,
+                   'material_costs': RawMaterialCost, 'machine_costs': MachineCost}[dataset]
+            for key, item in value.items():
+                if isinstance(item, dict):
+                    record(cls, item, key)
+        elif dataset == 'purchase' and isinstance(value, dict):
+            if isinstance(value.get('lead_times'), dict):
+                keyed(value['lead_times'], 'lead_times', integer=True)
+            if isinstance(value.get('moq'), dict):
+                keyed(value['moq'], 'moq')
+            for material, months in (value.get('actuals') or {}).items():
+                if isinstance(months, dict):
+                    keyed(months, 'actuals', prefix=f'{material} ')
+        elif dataset == 'valuation_params' and isinstance(value, dict):
+            record(ValuationParameters, value, 'valuation_params')
+        elif dataset == 'fte' and isinstance(value, dict):
+            _number_in(value, 'fte_hours_per_year', 'fte', 'fte_hours_per_year')
+            if isinstance(value.get('shift_hours'), dict):
+                keyed(value['shift_hours'], 'shift_hours')
+        elif dataset == 'config' and isinstance(value, dict):
+            _number_in(value, 'forecast_months', 'config', 'forecast_months', integer=True)
+            _number_in(value, 'forecast_actuals_months', 'config', 'forecast_actuals_months',
+                       integer=True)
+            if isinstance(value.get('purchased_and_produced'), dict):
+                keyed(value['purchased_and_produced'], 'purchased_and_produced')
+    except _NotANumber as refused:
+        return value, str(refused)
+    return value, None
+
+
 def _validate_config_values(value: dict, candidate: dict):
     """Waarden die de hydratie STIL zou repareren, hier hard afwijzen.
 
@@ -814,6 +920,11 @@ def create_master_data_blueprint(
         if base_version is not None and base_version != record.get('version'):
             return jsonify({'error': _VERSION_CONFLICT_ERROR}), 409
 
+        # Elk getalveld, aan de serverkant (B-04): het venster weigert 'abc', een
+        # rechtstreeks verzoek nu ook. Een getal als tekst ('12,5') wordt een getal.
+        value, error = _checked_numbers(dataset, value)
+        if error:
+            return jsonify({'error': f'Wijziging geweigerd: {error}'}), 400
         candidate = dict(record.get('master') or {})
         candidate[dataset] = value
         error, warnings = _validate_dataset_values(dataset, value, candidate)
