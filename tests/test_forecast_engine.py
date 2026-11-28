@@ -368,6 +368,41 @@ def test_a_restored_forecast_plans_exactly_as_when_the_material_was_active_from_
     assert line_01(restored)['M1'] == line_01(control)['M1']
 
 
+def test_a_material_unknown_to_the_workbook_plans_exactly_as_when_known_from_the_start(tmp_path):
+    """Onbekend in het werkboek (de lezer hield zijn regel als onbekend), bekend en
+    actief in de app: per periode dezelfde lijn 01 als een lader die het
+    materiaal vanaf het begin kent."""
+    import contextlib
+    import io
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import overlay_master_data, serialize_master
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    full = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    without_m1 = json.loads(json.dumps(full))
+    without_m1['materials'] = [m for m in without_m1['materials'] if m['material_number'] != 'M1']
+
+    def loaded(folder, master, overlay=None):
+        folder.mkdir()
+        files = write_extract_files(folder)
+        with contextlib.redirect_stdout(io.StringIO()):
+            loader = DataLoader(extract_files=dict(files), master_data=master)
+            loader.load_all()
+            if overlay is not None:
+                overlay_master_data(loader, overlay)
+        return loader
+
+    def line_01(loader):
+        return {row.material_number: (dict(row.values), row.aux_column, getattr(row, 'aux_2_column', None))
+                for row in ForecastEngine(loader, 1, 3).calculate()}
+
+    restored = loaded(tmp_path / 'onbekend', without_m1, overlay=full)
+    control = loaded(tmp_path / 'bekend', full)
+    assert line_01(restored)['M1'] == line_01(control)['M1']
+    assert any(line_01(control)['M1'][0].values())
+
+
 def test_a_material_known_only_to_the_app_gets_the_last_row_also_when_empty(tmp_path):
     """Staat een materiaal twee keer in het bestand en is de laatste regel leeg:
     een bekend materiaal krijgt de laatste (leeg), een onbekend houdt zijn
