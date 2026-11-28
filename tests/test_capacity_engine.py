@@ -269,6 +269,48 @@ class TestFTERequirements:
         assert hours["ZZZZ_TRUCK03"]["2025-01"] == pytest.approx(220.0 / 22.0 * 1.2)
         assert hours["ZZZZ_TRUCK01"]["2025-01"] == pytest.approx(150.0 / 25.0)
 
+    @pytest.mark.parametrize("type_text, truck_name", [
+        ("bulk product", "Bulk Product"),      # SUMIFS kijkt niet naar hoofdletters
+        ("Container", "Container "),           # een spatie achter de naam van de vrachtwagen
+        (" Container", "container"),
+    ])
+    def test_a_truck_matches_its_type_text_like_the_workbook(self, type_text, truck_name):
+        """Het klant-Excel vergelijkt met SUMIFS: hoofdletters tellen niet. Een
+        spatie ervoor of erachter telt hier aan geen van beide kanten (een
+        tikfout, geen andere vrachtwagen). Vóór de vergelijking op de tekst gaf
+        'bulk product' via de omgezette soort wel uren; dat blijft zo."""
+        data, plan = _minimal_setup()
+        material = _mat("M1", product_type=ProductType.BULK_PRODUCT)
+        material.product_type_raw = type_text
+        truck = _mat("ZZZZ_TRUCK01", name=truck_name, product_type=ProductType.OTHER)
+        truck.ton_per_truck, truck.time_per_truck = 22.0, 1.2
+        truck.product_type_raw = "01. Demand forecast"
+        data.materials.update({"M1": material, "ZZZZ_TRUCK01": truck})
+        demand = {"M1": {p: 220.0 for p in PERIODS}}
+        eng = CapacityEngine(data, plan, all_line_data={LineType.DEMAND_FORECAST.value: demand})
+        assert eng._compute_truck_hours()["ZZZZ_TRUCK01"]["2025-01"] == pytest.approx(12.0)
+
+    def test_a_truck_on_a_line_type_without_rows_has_no_hours(self):
+        """Een vrachtwagen op lijn 06 terwijl er geen productieplan is: SUMIFS over
+        geen regels is 0, niet de vraag van lijn 01. Alleen een lijntype dat niet
+        bestaat (leeg, 'Other') valt terug op lijn 01."""
+        data, plan = _minimal_setup()
+        material = _mat("M1", product_type=ProductType.BULK_PRODUCT)
+        material.product_type_raw = "Container"
+        on_production = _mat("ZZZZ_TRUCK06", name="Container", product_type=ProductType.OTHER)
+        on_production.ton_per_truck, on_production.time_per_truck = 22.0, 1.2
+        on_production.product_type_raw = LineType.PRODUCTION_PLAN.value
+        unknown = _mat("ZZZZ_TRUCK99", name="Container", product_type=ProductType.OTHER)
+        unknown.ton_per_truck, unknown.time_per_truck = 22.0, 1.2
+        unknown.product_type_raw = "Other"
+        data.materials.update({"M1": material, "ZZZZ_TRUCK06": on_production, "ZZZZ_TRUCK99": unknown})
+        demand = {"M1": {p: 220.0 for p in PERIODS}}
+        eng = CapacityEngine(data, plan, all_line_data={LineType.DEMAND_FORECAST.value: demand,
+                                                        LineType.PRODUCTION_PLAN.value: {}})
+        hours = eng._compute_truck_hours()
+        assert hours["ZZZZ_TRUCK06"]["2025-01"] == 0.0
+        assert hours["ZZZZ_TRUCK99"]["2025-01"] == pytest.approx(12.0)
+
     def test_trucks_follow_the_same_rule(self):
         """Een vrachtwagenregel met FTE requirements 0 heeft geen FTE nodig; zonder
         masterrecord blijft de terugval naar 1."""

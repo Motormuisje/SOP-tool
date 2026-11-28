@@ -25,6 +25,18 @@ def _product_type_text(material) -> str:
     return raw if raw and raw.lower() != 'nan' else material.product_type.value
 
 
+def _match_key(text) -> str:
+    """How the workbook's SUMIFS compares a text: case does not count. Spaces
+    around it do not count here either (both sides), a deliberate deviation:
+    "Container " in one cell and "Container" in the other is a typing slip, not
+    another truck."""
+    return str(text or '').strip().casefold()
+
+
+# A truck's line type (column C), resolved like the workbook compares it.
+_LINE_TYPES_BY_KEY = {_match_key(line_type.value): line_type.value for line_type in LineType}
+
+
 class CapacityEngine:
     def __init__(self, data: DataLoader, production_plan: Dict[str, Dict[str, float]],
                  all_line_data: Dict[str, Dict[str, Dict[str, float]]] = None,
@@ -645,12 +657,14 @@ class CapacityEngine:
                 continue
 
             # product_type filter: truck's Material Name (col B on planning sheet)
-            product_type_filter = tm.name
+            product_type_filter = _match_key(tm.name)
             # line_type  filter: truck's raw product-type string (col C on planning sheet)
-            line_type_filter = tm.product_type_raw
-
-            source_data = self.all_line_data.get(line_type_filter)
-            if not source_data:
+            line_type = _LINE_TYPES_BY_KEY.get(_match_key(tm.product_type_raw))
+            if line_type is not None:
+                # A line type the workbook knows: its rows, also when there are
+                # none (SUMIFS over no rows is 0, not the demand forecast).
+                source_data = self.all_line_data.get(line_type) or {}
+            else:
                 # Fallback: if the truck's product_type_raw doesn't match any line
                 # type (e.g. still blank / "Other"), use Line 01 demand forecast.
                 source_data = self.all_line_data.get(LineType.DEMAND_FORECAST.value, {})
@@ -660,7 +674,7 @@ class CapacityEngine:
                 material = self.data.materials.get(mat_num)
                 if not material:
                     continue
-                if _product_type_text(material) != product_type_filter:
+                if _match_key(_product_type_text(material)) != product_type_filter:
                     continue
                 for period in self.periods:
                     qty = plan_data.get(period, 0.0)
