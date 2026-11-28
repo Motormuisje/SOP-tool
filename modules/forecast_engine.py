@@ -99,6 +99,13 @@ class ForecastEngine:
             material = self.data.materials.get(mat_num)
             if not material:
                 continue  # Skip materials not in material master
+            if not material.is_active:
+                # Inactief, ook als de masterdata dat pas na de upload zegt (een
+                # werkboeksessie leest de forecast vóór de masterdata erover
+                # komt): geen vraag en dus geen omzet, zoals de rest van de
+                # planning en het klant-Excel. Weer actief: de forecast staat er
+                # nog en de rij komt terug.
+                continue
 
             # VBA DemandForecast: copies Forecast sheet column ForecastStartClmn+i
             # (where ForecastStartClmn = ForecastActualStartClmn + ForecastActualsMonths + 1)

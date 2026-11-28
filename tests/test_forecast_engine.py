@@ -202,3 +202,67 @@ class TestForecastEngineCalculate:
     def test_results_accessible_after_calculate(self):
         rows, eng = self._full_run()
         assert "MAT-1" in eng.get_all_forecasts()
+
+
+
+# ---------------------------------------------------------------------------
+# Inactief materiaal (Ankerkade B-05, Winterswijk B-03)
+# ---------------------------------------------------------------------------
+def test_an_inactive_material_gets_no_demand_row():
+    """Inactief in de masterdata: geen rij op lijn 01, dus ook geen omzet. Ook als
+    de forecast al ingelezen was (een werkboeksessie leest de forecast vóór de
+    masterdata erover komt)."""
+    inactive = _make_material("M2")
+    inactive.is_active = False
+    data = _make_data({"M1": {"2026-01": 10.0}, "M2": {"2026-01": 20.0}},
+                      materials={"M1": _make_material("M1"), "M2": inactive})
+    rows = ForecastEngine(data).calculate()
+    assert [row.material_number for row in rows] == ["M1"]
+
+
+def test_a_material_made_inactive_after_loading_has_no_turnover_and_comes_back(tmp_path, monkeypatch):
+    """Zoals op de sites: het materiaal wordt na de upload inactief gezet. Lijn 01
+    en de omzet (TURNOVER) verdwijnen; weer actief geeft exact de oude cijfers."""
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import serialize_master
+    from modules.planning_engine import PlanningEngine
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    files = write_extract_files(tmp_path)
+    master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+
+    def run():
+        engine = PlanningEngine(None, extract_files=dict(files), master_data=master,
+                                planning_month='2026-01', months_actuals=1, months_forecast=3)
+        engine.run()
+        return engine
+
+    def turnover(engine):
+        return next(row.values for row in engine.value_results[LineType.CONSOLIDATION.value]
+                    if row.material_number == 'ZZZZZZ_TURNOVER')
+
+    def demand(engine):
+        return {row.material_number: row.values
+                for row in engine.value_results.get(LineType.DEMAND_FORECAST.value, [])}
+
+    before = run()
+    revenue = demand(before)['M1']
+    assert any(revenue.values())
+    original = DataLoader.load_all
+
+    def load_then_deactivate(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        self.materials['M1'].is_active = False
+        return result
+
+    monkeypatch.setattr(DataLoader, 'load_all', load_then_deactivate)
+    inactive = run()
+    monkeypatch.undo()
+    assert 'M1' not in [row.material_number
+                        for row in inactive.results[LineType.DEMAND_FORECAST.value]]
+    assert 'M1' not in demand(inactive)
+    assert turnover(inactive) == pytest.approx(
+        {period: value - revenue.get(period, 0.0) for period, value in turnover(before).items()})
+    again = run()
+    assert turnover(again) == turnover(before)
