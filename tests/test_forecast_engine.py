@@ -266,3 +266,72 @@ def test_a_material_made_inactive_after_loading_has_no_turnover_and_comes_back(t
         {period: value - revenue.get(period, 0.0) for period, value in turnover(before).items()})
     again = run()
     assert turnover(again) == turnover(before)
+
+
+def test_the_forecast_summary_follows_the_app_master_that_comes_over_the_workbook(tmp_path):
+    """Een werkboekinstantie leest de forecast met de materialen van het werkboek;
+    daarna komt de app-master erover. Een materiaal dat daar inactief is, telde
+    in de samenvatting (bestandsbalk, controle) nog als gepland naast een lege
+    lijn 01."""
+    import contextlib
+    import io
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import overlay_master_data, serialize_master
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    files = write_extract_files(tmp_path)
+    workbook_master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    app_master = json.loads(json.dumps(workbook_master))
+    next(m for m in app_master['materials'] if m['material_number'] == 'M1')['is_active'] = False
+    with contextlib.redirect_stdout(io.StringIO()):
+        loader = DataLoader(extract_files=dict(files), master_data=workbook_master)
+        loader.load_all()
+        before = dict(loader.forecast_summary)
+        overlay_master_data(loader, app_master)
+    after = loader.forecast_summary
+    assert before['inactive'] == 0 and after['inactive'] == 1
+    assert after['planned'] == before['planned'] - 1
+    assert after['volume_unplanned'] > before['volume_unplanned']
+    assert after['text'] != before['text']
+
+
+def test_an_edit_of_a_parent_gives_an_inactive_component_no_rows_as_a_restart(tmp_path):
+    """Een volledige doorrekening geeft een inactieve component geen enkele regel.
+    De cascade na een bewerking van de ouder gaf hem wel regels (L02 en voorraad)
+    en daarmee een andere voorraadwaarde dan na een herstart."""
+    import contextlib
+    import io
+    import json
+    from modules.master_data import serialize_master
+    from modules.planning_engine import PlanningEngine
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+    from ui.volume_change import recalc_material_subtree, recalculate_capacity_and_values
+
+    files = write_extract_files(tmp_path)
+    master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    next(m for m in master['materials'] if m['material_number'] == 'M2')['is_active'] = False
+
+    def run():
+        engine = PlanningEngine(None, extract_files=dict(files), master_data=master,
+                                planning_month='2026-01', months_actuals=1, months_forecast=3)
+        with contextlib.redirect_stdout(io.StringIO()):
+            engine.run()
+        return engine
+
+    def rows_of(engine, material):
+        return sorted(lt for lt, rows in engine.results.items()
+                      for row in rows if row.material_number == material)
+
+    def consolidation(engine):
+        return {row.material_number: dict(row.values)
+                for row in engine.value_results[LineType.CONSOLIDATION.value]}
+
+    engine = run()
+    assert rows_of(engine, 'M2') == []
+    restart = consolidation(engine)
+    with contextlib.redirect_stdout(io.StringIO()):
+        recalc_material_subtree(engine, 'M1', override_root_forecast=True)   # elke L01/L05/L06-bewerking
+        recalculate_capacity_and_values(engine, {})
+    assert rows_of(engine, 'M2') == []
+    assert consolidation(engine) == restart
