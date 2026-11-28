@@ -1870,26 +1870,27 @@ def _multi_bom(app):
     ])
 
 
-def test_a_parent_with_several_boms_is_read_with_its_production_bom(app):
-    """The engine takes one quantity per parent and component. With several
-    BOMs the last row of the file won (4 %) while the row label showed the
-    first (6 %). The production BOM (usage 1) is read; the others are shown
-    as not used, and the check says so."""
+def test_a_parent_with_several_boms_counts_all_of_them(app):
+    """Besluit van de begeleider op 27-11-2026: het klant-Excel volgen. Dat telt
+    alle regels van alle stuklijsten op (drie stuklijsten van dezelfde ouder, in
+    verbruik 1, 2 en 3). Elke regel is gelezen en de controle
+    noemt de stuklijsten. Dit vervangt de toets die alleen de productiestuklijst
+    liet lezen (N45, 21-11-2026)."""
     check = preview(app, files={'bom': _multi_bom(app)})
 
     rows = check['extracts']['bom']['reading']['rows']
-    assert [(row['row'], row['role']) for row in rows] == [(2, 'read'), (3, 'other_bom'), (4, 'other_bom')]
-    assert [(row.get('usage'), row.get('kept_usage')) for row in rows[1:]] == [('2', '1'), ('3', '1')]
-    assert check['counts']['bom_items'] == 1
+    assert [(row['row'], row['role']) for row in rows] == [(2, 'read'), (3, 'read'), (4, 'read')]
+    assert check['counts']['bom_items'] == 3
     warning = [w['message'] for w in check['warnings'] if w['source'] == 'BOM']
     assert len(warning) == 1 and 'M1 (Parent) heeft 3 stuklijsten' in warning[0]
-    assert 'verbruik 1 (stuklijst 00005231' in warning[0]
+    assert 'opgeteld' in warning[0]
+    assert 'verbruik 1 (stuklijst 00005231' in warning[0] and 'verbruik 3 (stuklijst 00010902' in warning[0]
 
 
-def test_the_lowest_alternative_wins_also_when_the_column_was_read_as_float():
-    """Review round 2, R3: with a blank in the column pandas reads 2 and 10 as
-    '2.0' and '10.0', which sort the other way round as text. Without a
-    production BOM the warning must not call the kept one the production BOM."""
+def test_every_bom_of_a_parent_is_kept_and_named_in_order():
+    """Ook zonder productiestuklijst en met een alternatief dat pandas als
+    kommagetal las ('2.0', '10.0'): niets valt weg en de melding noemt de
+    stuklijsten in volgorde (laagste alternatief eerst). Besluit 27-11-2026."""
     from modules.data_loader import DataLoader
     from modules.models import BOMItem
 
@@ -1902,12 +1903,52 @@ def test_the_lowest_alternative_wins_also_when_the_column_was_read_as_float():
     loader.load_warnings = []
     loader.bom = [item('A', 0.5, '10.0'), item('B', 0.5, '10.0'), item('A', 0.3, '2.0'), item('C', 0.7, '2.0')]
 
-    loader._keep_one_bom_per_parent('BOM')
+    loader._warn_several_boms_per_parent('BOM')
 
-    assert sorted((i.component_material, i.alternative_bom) for i in loader.bom) == [('A', '2.0'), ('C', '2.0')]
+    assert len(loader.bom) == 4
     message = loader.load_warnings[0]['message']
-    assert 'alternatief 2)' in message and 'laagste verbruik' in message
-    assert 'gerekend wordt met de productiestuklijst' not in message
+    assert 'heeft 2 stuklijsten' in message and 'opgeteld' in message
+    assert message.index('alternatief 2)') < message.index('alternatief 10)')
+
+
+def test_a_parent_with_two_boms_needs_the_component_of_both():
+    """De afhankelijke vraag naar een component is de som over alle regels van
+    alle stuklijsten: L06 van de ouder x hoeveelheid. Besluit 27-11-2026."""
+    from types import SimpleNamespace
+    from modules.bom_engine import BOMEngine
+    from modules.data_loader import DataLoader
+    from modules.models import BOMItem
+
+    def item(qty, usage, bill):
+        return BOMItem(plant='NLK1', parent_material='P', parent_name='Parent',
+                       component_material='C', component_name='', quantity_per=qty,
+                       bill_of_material=bill, alternative_bom='1', bom_usage=usage)
+
+    loader = DataLoader.__new__(DataLoader)
+    loader.load_warnings = []
+    loader.bom = [item(0.06, '1', '00005231'), item(0.02, '2', '00010901'), item(0.04, '3', '00010902')]
+    loader._warn_several_boms_per_parent('BOM')
+    engine = BOMEngine(SimpleNamespace(bom=loader.bom, periods=['2026-06']))
+    need = engine.compute_dependent_requirements('P', {'2026-06': 100.0})
+    assert need['C']['2026-06'] == pytest.approx(12.0)
+
+
+def test_the_unit_check_judges_each_bom_of_a_parent_on_its_own():
+    """Twee stuklijsten van één ouder met hetzelfde stuklijstnummer en alternatief,
+    elk een plausibele massabalans van 1 ton per ton. Samen 2: dat mag de
+    eenhedencontrole niet als één recept beoordelen."""
+    from modules.models import BOMItem
+    from modules.uom_guard import analyze_bom
+
+    def item(component, qty, usage):
+        return BOMItem(plant='NLK1', parent_material='P', parent_name='Parent',
+                       component_material=component, component_name='', quantity_per=qty,
+                       production_version='0001', bill_of_material='00000001',
+                       alternative_bom='1', bom_usage=usage)
+
+    suspects, warnings = analyze_bom([item('A', 0.6, '1'), item('B', 0.4, '1'),
+                                      item('A', 0.7, '2'), item('B', 0.3, '2')])
+    assert suspects == [] and warnings == []
 
 
 def test_the_bom_is_shown_with_what_the_loader_took_every_row_for(app, extracts):
