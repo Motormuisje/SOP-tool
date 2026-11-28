@@ -242,6 +242,33 @@ class TestFTERequirements:
         assert row.values["2025-01"] == pytest.approx(1.0 / (1492 / 12), rel=0.01)
         assert float(row.aux_column) == 1.0
 
+    def test_a_truck_counts_the_materials_whose_type_text_is_its_name(self):
+        """Winterswijk ZZZZ_TRUCK03 'Container': vier materialen met producttype
+        'Container' in de Material master, omgezet naar 'Other'. Het klant-Excel
+        vergelijkt de tekst van kolom C van de Planning sheet; het programma
+        vergeleek de omgezette soort en gaf 0 uur."""
+        data, plan = _minimal_setup()
+        container = _mat("C1", product_type=ProductType.OTHER)
+        container.product_type_raw = "Container"
+        bulk = _mat("B1", product_type=ProductType.BULK_PRODUCT)
+        bulk.product_type_raw = "Bulk Product"
+        unnamed = _mat("B2", product_type=ProductType.BULK_PRODUCT)
+        unnamed.product_type_raw = "nan"                 # geen tekst: de omgezette soort telt
+        truck = _mat("ZZZZ_TRUCK03", name="Container", product_type=ProductType.OTHER)
+        truck.ton_per_truck, truck.time_per_truck = 22.0, 1.2
+        truck.product_type_raw = "01. Demand forecast"
+        bulk_truck = _mat("ZZZZ_TRUCK01", name="Bulk Product", product_type=ProductType.OTHER)
+        bulk_truck.ton_per_truck, bulk_truck.time_per_truck = 25.0, 1.0
+        bulk_truck.product_type_raw = "01. Demand forecast"
+        data.materials.update({"C1": container, "B1": bulk, "B2": unnamed,
+                               "ZZZZ_TRUCK03": truck, "ZZZZ_TRUCK01": bulk_truck})
+        demand = {"C1": {p: 220.0 for p in PERIODS}, "B1": {p: 100.0 for p in PERIODS},
+                  "B2": {p: 50.0 for p in PERIODS}}
+        eng = CapacityEngine(data, plan, all_line_data={LineType.DEMAND_FORECAST.value: demand})
+        hours = eng._compute_truck_hours()
+        assert hours["ZZZZ_TRUCK03"]["2025-01"] == pytest.approx(220.0 / 22.0 * 1.2)
+        assert hours["ZZZZ_TRUCK01"]["2025-01"] == pytest.approx(150.0 / 25.0)
+
     def test_trucks_follow_the_same_rule(self):
         """Een vrachtwagenregel met FTE requirements 0 heeft geen FTE nodig; zonder
         masterrecord blijft de terugval naar 1."""
