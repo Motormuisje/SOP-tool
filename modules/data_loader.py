@@ -1260,9 +1260,6 @@ class DataLoader:
         # shows the planner before a session exists.
         self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''), 'values': values}
                                    for code, values in last.items()}
-        unknown = [c for c in last if c not in self.materials]
-        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
-        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
         volume = {c: sum(values.values()) for c, values in last.items()}
         distinct = list(dict.fromkeys(periods))
         self.forecast_periods = distinct
@@ -1274,20 +1271,38 @@ class DataLoader:
             'first_period': min(distinct) if distinct else None,
             'last_period': max(distinct) if distinct else None,
             'materials': len(last),
-            'planned': len(planned),
-            'with_volume': sum(1 for c in planned if last[c]),
-            'unknown': len(unknown),
-            'inactive': len(inactive),
             'volume_total': sum(volume.values()),
-            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
             'totals_skipped': totals_skipped,
             'unreadable_cells': unreadable_cells,
             # True when the planner named the sheet instead of the reader finding it.
             'sheet_chosen': bool(sheet_chosen),
         }
-        from modules.forecast_table import summary_text
-        self.forecast_summary['text'] = summary_text(self.forecast_summary)
+        self.refresh_forecast_summary()
         return self.forecast_summary
+
+    def refresh_forecast_summary(self) -> None:
+        """What the master decides about the forecast file's materials: planned,
+        unknown, inactive. Again after the app master comes over a workbook
+        (overlay_master_data): a material made inactive there was still counted
+        as planned, next to an empty Line 01."""
+        summary = getattr(self, 'forecast_summary', None)
+        rows = getattr(self, 'forecast_file_rows', None)
+        if not summary or rows is None:
+            return
+        last = {code: entry['values'] for code, entry in rows.items()}
+        unknown = [c for c in last if c not in self.materials]
+        inactive = [c for c in last if c in self.materials and not self.materials[c].is_active]
+        planned = [c for c in last if c in self.materials and self.materials[c].is_active]
+        volume = {c: sum(values.values()) for c, values in last.items()}
+        summary.update({
+            'planned': len(planned),
+            'with_volume': sum(1 for c in planned if last[c]),
+            'unknown': len(unknown),
+            'inactive': len(inactive),
+            'volume_unplanned': sum(volume[c] for c in unknown + inactive),
+        })
+        from modules.forecast_table import summary_text
+        summary['text'] = summary_text(summary)
 
     def _load_safety_stock(self):
         df = pd.read_excel(self.excel_file, sheet_name='Safety stock')

@@ -500,6 +500,12 @@ def overlay_master_data(loader, master: dict) -> None:
     if vp:
         loader.valuation_params = ValuationParameters(**vp)
 
+    # De samenvatting van het forecastbestand (gepland, inactief, onbekend) werd
+    # gemaakt met de materialen van het werkboek; nu beslist de app-master.
+    refresh = getattr(loader, 'refresh_forecast_summary', None)
+    if callable(refresh):
+        refresh()
+
 
 def finalize_shift_systems(loader) -> None:
     """Derive shift systems from the FINAL config (after overrides), exactly

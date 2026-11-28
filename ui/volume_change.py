@@ -107,6 +107,16 @@ def fixed_manual_values(row):
         for period, edit in row.manual_edits.items()
     }
 
+def _inactive(current_engine, material_number) -> bool:
+    """Een materiaal dat in de masterdata staat en inactief is. Een volledige
+    doorrekening (planning_engine) slaat het helemaal over: geen regels, en geen
+    vraag naar zijn componenten. De cascade na een bewerking doet hetzelfde;
+    anders kreeg een inactieve component na een bewerking van zijn ouder toch
+    regels (en een andere voorraadwaarde dan na een herstart)."""
+    material = current_engine.data.materials.get(material_number)
+    return material is not None and not material.is_active
+
+
 def recalc_one_material(
     current_engine,
     mat,
@@ -130,6 +140,8 @@ def recalc_one_material(
     it the stock fell back to the workbook value while the cell kept its edit
     marker (BUGS.md M18). An explicit ``override_initial_stock`` still wins;
     that is the L4 edit itself, including its revert."""
+    if _inactive(current_engine, mat):
+        return {}
     if override_initial_stock is None and inventory_overrides:
         _stored_stock = inventory_overrides.get(mat)
         if _stored_stock is not None:
@@ -276,6 +288,8 @@ def recalc_one_material(
             current_engine.results[LineType.DEPENDENT_REQUIREMENTS.value].extend(dr_rows)
 
     for child_mat, child_period_demand in children_demand.items():
+        if _inactive(current_engine, child_mat):
+            continue                  # de ouder houdt zijn L08-regel; de component krijgt niets
         current_engine.results[LineType.DEPENDENT_DEMAND.value] = [
             r for r in current_engine.results.get(LineType.DEPENDENT_DEMAND.value, [])
             if not (r.material_number == child_mat and r.aux_column == mat)
@@ -721,6 +735,8 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
 
         # Propagate to child materials: refresh direct L02 links from edited parent
         for child_mat, child_period_demand in children_demand.items():
+            if _inactive(current_engine, child_mat):
+                continue              # zoals een volledige doorrekening: geen regels
             current_engine.results[LineType.DEPENDENT_DEMAND.value] = [
                 r for r in current_engine.results.get(LineType.DEPENDENT_DEMAND.value, [])
                 if not (r.material_number == child_mat and r.aux_column == material_number)
