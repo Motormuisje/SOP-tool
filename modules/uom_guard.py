@@ -129,17 +129,20 @@ class RecipeWarning:
 
 
 # One recipe = one (plant, parent, production version, BOM number,
-# alternative): a parent may carry several alternative BOMs under one
-# production version, and each alternative must balance on its own. Plant is
-# part of the key because rows with a BLANK plant cell pass the site filter
-# and must not merge into another plant's recipe totals.
-RecipeKey = Tuple[str, str, Optional[str], Optional[str], Optional[str]]
+# alternative, BOM usage): a parent may carry several BOMs (usages,
+# alternatives), all of which count since 27-11-2026, and each must balance on
+# its own. Plant is part of the key because rows with a BLANK plant cell pass
+# the site filter and must not merge into another plant's recipe totals.
+RecipeKey = Tuple[str, str, Optional[str], Optional[str], Optional[str], Optional[str]]
 
 
 def _recipe_key(item: BOMItem) -> RecipeKey:
-    # Plant genormaliseerd: ' NLK1' en 'NLK1' zijn hetzelfde recept.
+    # Plant genormaliseerd: ' NLK1' en 'NLK1' zijn hetzelfde recept. Het verbruik
+    # hoort erbij: alle stuklijsten van een ouder tellen mee (zoals het
+    # klant-Excel), maar de massabalans geldt per stuklijst.
     return (str(item.plant or '').strip(), item.parent_material,
-            item.production_version, item.bill_of_material, item.alternative_bom)
+            item.production_version, item.bill_of_material, item.alternative_bom,
+            getattr(item, 'bom_usage', None))
 
 
 def _bucket_recipes(
