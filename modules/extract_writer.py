@@ -42,6 +42,10 @@ import openpyxl.cell._writer as _cell_writer
 from openpyxl.cell.cell import MergedCell
 from openpyxl.compat.strings import safe_string as _openpyxl_safe_string
 
+# Hoe de forecastlezer een cel als getal leest (ook '100' als tekst): een totaal
+# wordt beoordeeld op de waarden zoals de lezer ze ziet.
+from modules.forecast_table import _number as _reader_number
+
 BOM_SHEET = 'EXP_BOM'
 ROUTING_SHEET = 'EXP_ROUTING'
 STOCK_SHEET = 'SAPUI5 Export'
@@ -72,7 +76,11 @@ def _is_number(value) -> bool:
 def _open(path, sheet: str):
     name = Path(str(path)).name
     try:
-        workbook = openpyxl.load_workbook(str(path), data_only=True)
+        # Een werkboek met macro's (.xlsm) houdt ze. Zonder keep_vba schrijft
+        # openpyxl het als gewoon werkboek onder de naam .xlsm, en zo'n bestand
+        # opent Excel niet.
+        workbook = openpyxl.load_workbook(str(path), data_only=True,
+                                          keep_vba=Path(str(path)).suffix.lower() == '.xlsm')
     except Exception as exc:
         raise ExtractWriteError(f'{name} is niet te openen als Excel-bestand ({exc}).') from exc
     if sheet not in workbook.sheetnames:
@@ -147,6 +155,20 @@ class ExtractSheet:
 
     def has(self, column: str) -> bool:
         return column in self.columns
+
+    def add_column(self, title: str) -> str:
+        """Een kolom achteraan, met alleen een kop: de bestaande regels laten haar
+        leeg, en pandas leest dat als een lege cel. Geeft de kop terug."""
+        # ws._cells: alleen de cellen die het bestand heeft (een opgemaakte maar
+        # lege kolom ver naar rechts telt niet mee).
+        used = [col for (_row, col), cell in self._ws._cells.items() if not _blank(cell.value)]
+        col = max(used, default=0) + 1
+        cell = _put(self._ws, 1, col, title, f"{self.path.name}, blad '{self.sheet}'")
+        model = self._ws.cell(row=1, column=col - 1) if col > 1 else None
+        if model is not None and model.has_style:
+            cell._style = copy.copy(model._style)
+        self.columns[title] = col
+        return title
 
     def column_like(self, names: Iterable[str]) -> Optional[str]:
         """De kolom waarvan de kop, in kleine letters, in ``names`` staat."""
@@ -334,10 +356,14 @@ def write_forecast_rows(source, target, sheet: str, after_row: int,
     at = after_row + 1
     adjusted = dict(adjusted_cells or {})
 
-    def effective(row: int, column: int):
+    def effective(row: int, column: int) -> Optional[float]:
+        """De waarde zoals de lezer ze ziet: een correctie van de planner telt, en
+        een getal dat als tekst in de cel staat ('100') is een getal."""
         if (row, column) in adjusted:
-            return adjusted[(row, column)]
-        return ws.cell(row=row, column=column + 1).value
+            value = adjusted[(row, column)]
+        else:
+            value = ws.cell(row=row, column=column + 1).value
+        return _reader_number(value)[0]
 
     # Vóór het verschuiven: welke totalen kloppen, per maandkolom, met de
     # waarden zoals de lezer ze ziet.
@@ -347,12 +373,12 @@ def write_forecast_rows(source, target, sheet: str, after_row: int,
             continue
         for column in period_columns:
             total = effective(total_row, column)
-            if not _is_number(total):
+            if total is None:
                 continue
             summed = math.fsum(value for value in (effective(row, column) for row in material_rows)
-                               if _is_number(value))
+                               if value is not None)
             if math.isclose(total, summed, rel_tol=1e-9, abs_tol=1e-6):
-                true_totals.append((total_row, column, float(total)))
+                true_totals.append((total_row, column, total))
     # Altijd verschuiven: ook een lege maar samengevoegde of verborgen rij onder
     # de tabel moet mee, anders landt de nieuwe regel erin.
     _shift_rows_down(ws, at, count, name)

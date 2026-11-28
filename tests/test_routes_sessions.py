@@ -250,6 +250,42 @@ def test_snapshot_starts_background_warmup_when_available(session_route_app):
     assert listed[new_id]["restore_status"] == "warming"
 
 
+def test_snapshot_waits_for_a_rebuild_in_progress(session_route_app, monkeypatch):
+    """Dupliceren leest de instantie pas als een herberekening (of een schrijven
+    naar de bronbestanden) klaar is: tussendoor kan ze half omgezet zijn, en een
+    mislukte stap gooit een map weg waar de kopie dan naar zou wijzen."""
+    import threading
+    import ui.locks as locks
+    real = locks.engine_rebuild_lock
+    waiting = threading.Event()
+
+    class SignalsBeforeWaiting:
+        def __enter__(self):
+            if threading.current_thread().name == "kopie":
+                waiting.set()
+            return real.__enter__()
+
+        def __exit__(self, *exc):
+            return real.__exit__(*exc)
+
+    monkeypatch.setattr(locks, "engine_rebuild_lock", SignalsBeforeWaiting())
+    session_route_app.make_session("session-a", engine=_fake_session_engine(), custom_name="Session A")
+    session_route_app.set_active_session_id("session-a")
+    result = {}
+    real.acquire()
+    try:
+        worker = threading.Thread(name="kopie", target=lambda: result.setdefault(
+            "response", session_route_app.client.post("/api/sessions/snapshot", json={"name": "Kopie"})))
+        worker.start()
+        assert waiting.wait(10)                      # het dupliceren gaat op de herberekening wachten
+        worker.join(0.2)
+        assert worker.is_alive()
+    finally:
+        real.release()
+    worker.join(60)
+    assert result["response"].status_code == 200
+
+
 def test_switch_snapshot_rebuilds_engine_and_replays_edits(session_route_app):
     rebuilt_engine = _fake_session_engine(site="RESTORED")
     pending_edits = {

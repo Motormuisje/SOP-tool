@@ -146,7 +146,13 @@ def _added_products_warnings(sc: dict, sess: dict) -> list:
     saved_numbers = {str(p.get('material_number')) for p in saved}
     current_numbers = {str(p.get('material_number'))
                        for p in (sess.get('added_products') or [])}
-    missing = sorted(saved_numbers - current_numbers)
+    # Naar de bronbestanden geschreven producten staan niet meer in de lijst van
+    # de instantie, maar wel in haar bestanden: die ontbreken niet
+    # (docs/producten-naar-bronbestanden.md).
+    written = {str(p.get('material_number'))
+               for record in ((sess.get('metadata') or {}).get('written_products') or [])
+               for p in (record.get('products') or [])}
+    missing = sorted(saved_numbers - current_numbers - written)
     extra = sorted(current_numbers - saved_numbers)
     if not missing and not extra:
         return []

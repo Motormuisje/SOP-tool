@@ -131,12 +131,20 @@ def _known_material_numbers(data) -> Set[str]:
     return known
 
 
-def numbers_in_files(data) -> Set[str]:
+def numbers_in_files(data, overlay_numbers: Iterable[str] = ()) -> Set[str]:
     """Material numbers the monthly files themselves name: a BOM endpoint, a
     routing, a stock row or a forecast row. A number that is known only because
-    the master data lists it is not in here."""
+    the master data lists it is not in here.
+
+    ``overlay_numbers`` are the numbers of added products. In the data of a
+    running instance their BOM edges are already in ``data.bom`` (the overlay),
+    but they are not in the files: an edge with one of them at either end is
+    skipped."""
+    skip = set(overlay_numbers)
     numbers: Set[str] = set()
     for b in data.bom:
+        if b.parent_material in skip or b.component_material in skip:
+            continue
         numbers.add(b.parent_material)
         numbers.add(b.component_material)
     numbers.update(str(m) for m in (getattr(data, 'routing', None) or {}))
@@ -151,7 +159,8 @@ def _same_name(a, b) -> bool:
 
 def validate_added_product(product: dict, data=None, other_added: Iterable[dict] = (),
                            allow_numbers: Iterable[str] = (),
-                           master_only_ok: bool = False) -> dict:
+                           master_only_ok: bool = False,
+                           overlay_numbers: Iterable[str] = ()) -> dict:
     """Normalize and validate one AddedProduct dict.
 
     ``master_only_ok`` is for a rebuild: a product whose number the master data
@@ -172,6 +181,9 @@ def validate_added_product(product: dict, data=None, other_added: Iterable[dict]
     routes validate against a LIVE engine whose data already contains the
     current overlay, so an edit of an existing added product must not be
     rejected as a collision with itself.
+    ``overlay_numbers`` are, for such a LIVE engine, the added products whose
+    BOM edges are already in ``data.bom``: those edges are not in the files.
+    Leave it empty for freshly loaded data, where every edge is a file row.
     Returns the sanitized dict; raises ValueError (Dutch) on invalid input.
     """
     if not isinstance(product, dict):
@@ -206,7 +218,7 @@ def validate_added_product(product: dict, data=None, other_added: Iterable[dict]
     if data is not None:
         known = _known_material_numbers(data)
         collides = mn in known and mn not in set(allow_numbers)
-        if collides and master_only_ok and mn not in numbers_in_files(data):
+        if collides and master_only_ok and mn not in numbers_in_files(data, overlay_numbers):
             registered = (getattr(data, 'materials', None) or {}).get(mn)
             if registered is not None and _same_name(registered.name, name):
                 collides = False

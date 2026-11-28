@@ -15679,8 +15679,10 @@ function _writeBackRows(key, file) {
 function _renderWriteBack(data, problem) {
     const labels = { bom: 'BOM', routing: 'Routing', stock: 'Stock', forecast: 'Forecast' };
     const products = (data.products || []).map(p => `<span class="font-mono">${escapeHtml(p.material_number)}</span> ${escapeHtml(p.name)}`).join(', ');
+    const changes = data.master_changes || [];
     const known = (data.in_master || []).length
-        ? `<div class="text-amber-300 text-xs mt-1">Staat al in de masterdata en krijgt de gegevens van het toegevoegde product: ${(data.in_master).map(escapeHtml).join(', ')}.</div>` : '';
+        ? `<div class="text-amber-300 text-xs mt-1" data-write-back-in-master>Staat al in de masterdata: ${(data.in_master).map(escapeHtml).join(', ')}. Wat het toegevoegde product zelf kent, komt erin (ook een leeg veld); wat het niet kent, zoals machinegroepen of een strategische voorraad, blijft staan.
+            ${changes.length ? `<div class="mt-1">Wijzigt in de masterdata, ook voor andere instanties:</div>${changes.map(c => `<div>&bull; ${escapeHtml(c)}</div>`).join('')}` : ' Wat er al stond, verandert niet.'}</div>` : '';
     const files = Object.keys(labels).map(key => {
         const file = (data.files || {})[key] || { name: '', rows: [] };
         return `<tr><td class="p-2 align-top text-slate-300 whitespace-nowrap">${labels[key]}<div class="text-[10px] text-slate-500" style="max-width:190px;overflow:hidden;text-overflow:ellipsis">${escapeHtml(file.name)}</div></td>
@@ -15726,10 +15728,12 @@ function _renderWriteBack(data, problem) {
     document.getElementById('writeBackStatus').textContent = '';
 }
 
-async function _writeBackRequest(approved) {
-    // De bevestiging noemt de instantie van de voorvertoning: is intussen een
-    // andere geopend, dan weigert de server in plaats van die te beschrijven.
-    const body = approved ? { approved, session_id: (_writeBack.preview || {}).session_id } : {};
+async function _writeBackRequest(approved, sessionId) {
+    // Elk verzoek noemt een instantie: de voorvertoning die van dit venster, de
+    // bevestiging die van de voorvertoning. Is intussen (in een ander venster)
+    // een andere geopend, dan weigert de server in plaats van die te beschrijven.
+    const body = { session_id: sessionId || null };
+    if (approved) body.approved = approved;
     const res = await fetch('/api/products/added/write-back', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -15744,10 +15748,18 @@ async function openWriteBackDialog() {
         return;
     }
     _writeBack.busy = true;
+    const shown = state.activeSessionId;
     notify('De bestanden worden nagerekend. Dat duurt even…', 'info', 120000);
     try {
-        const { status, data } = await _writeBackRequest(null);
+        const { status, data } = await _writeBackRequest(null, shown);
+        if (data && data.session_changed) { notify(data.error, 'warning', 10000); return; }
         if (!data || !data.digest) { notify((data && data.error) || 'De voorvertoning is mislukt.', 'error', 10000); return; }
+        if (data.session_id !== shown || state.activeSessionId !== shown) {
+            // Een voorvertoning van een andere instantie dan die op dit scherm:
+            // niet tonen, anders zou de bevestiging die andere beschrijven.
+            notify('Intussen is een andere instantie geopend. Er is niets geschreven; open de voorvertoning opnieuw.', 'warning', 10000);
+            return;
+        }
         _writeBack.preview = data;
         _renderWriteBack(data, status === 409 ? data.error : null);
         document.getElementById('writeBackModal').style.display = 'flex';
@@ -15768,12 +15780,19 @@ function closeWriteBackDialog() {
 async function confirmWriteBack() {
     if (_writeBack.busy || !_writeBack.preview) return;
     const asked = _writeBack.preview;
+    if (asked.session_id !== state.activeSessionId) {
+        // Dit venster toont intussen een andere instantie dan de voorvertoning.
+        document.getElementById('writeBackModal').style.display = 'none';
+        _writeBack.preview = null;
+        notify('Dit venster toont intussen een andere instantie. Er is niets geschreven; open de voorvertoning opnieuw.', 'warning', 10000);
+        return;
+    }
     _writeBack.busy = true;
     const confirm = document.getElementById('writeBackConfirm');
     confirm.disabled = true;
     document.getElementById('writeBackStatus').textContent = 'Bezig met schrijven en herberekenen…';
     try {
-        const { status, data } = await _writeBackRequest(_writeBack.preview.digest);
+        const { status, data } = await _writeBackRequest(asked.digest, asked.session_id);
         // Een serverfout of een onleesbaar antwoord: de server kan het wel
         // hebben doorgevoerd. Zelfde weg als een antwoord dat niet aankomt.
         if (data === null || status >= 500) throw new Error('geen bruikbaar antwoord');
@@ -15797,8 +15816,7 @@ async function confirmWriteBack() {
         }
         document.getElementById('writeBackModal').style.display = 'none';
         _writeBack.preview = null;
-        if (data.active === false || (data.session_id && state.activeSessionId
-                                      && data.session_id !== state.activeSessionId)) {
+        if (data.active === false || data.session_id !== state.activeSessionId) {
             // Intussen is in een ander venster een andere instantie geopend: haar
             // planning hoort niet op dit scherm. Opnieuw ophalen wat er nu open is.
             notify('De producten staan in de bronbestanden van de instantie waar je begon. Intussen is een andere instantie geopend; die wordt nu getoond.', 'info', 12000);
@@ -15827,6 +15845,8 @@ async function confirmWriteBack() {
         } catch (e) { outcome = null; }
         if (outcome && outcome.known && outcome.written) {
             notify('Het is doorgevoerd: de producten staan in de bronbestanden en in de masterdata. De planning wordt opnieuw opgehaald.', 'success', 12000);
+        } else if (outcome && outcome.known && outcome.master_saved) {
+            notify('Niet doorgevoerd: de instantie rekent verder met haar eigen bestanden en de toegevoegde producten. De masterdata kent de producten al; opnieuw schrijven maakt het af.', 'warning', 15000);
         } else if (outcome && outcome.known) {
             notify('Er is niets geschreven. Je kunt het opnieuw proberen.', 'info', 12000);
         } else {
@@ -15840,7 +15860,10 @@ async function confirmWriteBack() {
 
 async function downloadSourceFiles() {
     try {
-        const res = await fetch('/api/products/source-files');
+        // Van de instantie die dit venster toont; een schrijven dat nog loopt,
+        // wacht de server af.
+        const sid = state.activeSessionId;
+        const res = await fetch('/api/products/source-files' + (sid ? `?session_id=${encodeURIComponent(sid)}` : ''));
         if (!res.ok) {
             const data = await res.json().catch(() => ({}));
             notify(data.error || 'Downloaden mislukt.', 'error', 7000);

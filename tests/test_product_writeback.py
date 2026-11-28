@@ -8,6 +8,7 @@ bestanden blijven byte voor byte zoals ze waren.
 
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -278,17 +279,45 @@ def test_a_text_code_in_a_column_of_numbers_keeps_the_other_numbers_whole(tmp_pa
     assert '600001' in candidate.data.stock_levels and 'NIEUW-1' in candidate.data.stock_levels
 
 
-def test_a_component_with_a_unit_decision_is_written_in_the_unit_of_the_file(tmp_path):
+def test_a_component_with_a_unit_decision_is_written_in_tons_with_its_unit(tmp_path):
     """Het bestand heeft geen eenheidskolom en 600003 is als kg beslist (x 0,001).
-    De regel in het bestand staat dus in kg: 250, niet 0,25."""
+    De nieuwe regel krijgt een eenheid: 0,25 TO, in een kolom Component UoM die
+    de kopie erbij krijgt. Een regel met een eenheid rekent de lader niet om; de
+    bestaande regels laten de kolom leeg en lezen zoals ze lazen."""
     uom = {'600003': 0.001}
     products = [_product(flat_volume=8.0, bom_as_parent=[{'component': '600003', 'qty_per': 0.25}],
                          routing=[{'work_center': 'PBA01', 'base_quantity': 1.0,
                                    'standard_time': 1.0}])]
-    reference, candidate, _new, report, _m, _old = _written(
+    reference, candidate, new_files, report, _m, _old = _written(
         tmp_path, products, files=_numeric_files(tmp_path), master=_numeric_master(), uom=uom)
     assert plan_differences(reference, candidate, products) == []
-    assert report['bom'][0]['quantity'] == pytest.approx(250.0) and report['bom'][0]['note']
+    entry = report['bom'][0]
+    assert (entry['unit'], entry['quantity']) == ('TO', 0.25) and 'Component UoM' in entry['note']
+    sheet = ExtractSheet(new_files['bom'], 'EXP_BOM')
+    assert sheet.cell(entry['row'], 'Component UoM') == 'TO'
+    assert [sheet.cell(row, 'Component UoM') for row in (2, 3, 4)] == [None, None, None]
+    sheet.close()
+
+
+def test_a_unit_decision_made_after_writing_leaves_the_written_rows_alone(tmp_path):
+    """Een omrekenfactor die pas na het schrijven voor een component wordt
+    bevestigd (of gewijzigd, of ingetrokken), rekent de geschreven regel niet om:
+    die staat in ton, met haar eenheid erbij. Zonder eenheid werd 0,25 ton per
+    ton stil 0,00025 zodra M2 als kg werd beslist."""
+    products = [_product(flat_volume=100.0, bom_as_parent=[{'component': 'M2', 'qty_per': 0.25}],
+                         routing=[{'work_center': 'PBA01', 'base_quantity': 1.0,
+                                   'standard_time': 1.0}])]
+    reference, candidate, new_files, _report, candidate_master, old_files = _written(tmp_path, products)
+    assert plan_differences(reference, candidate, products) == []
+    later = {'M2': 0.001}                                                # na het schrijven beslist
+
+    def edge(engine):
+        return [item.quantity_per for item in engine.data.bom
+                if (item.parent_material, item.component_material) == ('900000001', 'M2')]
+
+    overlay = _engine(_master(), old_files, products, later)
+    written = _engine(candidate_master, new_files, None, later)
+    assert edge(overlay) == edge(written) == [0.25]
 
 
 def test_a_number_that_is_already_in_a_file_is_refused(tmp_path):
@@ -373,10 +402,15 @@ def test_a_month_the_file_has_no_column_for_is_refused_when_it_has_volume(tmp_pa
     with pytest.raises(WriteBackError) as exc:
         write_files(files, tmp_path / 'nieuw', reference.data, with_volume)
     assert '2026-03' in str(exc.value) and 'geen kolom' in str(exc.value)
-    # Zonder volume in die maand is er niets dat niet past.
+    # Zonder volume in die maand past de regel wel, maar de gemiddelde forecast
+    # (Line 01, tweede hulpkolom) zou veranderen: de overlay telt de maand als 0
+    # mee, het bestand heeft haar niet. Dat is een verschil; er wordt niets
+    # geschreven.
     fits = [_product(volumes={'2026-01': 10.0, '2026-02': 10.0})]
     reference, candidate, _new, _report, _m, _old = _written(tmp_path, fits, files=files, master=master)
-    assert plan_differences(reference, candidate, fits) == []
+    differences = plan_differences(reference, candidate, fits)
+    assert any('01. Demand forecast' in line and 'tweede hulpkolom' in line
+               for line in differences), differences
 
 
 def test_adjustments_of_the_planner_move_with_the_rows_and_bind_to_the_new_file(tmp_path):
@@ -831,3 +865,197 @@ def test_a_product_that_is_also_in_the_master_says_so(tmp_path):
     engine = _engine(master, files, [_product(**FULL)])
     messages = [w['message'] for w in engine.data.load_warnings if w['source'] == 'Producten']
     assert messages and '900000001' in messages[0]
+
+
+def test_a_number_written_as_text_counts_for_the_total_as_the_reader_reads_it(tmp_path):
+    """De lezer leest een getal dat als tekst in een cel staat ('100') als getal.
+    Het totaal klopte dus en telt het product mee; zonder die lezing leek het
+    totaal niet te kloppen en bleef het 100 naast 140 aan materiaalvolume."""
+    files = _numeric_files(tmp_path)
+    wb = openpyxl.load_workbook(files['forecast'])
+    wb['Blad1'].cell(row=2, column=4, value='100')                   # 2026/M01 als tekst
+    wb.save(files['forecast'])
+    products = [_product(volumes={'2026-01': 40.0, '2026-02': 55.5})]
+    reference, candidate, new_files, _report, _m, _old = _written(
+        tmp_path, products, files=files, master=_numeric_master())
+    assert plan_differences(reference, candidate, products) == []
+    ws = openpyxl.load_workbook(new_files['forecast'])['Blad1']
+    assert ws.cell(row=2, column=4).value == '100'                   # de cel zelf blijft tekst
+    assert [ws.cell(row=4, column=c).value for c in (4, 5)] == [140.0, 165.5]
+    table = read_forecast_workbook(new_files['forecast'])
+    assert not [w for w in table.warnings if 'niet de som' in w]
+
+
+def test_line_breaks_and_tabs_in_text_are_kept():
+    from modules.product_writeback import _excel_text
+    assert _excel_text('Calcium\ncarbonaat\r\n\tfijn\x01\x0b\x1f') == 'Calcium\ncarbonaat\r\n\tfijn'
+
+
+# ---------------------------------------------------------------------------
+# Review-ronde 4, tweede reviewer
+# ---------------------------------------------------------------------------
+def test_a_product_already_in_the_master_keeps_what_the_added_product_does_not_know():
+    """Stond het product al in de masterdata, met gegevens die een toegevoegd
+    product niet kent (een machinegroep, een productielijn, een strategische
+    voorraad, een lotgrootte), dan blijven die staan; wat het product wel kent,
+    overschrijft, ook een leeg veld. De voorvertoning noemt elke wijziging."""
+    from modules.product_writeback import master_changes
+    master = master_with_products(_master(), [_product(**FULL, lead_time=3)])
+    record = next(m for m in master['materials'] if m['material_number'] == '900000001')
+    record.update(mill_machine_group='1', production_line='L1', spc_product='SPC')
+    master['safety_stock']['900000001'].update(strategic_stock=50.0, lot_size=25.0, safety_stock=9.0)
+    after = master_with_products(master, [_product(**FULL)])
+    record = next(m for m in after['materials'] if m['material_number'] == '900000001')
+    assert (record['mill_machine_group'], record['production_line'], record['spc_product']) == (
+        '1', 'L1', 'SPC')
+    assert record['name'] == 'Nieuw product'
+    safety = after['safety_stock']['900000001']
+    assert (safety['strategic_stock'], safety['lot_size'], safety['safety_stock']) == (50.0, 25.0, 7.0)
+    assert '900000001' not in after['purchase']['lead_times']           # het product laat ze leeg
+    assert master_changes(master, after, ['900000001']) == [
+        '900000001: veiligheidsvoorraad 9 → 7; levertijd 3 → leeg']
+    assert master_changes(after, after, ['900000001']) == []
+    # Ook wat de lijst eerst niet noemde: of het actief is, en de prijs zoals de
+    # planning haar leest (omzet gedeeld door volume).
+    flipped = json.loads(json.dumps(after))
+    next(m for m in flipped['materials'] if m['material_number'] == '900000001')['is_active'] = False
+    flipped['sales_prices']['900000001']['volume_2025'] = 31.0               # 310 / 31 = 10 per eenheid
+    assert master_changes(flipped, master_with_products(flipped, [_product(**FULL)]), ['900000001']) == [
+        '900000001: actief nee → ja; verkoopprijs per eenheid 10 → 310']
+
+
+def test_what_stays_in_the_master_and_changes_the_plan_refuses_the_write(tmp_path):
+    """Een strategische voorraad die al in de masterdata stond, blijft staan. De
+    instantie rekende er niet mee (het toegevoegde product kent ze niet): de
+    planning zou veranderen, dus wordt er niets geschreven."""
+    products = [_product(**FULL)]
+    master = master_with_products(_master(), products)
+    master['safety_stock']['900000001']['strategic_stock'] = 50.0
+    reference, candidate, _new, _report, after, _old = _written(tmp_path, products, master=master)
+    assert after['safety_stock']['900000001']['strategic_stock'] == 50.0
+    assert plan_differences(reference, candidate, products)
+
+
+def test_labels_that_stay_in_the_master_do_not_block_the_write(tmp_path):
+    products = [_product(**FULL)]
+    master = master_with_products(_master(), products)
+    record = next(m for m in master['materials'] if m['material_number'] == '900000001')
+    record.update(spc_product='SPC-1', product_cluster='Cluster A')
+    reference, candidate, _new, _report, after, _old = _written(tmp_path, products, master=master)
+    assert plan_differences(reference, candidate, products) == []
+    record = next(m for m in after['materials'] if m['material_number'] == '900000001')
+    assert (record['spc_product'], record['product_cluster']) == ('SPC-1', 'Cluster A')
+
+
+def _as_xlsm(path) -> str:
+    """Een kopie als werkboek met macro's: een xlsm met een vbaProject."""
+    target = str(Path(str(path)).with_suffix('.xlsm'))
+    with zipfile.ZipFile(str(path)) as source, zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as out:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == '[Content_Types].xml':
+                text = data.decode('utf-8').replace(
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml',
+                    'application/vnd.ms-excel.sheet.macroEnabled.main+xml').replace(
+                    '<Default Extension="xml"',
+                    '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>'
+                    '<Default Extension="xml"')
+                data = text.encode('utf-8')
+            if item.filename == 'xl/_rels/workbook.xml.rels':
+                data = data.decode('utf-8').replace(
+                    '</Relationships>',
+                    '<Relationship Id="rIdVBA" Type="http://schemas.microsoft.com/office/2006/'
+                    'relationships/vbaProject" Target="vbaProject.bin"/></Relationships>').encode('utf-8')
+            out.writestr(item, data)
+        out.writestr('xl/vbaProject.bin', b'macro-project')
+    return target
+
+
+def test_a_workbook_with_macros_keeps_them_and_stays_a_macro_workbook(tmp_path):
+    """Zonder voorzorg schreef openpyxl een .xlsm als gewoon werkboek onder de
+    naam .xlsm, zonder macro's: zo'n bestand opent Excel niet."""
+    files = write_extract_files(tmp_path)
+    files['forecast'] = _as_xlsm(files['forecast'])
+    products = [_product(flat_volume=25.0)]
+    reference, candidate, new_files, report, _m, _old = _written(tmp_path, products, files=files)
+    assert plan_differences(reference, candidate, products) == [] and report['forecast']
+    assert Path(new_files['forecast']).suffix == '.xlsm'
+    with zipfile.ZipFile(new_files['forecast']) as archive:
+        assert 'macroEnabled' in archive.read('[Content_Types].xml').decode('utf-8')
+        assert archive.read('xl/vbaProject.bin') == b'macro-project'
+
+
+def test_a_production_version_written_as_text_is_written_in_new_rows_too(tmp_path):
+    """PV staat als tekst ('0001') in de bestanden, en pandas leest zo'n kolom als
+    getallen. Een lege PV in een nieuwe regel maakte van elke bestaande '1' een
+    '1.0' en blokkeerde het schrijven; de nieuwe regel krijgt de PV die het
+    bestand het meest heeft."""
+    files = _numeric_files(tmp_path)
+    for key, sheet, column in (('bom', 'EXP_BOM', 11), ('routing', 'EXP_ROUTING', 7)):
+        wb = openpyxl.load_workbook(files[key])
+        ws = wb[sheet]
+        for row in range(2, ws.max_row + 1):
+            ws.cell(row=row, column=column).value = '0001'
+        wb.save(files[key])
+    products = [_product(flat_volume=5.0, bom_as_parent=[{'component': '600002', 'qty_per': 0.5}],
+                         routing=[{'work_center': 'PBA01', 'base_quantity': 1.0,
+                                   'standard_time': 1.0}])]
+    reference, candidate, new_files, report, _m, _old = _written(
+        tmp_path, products, files=files, master=_numeric_master())
+    assert plan_differences(reference, candidate, products) == []
+    bom, routing = ExtractSheet(new_files['bom'], 'EXP_BOM'), ExtractSheet(new_files['routing'], 'EXP_ROUTING')
+    assert bom.cell(report['bom'][0]['row'], 'PV') == '0001'
+    assert routing.cell(report['routing'][0]['row'], 'PV') == '0001'
+    bom.close()
+    routing.close()
+
+
+def test_a_master_material_that_another_added_product_uses_can_be_added(tmp_path):
+    """Het toevoegen toetst tegen de draaiende instantie, waarvan de data de
+    stuklijstregels van de andere toegevoegde producten al bevat. Een nummer dat
+    alleen de masterdata kent en dat een ander toegevoegd product als component
+    gebruikt, staat daarmee niet 'in de bestanden'."""
+    master = _master()
+    master['materials'].append({**master['materials'][1], 'material_number': '900000002',
+                                'name': 'Grondstof X', 'product_name': 'Grondstof X'})
+    files = write_extract_files(tmp_path)
+    p1 = _product('900000001', flat_volume=10.0,
+                  bom_as_parent=[{'component': '900000002', 'qty_per': 0.5}],
+                  routing=[{'work_center': 'PBA01', 'base_quantity': 10.0, 'standard_time': 1.0}])
+    live = _engine(master, files, [p1])
+    p2 = dict(material_number='900000002', name='Grondstof X', product_type='raw', starting_stock=5.0)
+    accepted = validate_added_product(p2, live.data, other_added=[p1], allow_numbers={'900000001'},
+                                      master_only_ok=True, overlay_numbers={'900000001'})
+    assert accepted['material_number'] == '900000002'
+    # Een nummer dat wel in een bestand staat, blijft geweigerd.
+    in_files = dict(p2, material_number='M2', name=live.data.materials['M2'].name)
+    with pytest.raises(ValueError, match='bestaat al in het bronbestand'):
+        validate_added_product(in_files, live.data, other_added=[p1], allow_numbers={'900000001'},
+                               master_only_ok=True, overlay_numbers={'900000001'})
+
+
+def test_on_freshly_read_data_every_bom_row_is_a_file_row(tmp_path):
+    """Bij een herberekening is elke stuklijstregel een regel uit de bestanden: een
+    toegevoegd product dat in zo'n regel staat, blijft geweigerd, ook als aan de
+    andere kant een ander toegevoegd product staat (600003 staat alleen in de
+    BOM, onder 600001)."""
+    data = _engine(_numeric_master(), _numeric_files(tmp_path)).data
+    parent = dict(material_number='600001', name='Parent', product_type='bulk')
+    additive = dict(material_number='600003', name='Additief', product_type='raw')
+    with pytest.raises(ValueError, match='bestaat al in het bronbestand'):
+        validate_added_product(additive, data, other_added=[parent], master_only_ok=True)
+
+
+def test_a_unit_the_loader_reads_as_none_is_not_copied(tmp_path):
+    """Een eenheidscel met de tekst 'nan' leest de lader als geen eenheid. Die
+    'eenheid' overnemen zou de nieuwe regel weer omrekenbaar maken: ze komt in TO."""
+    files = write_extract_files(tmp_path)
+    wb = openpyxl.load_workbook(files['bom'])
+    ws = wb['EXP_BOM']
+    ws.cell(row=1, column=11, value='Component UoM')
+    ws.cell(row=2, column=11, value='nan')
+    wb.save(files['bom'])
+    products = [_product(**{**FULL, 'bom_as_parent': [{'component': 'M2', 'qty_per': 0.25}]})]
+    reference, candidate, _new, report, _m, _old = _written(tmp_path, products, files=files)
+    assert plan_differences(reference, candidate, products) == []
+    assert (report['bom'][0]['unit'], report['bom'][0]['quantity']) == ('TO', 0.25)

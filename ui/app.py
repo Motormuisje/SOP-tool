@@ -396,6 +396,7 @@ app.register_blueprint(create_products_blueprint(
     get_session_config_overrides=lambda sess: get_session_config_overrides(sess, _global_config),
     build_candidate_engine=lambda sess, files, master, overrides: build_candidate_engine(
         sess, _global_config, files, master, overrides),
+    sessions_lock=_sessions_lock,
 ))
 app.register_blueprint(create_sessions_blueprint(
     sessions,

@@ -9,6 +9,8 @@ kwam hebben nog dezelfde bytes.
 import copy
 import hashlib
 import io
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -56,18 +58,27 @@ def shop(app):  # noqa: F811
         sess = app.sessions.get(session_id) if session_id else None
         return sess, sess.get('engine') if sess else None
 
+    app.sessions_lock = threading.RLock()
+
+    def save_sessions():                                # zoals _save_sessions_to_disk van de app
+        with app.sessions_lock:
+            app.save_calls.append('products')
+
     app.app.register_blueprint(create_products_blueprint(
-        get_active, {}, lambda: None, lambda: app.save_calls.append('products'),
+        get_active, {}, lambda: None, save_sessions,
         lambda sess, params=None: build_clean_engine_for_session(sess, {}, params),
-        lambda sess, engine, clear_machine_overrides=True: None,
+        lambda sess, engine, clear_machine_overrides=True: (
+            app.install_hook or (lambda s, e: None))(sess, engine),
         lambda sess, engine: (app.replay_hook or real_replay)(sess, engine),
         lambda engine: (app.payload_hook or (lambda built: {}))(engine), lambda engine: {},
         upload_dir=lambda: app.upload_path,
         get_session_config_overrides=lambda sess: get_session_config_overrides(sess, {}),
         build_candidate_engine=lambda sess, files, master, overrides: build_candidate_engine(
-            sess, {}, files, master, overrides)))
+            sess, {}, files, master, overrides),
+        sessions_lock=app.sessions_lock))
     app.replay_hook = None
     app.payload_hook = None
+    app.install_hook = None
     assert upload(app, app.extracts).status_code == 200
     calculate(app)
     app.sid = app.get_active_session_id()
@@ -173,7 +184,12 @@ def test_an_edit_on_the_products_row_survives_the_move(shop):
     with shop.app.app_context():
         assert apply_volume_change(shop.sess, shop.sess['engine'], DF, NEW, '2026-02',
                                    70.0).get_json()['success']
-    write_back(shop, write_back(shop).get_json()['digest'])
+    old_files = dict(shop.sess['extract_files'])
+    response = write_back(shop, write_back(shop).get_json()['digest'])
+    assert response.status_code == 200, response.get_json()
+    # Het product komt nu uit de bestanden, niet meer uit de overlay.
+    assert shop.sess['added_products'] == []
+    assert shop.sess['extract_files']['bom'] != old_files['bom']
     demand = {row.material_number: row.values for row in shop.sess['engine'].results[DF]}
     assert demand[NEW]['2026-02'] == 70.0 and demand[NEW]['2026-01'] == 40.0
     assert shop.sess['pending_edits']
@@ -296,32 +312,52 @@ def test_a_rebuild_that_fails_after_the_master_was_saved_leaves_a_working_instan
 def test_a_rebuild_that_fails_late_puts_the_whole_instance_back(shop):
     """Mislukt het opnieuw opbouwen pas na het installeren en het naspelen van de
     bewerkingen, dan staat de instantie daarna precies zoals ervoor: dezelfde
-    engine, dezelfde bestanden, dezelfde bewerkingen en producten."""
+    engine en elke sleutel van de sessie zoals ze was (bestanden, bewerkingen,
+    producten, de basisstand voor Reset, de machinegeschiedenis)."""
     add(shop)
     with shop.app.app_context():
         assert apply_volume_change(shop.sess, shop.sess['engine'], DF, NEW, '2026-02',
                                    70.0).get_json()['success']
+    shop.sess['reset_baseline'] = {'van': 'de engine van nu'}
+    shop.sess['machine_undo'] = [{'machine': 'PBA01', 'oud': 0.8}]
     engine_before = shop.sess['engine']
-    files = dict(shop.sess['extract_files'])
-    pending = copy.deepcopy(shop.sess['pending_edits'])
-    products = products_of(shop)
+    before = {key: copy.deepcopy(value) for key, value in shop.sess.items() if key != 'engine'}
     digest = write_back(shop).get_json()['digest']
-    calls = []
+    calls, saves_before_failure = [], []
+
+    def installs_like_the_real_one(sess, engine):
+        # Wat install_clean_engine_baseline in de sessie verandert.
+        sess['reset_baseline'] = {'van': 'de nieuwe engine'}
+        sess['machine_undo'], sess['machine_redo'] = [], []
+        sess['inventory_overrides'], sess['capacity_overrides'] = {}, {}
+        # Intussen, in een ander venster: een andere naam (die route rekent niet).
+        sess['custom_name'] = 'Hernoemd in een ander venster'
 
     def breaks_after_the_rebuild(engine):
         calls.append(engine)
+        saves_before_failure.append(len(shop.save_calls))
         raise RuntimeError('verbinding weg')
 
+    shop.install_hook = installs_like_the_real_one
     shop.payload_hook = breaks_after_the_rebuild
     response = write_back(shop, digest)
     assert response.status_code == 400 and calls and calls[0] is not engine_before
     assert shop.sess['engine'] is engine_before
-    assert shop.sess['extract_files'] == files
-    assert shop.sess['pending_edits'] == pending
-    assert products_of(shop) == products
+    after = copy.deepcopy({key: value for key, value in shop.sess.items() if key != 'engine'})
+    # De naam van het andere venster blijft; het spoor zegt wat er half gebeurde.
+    assert after.pop('custom_name') == 'Hernoemd in een ander venster'
+    before.pop('custom_name', None)
+    trail = after['metadata'].pop('write_back_not_converted')
+    assert [entry['digest'] for entry in trail] == [digest] and trail[0]['error']
+    assert after == before
     assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
-    assert 'written_products' not in (shop.sess.get('metadata') or {})
+    # Bewaard na het terugzetten.
+    assert len(shop.save_calls) > saves_before_failure[0]
+    outcome = shop.client.get('/api/products/added/write-back/outcome',
+                              query_string={'digest': digest, 'session_id': shop.sid}).get_json()
+    assert (outcome['known'], outcome['written'], outcome['master_saved']) == (True, False, True)
     # De masterdata kent het product al; opnieuw schrijven maakt het af.
+    shop.install_hook = None
     shop.payload_hook = None
     again = write_back(shop, write_back(shop).get_json()['digest'])
     assert again.status_code == 200 and shop.sess['added_products'] == []
@@ -410,25 +446,44 @@ def test_a_rebuild_that_differs_from_the_checked_plan_is_put_back(shop, monkeypa
     assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
 
 
-def test_the_open_instance_is_read_after_waiting_for_the_lock(shop):
+class _SignalsBeforeWaiting:
+    """De vergrendeling van de routes, met een seintje zodra een verzoek uit de
+    genoemde thread erop gaat wachten: een toets wacht op dat moment, niet op
+    een vaste tijd."""
+
+    def __init__(self, lock, thread_name):
+        self.lock, self.thread_name = lock, thread_name
+        self.waiting = threading.Event()
+
+    def __enter__(self):
+        if threading.current_thread().name == self.thread_name:
+            self.waiting.set()
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
+def test_the_open_instance_is_read_after_waiting_for_the_lock(shop, monkeypatch):
     """Een bevestiging die op de vergrendeling wacht terwijl een ander venster een
     andere instantie opent, schrijft niets."""
-    import threading
-    import time
+    import ui.routes.products as product_routes
     from ui.locks import engine_rebuild_lock
     add(shop)
     preview = write_back(shop).get_json()
     other = {'id': 'andere', 'engine': shop.sess['engine'], 'added_products': [],
              'parameters': dict(shop.sess['parameters'])}
     files, version = dict(shop.sess['extract_files']), master_version()
+    signal = _SignalsBeforeWaiting(engine_rebuild_lock, 'bevestiging')
+    monkeypatch.setattr(product_routes, 'engine_rebuild_lock', signal)
     result = {}
     engine_rebuild_lock.acquire()
     try:
-        worker = threading.Thread(target=lambda: result.setdefault('response', shop.client.post(
-            '/api/products/added/write-back',
-            json={'approved': preview['digest'], 'session_id': shop.sid})))
+        worker = threading.Thread(name='bevestiging', target=lambda: result.setdefault(
+            'response', shop.client.post('/api/products/added/write-back', json={
+                'approved': preview['digest'], 'session_id': shop.sid})))
         worker.start()
-        time.sleep(0.5)                                     # het verzoek wacht nu op de vergrendeling
+        assert signal.waiting.wait(60)              # het verzoek gaat nu op de vergrendeling wachten
         shop.sessions['andere'] = other
         shop.set_active_session_id('andere')
     finally:
@@ -444,11 +499,11 @@ def test_a_lost_answer_can_be_asked_after(shop):
     preview = write_back(shop).get_json()
     before = shop.client.get('/api/products/added/write-back/outcome',
                              query_string={'digest': preview['digest'], 'session_id': shop.sid}).get_json()
-    assert before == {'known': True, 'written': False, 'session_id': shop.sid}
+    assert before == {'known': True, 'written': False, 'master_saved': False, 'session_id': shop.sid}
     assert write_back(shop, preview['digest']).status_code == 200
     after = shop.client.get('/api/products/added/write-back/outcome',
                             query_string={'digest': preview['digest'], 'session_id': shop.sid}).get_json()
-    assert after['known'] is True and after['written'] is True
+    assert after['known'] is True and after['written'] is True and after['master_saved'] is True
     other = shop.client.get('/api/products/added/write-back/outcome',
                             query_string={'digest': preview['digest'], 'session_id': 'een-andere'}).get_json()
     assert other['known'] is False
@@ -516,3 +571,255 @@ def test_what_the_planner_saw_is_not_shown_again(shop):
     assert [p['material_number'] for p in record['products']] == [NEW]
     assert record['folder'] == Path(shop.sess['extract_files']['bom']).parent.name
     assert write_back(shop).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Welk venster, welke instantie (review-ronde 4)
+# ---------------------------------------------------------------------------
+def test_a_preview_for_another_instance_than_the_open_one_is_refused(shop):
+    """Ook de voorvertoning noemt de instantie die het venster toont. Heeft een
+    ander venster intussen een andere geopend, dan komt er geen voorvertoning:
+    de bevestiging zou anders die andere instantie beschrijven."""
+    add(shop)
+    refused = shop.client.post('/api/products/added/write-back', json={'session_id': 'een-andere'})
+    body = refused.get_json()
+    assert refused.status_code == 409 and body['session_changed'] is True
+    assert 'digest' not in body
+    shown = shop.client.post('/api/products/added/write-back', json={'session_id': shop.sid})
+    assert shown.status_code == 200 and shown.get_json()['session_id'] == shop.sid
+
+
+def test_the_download_names_the_instance_and_waits_for_a_running_write_back(shop, monkeypatch):
+    """De download is van de instantie die het venster toont en wacht op een
+    schrijven dat nog loopt. Mislukt dat, dan krijgt ze de bestanden van de
+    teruggezette instantie, niet de set die net is weggegooid."""
+    import ui.routes.products as product_routes
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    wrong = shop.client.get('/api/products/source-files', query_string={'session_id': 'een-andere'})
+    assert wrong.status_code == 409 and wrong.get_json()['session_changed'] is True
+    old = {key: _sha(shop.sess['extract_files'][key]) for key in product_writeback.FILE_KEYS}
+    names = {key: Path(shop.sess['extract_files'][key]).name for key in product_writeback.FILE_KEYS}
+    digest = write_back(shop).get_json()['digest']
+    signal = _SignalsBeforeWaiting(engine_rebuild_lock, 'download')
+    monkeypatch.setattr(product_routes, 'engine_rebuild_lock', signal)
+    result = {}
+    downloader = threading.Thread(name='download', target=lambda: result.setdefault(
+        'response', shop.client.get('/api/products/source-files',
+                                    query_string={'session_id': shop.sid})))
+
+    def downloads_during_the_rebuild_then_fails(engine):
+        downloader.start()
+        # De download wacht nu op de vergrendeling (of is, zonder, al klaar).
+        while not signal.waiting.is_set() and downloader.is_alive():
+            time.sleep(0.01)
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = downloads_during_the_rebuild_then_fails
+    assert write_back(shop, digest).status_code == 400
+    downloader.join(120)
+    response = result['response']
+    assert response.status_code == 200
+    archive = zipfile.ZipFile(io.BytesIO(response.data))
+    assert {key: hashlib.sha256(archive.read(names[key])).hexdigest()
+            for key in product_writeback.FILE_KEYS} == old
+
+
+def _underway(product_routes, digest, step):
+    with product_routes._CONFIRMATIONS_CHANGED:
+        count = product_routes._CONFIRMATIONS.get(digest, 0) + step
+        if count:
+            product_routes._CONFIRMATIONS[digest] = count
+        else:
+            product_routes._CONFIRMATIONS.pop(digest, None)
+        product_routes._CONFIRMATIONS_CHANGED.notify_all()
+
+
+def test_the_question_after_a_lost_answer_waits_for_a_confirmation_underway(shop):
+    """Een bevestiging die binnen is maar nog wacht: de navraag wacht op haar
+    uitkomst. Wie het eerst door de vergrendeling mag, ligt niet vast; zonder
+    dit kon de navraag 'niets geschreven' zeggen vlak voordat het gebeurde."""
+    import ui.routes.products as product_routes
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    _underway(product_routes, digest, +1)        # zoals de route zodra de bevestiging binnen is
+    result = {}
+    asker = threading.Thread(target=lambda: result.setdefault('answer', shop.client.get(
+        '/api/products/added/write-back/outcome',
+        query_string={'digest': digest, 'session_id': shop.sid}).get_json()))
+    try:
+        asker.start()
+        asker.join(0.5)
+        assert asker.is_alive()                              # de navraag wacht
+        assert write_back(shop, digest).status_code == 200   # de bevestiging zelf
+        assert asker.is_alive()                              # nog altijd: één is nog onderweg
+    finally:
+        _underway(product_routes, digest, -1)
+    asker.join(60)
+    assert result['answer'] == {'known': True, 'written': True, 'master_saved': True,
+                                'session_id': shop.sid}
+
+
+def test_a_confirmation_is_underway_while_it_waits_for_the_lock(shop):
+    import ui.routes.products as product_routes
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    result = {}
+    engine_rebuild_lock.acquire()
+    try:
+        worker = threading.Thread(target=lambda: result.setdefault('response', shop.client.post(
+            '/api/products/added/write-back', json={'approved': digest, 'session_id': shop.sid})))
+        worker.start()
+        deadline = time.time() + 60
+        while digest not in product_routes._CONFIRMATIONS and time.time() < deadline:
+            time.sleep(0.01)
+        assert digest in product_routes._CONFIRMATIONS
+    finally:
+        engine_rebuild_lock.release()
+    worker.join(120)
+    assert result['response'].status_code == 200
+    assert digest not in product_routes._CONFIRMATIONS
+
+
+def test_the_preview_says_what_changes_for_a_product_already_in_the_master(shop):
+    """Staat het product al in de masterdata (hier met een andere
+    veiligheidsvoorraad, vanuit een andere instantie), dan noemt de voorvertoning
+    per veld wat er daar verandert: dat geldt ook voor andere instanties."""
+    from modules.product_overlay import validate_added_product
+    from ui.routes.master_data import _save_with_version_check
+    add(shop)
+    record = master_store.get_current_master_record()
+    elsewhere = validate_added_product({**PRODUCT, 'safety_stock': 99.0})
+    candidate = product_writeback.master_with_products(record['master'], [elsewhere])
+    assert _save_with_version_check(record, candidate, edited=True) is not None
+    add(shop)                                    # opnieuw doorrekenen met de masterdata van nu
+    response = write_back(shop)
+    body = response.get_json()
+    assert response.status_code == 200, body
+    assert body['in_master'] == [NEW]
+    assert body['master_changes'] == [f'{NEW}: veiligheidsvoorraad 99 → 7']
+
+
+# ---------------------------------------------------------------------------
+# Vervolgronde: bewaren, navraag
+# ---------------------------------------------------------------------------
+def test_no_other_request_saves_the_halfway_state(shop):
+    """Een ander verzoek dat de sessies bewaart terwijl het doorvoeren loopt (een
+    naam, een opmerking), wacht tot de instantie omgezet of teruggezet is. Zo
+    komt de tussenstand (de nieuwe map, die bij een mislukking weggaat, zonder de
+    producten) nooit op schijf."""
+    add(shop)
+    files, products = dict(shop.sess['extract_files']), products_of(shop)
+    digest = write_back(shop).get_json()['digest']
+    seen, about_to_save = {}, threading.Event()
+
+    def autosave():                                     # zoals _save_sessions_to_disk van de app
+        about_to_save.set()
+        with shop.sessions_lock:
+            seen['files'] = dict(shop.sess['extract_files'])
+            seen['products'] = products_of(shop)
+
+    saver = threading.Thread(target=autosave)
+
+    def saves_elsewhere_then_fails(engine):
+        saver.start()
+        assert about_to_save.wait(10)
+        saver.join(0.3)                                 # zonder slot is het bewaren nu gebeurd
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = saves_elsewhere_then_fails
+    assert write_back(shop, digest).status_code == 400
+    saver.join(60)
+    assert seen == {'files': files, 'products': products}
+
+
+def test_the_question_gives_up_without_waiting_for_the_lock(shop, monkeypatch):
+    """Loopt een bevestiging na de wachttijd nog, dan is de uitkomst onbekend; de
+    navraag wacht dan niet ook nog op de vergrendeling die die bevestiging heeft."""
+    import ui.routes.products as product_routes
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    monkeypatch.setattr(product_routes, '_OUTCOME_WAIT_SECONDS', 0.2)
+    _underway(product_routes, digest, +1)
+    result = {}
+    engine_rebuild_lock.acquire()
+    try:
+        asker = threading.Thread(target=lambda: result.setdefault('answer', shop.client.get(
+            '/api/products/added/write-back/outcome',
+            query_string={'digest': digest, 'session_id': shop.sid}).get_json()))
+        asker.start()
+        asker.join(30)
+        assert not asker.is_alive()
+    finally:
+        engine_rebuild_lock.release()
+        _underway(product_routes, digest, -1)
+    assert result['answer']['known'] is False and result['answer']['pending'] is True
+
+
+class _ArrivesWhileTheQuestionWaits:
+    """De vergrendeling, waarbij precies als de navraag haar krijgt een bevestiging
+    binnenkomt (een verzoek dat onderweg vertraagd was) die even later klaar is."""
+
+    def __init__(self, lock, routes, digest):
+        self.lock, self.routes, self.digest = lock, routes, digest
+        self.arrived = False
+        self.done = threading.Event()
+
+    def __enter__(self):
+        entered = self.lock.__enter__()
+        if threading.current_thread().name == 'navraag' and not self.arrived:
+            self.arrived = True
+            _underway(self.routes, self.digest, +1)
+
+            def finishes():
+                time.sleep(0.3)
+                self.done.set()
+                _underway(self.routes, self.digest, -1)
+
+            threading.Thread(target=finishes).start()
+        return entered
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
+def test_a_confirmation_arriving_while_the_question_waits_for_the_lock_is_awaited(shop, monkeypatch):
+    import ui.routes.products as product_routes
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    lock = _ArrivesWhileTheQuestionWaits(engine_rebuild_lock, product_routes, digest)
+    monkeypatch.setattr(product_routes, 'engine_rebuild_lock', lock)
+    result = {}
+
+    def ask():
+        answer = shop.client.get('/api/products/added/write-back/outcome',
+                                 query_string={'digest': digest, 'session_id': shop.sid}).get_json()
+        result['answer'], result['confirmation_was_done'] = answer, lock.done.is_set()
+
+    asker = threading.Thread(name='navraag', target=ask)
+    asker.start()
+    asker.join(60)
+    assert lock.arrived and result['confirmation_was_done']   # pas geantwoord toen ze klaar was
+    assert result['answer']['known'] is True
+
+
+def test_adding_a_master_material_that_another_added_product_uses(shop):
+    """De draaiende instantie heeft de stuklijstregel van het toegevoegde product
+    al in haar data. Het materiaal aan de andere kant, dat alleen de masterdata
+    kent, is daarmee geen nummer 'uit de bestanden': toevoegen mag."""
+    from ui.routes.master_data import _save_with_version_check
+    record = master_store.get_current_master_record()
+    candidate = copy.deepcopy(record['master'])
+    candidate['materials'].append({**candidate['materials'][1], 'material_number': '900000002',
+                                   'name': 'Grondstof X', 'product_name': 'Grondstof X'})
+    assert _save_with_version_check(record, candidate, edited=True) is not None
+    add(shop)                                    # opnieuw doorrekenen met de masterdata van nu
+    add(shop, bom_as_parent=[{'component': '900000002', 'qty_per': 0.25}])
+    response = shop.client.post('/api/products/added', json={
+        'material_number': '900000002', 'name': 'Grondstof X', 'product_type': 'raw',
+        'starting_stock': 5.0})
+    assert response.status_code == 200, response.get_json()
+    assert sorted(p['material_number'] for p in shop.sess['added_products']) == [NEW, '900000002']

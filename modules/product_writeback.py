@@ -49,6 +49,14 @@ FILE_KEYS = ('bom', 'routing', 'stock', 'forecast')
 FORECAST_SHEET_KEY = 'forecast_sheet'
 
 _UNIT_COLUMNS = ('component uom', 'component unit', 'component base unit', 'meins')
+# De eenheidskolom die een BOM-bestand zonder eenheidskolom erbij krijgt (een
+# van de koppen die de lader herkent).
+UNIT_COLUMN = 'Component UoM'
+# De velden van een materiaal die een toegevoegd product zelf kent. Wat het niet
+# kent (productielijn, machinegroepen, vrachtwagen-, FTE- en controlekamervelden,
+# SPC-product, cluster), laat het schrijven in de masterdata staan.
+_MODELED_MATERIAL = ('material_number', 'name', 'product_type', 'product_family',
+                     'product_name', 'default_inventory_value', 'is_active', 'product_type_raw')
 _RECIPE_COLUMNS = ('Bill of Material', 'BOM Usage', 'Alternative BOM', 'PV')
 
 # Twee uitkomsten die minder dan dit verschillen, zijn dezelfde: het verschil
@@ -72,8 +80,9 @@ def _close(a, b, strict: bool = False) -> bool:
 
 
 def _excel_text(text: str) -> str:
-    """Tekst zonder de stuurtekens die een xlsx-bestand niet kan bevatten."""
-    return ''.join(ch for ch in str(text) if ch in '\t' or ord(ch) >= 32)
+    """Tekst zonder de stuurtekens die een xlsx-bestand niet kan bevatten. Tab en
+    regeleinde kan het wel bevatten; die blijven."""
+    return ''.join(ch for ch in str(text) if ch in '\t\n\r' or ord(ch) >= 32)
 
 
 def _already_there(file_label: str, number: str, rows: List[int]) -> WriteBackError:
@@ -110,8 +119,9 @@ def _new_recipe(sheet: ExtractSheet, bill_number: int) -> Dict[str, object]:
     for column in ('BOM Usage', 'Alternative BOM'):
         if sheet.has(column):
             recipe[column] = 1 if sheet.is_numeric(column) else '1'
-    if sheet.has('PV') and sheet.is_numeric('PV') and sheet.is_complete('PV'):
-        # Een lege cel zou van de hele kolom kommagetallen maken.
+    if sheet.has('PV') and sheet.is_complete('PV'):
+        # Een lege cel zou van de hele kolom kommagetallen maken: pandas leest
+        # ook een kolom met cijferteksten ('0001') als getallen.
         recipe['PV'] = sheet.most_common('PV')
     return recipe
 
@@ -125,6 +135,15 @@ def _write_bom(source, target, data, products: List[dict], site: str,
     try:
         sheet.require(['Material', 'Component', 'Bill of Material', 'BILLOFMATERIALITEMQUANTITY'])
         unit_column = sheet.column_like(_UNIT_COLUMNS)
+        added_unit_column = unit_column is None
+        if added_unit_column:
+            # Elke nieuwe regel krijgt een eenheid. Zonder eenheid zou een
+            # omrekenfactor die later voor een component wordt bevestigd (of
+            # gewijzigd, of ingetrokken) ook deze regel omrekenen, terwijl ze in
+            # ton geschreven is; een regel met een eenheid rekent de lader niet
+            # om (uom_guard.apply_uom_overrides). De bestaande regels laten de
+            # nieuwe kolom leeg en lezen zoals ze lazen.
+            unit_column = sheet.add_column(UNIT_COLUMN)
         names = {p['material_number']: p['name'] for p in products}
 
         def name_of(number: str) -> str:
@@ -166,26 +185,21 @@ def _write_bom(source, target, data, products: List[dict], site: str,
             edges = ([(number, row['component'], row['qty_per']) for row in p['bom_as_parent']]
                      + [(row['parent'], number, row['qty_per']) for row in p['bom_as_child']])
             for parent, component, qty_per in edges:
-                quantity, note, unit = float(qty_per), '', None
-                if unit_column is None:
-                    factor = float(uom_factors.get(component) or 0.0)
-                    if factor and factor != 1:
-                        # Dit bestand heeft geen eenheidskolom en voor deze
-                        # component geldt een omrekenfactor: de regel staat
-                        # dus in de eenheid van het bestand.
-                        quantity = float(qty_per) / factor
-                        note = (f'geschreven als {quantity:g} omdat voor component {component} '
-                                f'de omrekenfactor {factor:g} geldt')
-                else:
-                    # De eenheid waarin het bestand deze component al voert;
-                    # een component die er nog niet in staat, in ton. Een
-                    # stuk (PC, ST) blijft zo een stuk.
-                    found = sheet.most_common_where(unit_column, 'Component', component)
-                    unit = str(found).strip() if found is not None else 'TO'
-                    factor = MASS_UNIT_FACTORS.get(unit.upper(), 1.0)
-                    if factor != 1:
-                        quantity = float(qty_per) / factor
-                        note = f'in {unit}, zoals het bestand {component} al voert'
+                quantity, note = float(qty_per), ''
+                # De eenheid waarin het bestand deze component al voert; een
+                # component die er nog niet in staat (of een nieuwe kolom), in
+                # ton. Een stuk (PC, ST) blijft zo een stuk.
+                found = sheet.most_common_where(unit_column, 'Component', component)
+                unit = str(found).strip() if found is not None else ''
+                if not unit or unit.upper() == 'NAN':
+                    # Wat de lader als 'geen eenheid' leest, telt niet als eenheid.
+                    unit = 'TO'
+                factor = MASS_UNIT_FACTORS.get(unit.upper(), 1.0)
+                if factor != 1:
+                    quantity = float(qty_per) / factor
+                    note = f'in {unit}, zoals het bestand {component} al voert'
+                elif added_unit_column and not report:
+                    note = f'in ton; het bestand krijgt daarvoor een kolom {UNIT_COLUMN}'
                 row = {
                     'Plant': site,
                     'Material': sheet.code_cell('Material', parent),
@@ -195,9 +209,8 @@ def _write_bom(source, target, data, products: List[dict], site: str,
                     'BILLOFMATERIALITEMQUANTITY': quantity,
                     'BOM Header Quantity in Base UoM': 1,
                     **recipe_of(parent),
+                    unit_column: unit,
                 }
-                if unit_column is not None:
-                    row[unit_column] = unit
                 excel_row = sheet.append({c: v for c, v in row.items() if sheet.has(c)})
                 report.append({'row': excel_row, 'parent': parent, 'component': component,
                                'quantity': quantity, 'unit': unit, 'new_recipe': parent not in kept,
@@ -220,8 +233,9 @@ def _write_routing(source, target, products: List[dict], site: str) -> List[dict
     sheet = ExtractSheet(source, ROUTING_SHEET)
     try:
         sheet.require(['Material', 'Work Center', 'Base Quantity', 'Standard Value 01'])
+        # Zoals bij de BOM: een lege PV zou elke bestaande anders laten lezen.
         version = (sheet.most_common('PV')
-                   if sheet.has('PV') and sheet.is_numeric('PV') and sheet.is_complete('PV') else None)
+                   if sheet.has('PV') and sheet.is_complete('PV') else None)
         report = []
         for p in products:
             number = p['material_number']
@@ -537,12 +551,22 @@ def master_with_products(master: dict, products: List[dict]) -> dict:
         record = asdict(material)
         record['product_type'] = material.product_type.value
         if number in position:
-            materials[position[number]] = record
+            # Stond er al: alleen wat het toegevoegde product zelf kent,
+            # overschrijft. De rest (productielijn, machinegroepen, ...) blijft;
+            # raakt dat de planning van deze instantie, dan ziet de toets het.
+            merged = dict(materials[position[number]])
+            merged.update({key: record[key] for key in _MODELED_MATERIAL})
+            materials[position[number]] = merged
         else:
             position[number] = len(materials)
             materials.append(record)
-        safety[number] = asdict(SafetyStockConfig(
-            material_number=number, safety_stock=p['safety_stock'], lot_size=0.0))
+        if safety.get(number):
+            # Idem: strategische voorraad, lotgrootte, ... blijven staan.
+            safety[number] = {**safety[number], 'material_number': number,
+                              'safety_stock': p['safety_stock']}
+        else:
+            safety[number] = asdict(SafetyStockConfig(
+                material_number=number, safety_stock=p['safety_stock'], lot_size=0.0))
         # Wat het product leeg laat, staat daarna ook niet in de masterdata: een
         # waarde die er van eerder stond, zou anders meetellen (zie
         # apply_product_overlay, een product dat ook in de masterdata staat).
@@ -583,6 +607,59 @@ def master_with_products(master: dict, products: List[dict]) -> dict:
     return candidate
 
 
+def _master_view(master: dict, number: str) -> Dict[str, object]:
+    """De velden van een product in de masterdata die een toegevoegd product zelf
+    kent, met hun naam op het scherm."""
+    material = next((m for m in master.get('materials') or []
+                     if str(m.get('material_number')) == number), None) or {}
+    purchase = master.get('purchase') or {}
+    price = (master.get('sales_prices') or {}).get(number) or {}
+    revenue, volume = price.get('ex_works_revenue'), price.get('volume_2025')
+    return {
+        'naam': material.get('name'),
+        'productnaam': material.get('product_name') or None,
+        'soort': material.get('product_type'),
+        'soort (tekst)': material.get('product_type_raw') or None,
+        'familie': material.get('product_family') or None,
+        'voorraadwaarde': material.get('default_inventory_value') or None,
+        'actief': material.get('is_active') if material else None,
+        'veiligheidsvoorraad': ((master.get('safety_stock') or {}).get(number) or {}).get('safety_stock'),
+        'levertijd': (purchase.get('lead_times') or {}).get(number),
+        'bestelhoeveelheid': (purchase.get('moq') or {}).get(number),
+        'op de inkooplijst': (number in set(purchase.get('sheet_materials') or [])) if material else None,
+        'verdeling inkoop/productie':
+            ((master.get('config') or {}).get('purchased_and_produced') or {}).get(number),
+        # Zoals de planning de prijs leest: omzet gedeeld door volume.
+        'verkoopprijs per eenheid': (revenue / volume if revenue is not None and volume
+                                     else revenue),
+        'grondstofkost': ((master.get('material_costs') or {}).get(number) or {}).get('cost_per_unit'),
+    }
+
+
+def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> List[str]:
+    """Wat er in de masterdata verandert voor producten die er al stonden: het
+    toegevoegde product overschrijft wat het zelf kent, ook een leeg veld. Wat
+    het niet kent (machinegroepen, strategische voorraad, ...), blijft staan en
+    staat hier dus niet bij."""
+    def shown(value) -> str:
+        if value is None or value == '':
+            return 'leeg'
+        if isinstance(value, bool):
+            return 'ja' if value else 'nee'
+        if isinstance(value, float):
+            return f'{value:g}'
+        return str(value)
+
+    lines = []
+    for number in numbers:
+        before, after = _master_view(master, number), _master_view(candidate, number)
+        changed = [f'{label} {shown(before[label])} → {shown(after[label])}'
+                   for label in before if before[label] != after[label]]
+        if changed:
+            lines.append(f"{number}: {'; '.join(changed)}")
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # De toets: hetzelfde plan
 # ---------------------------------------------------------------------------
@@ -611,6 +688,14 @@ def _row_difference(before, after) -> Optional[str]:
         same = str(aux_a) == str(aux_b)
     if not same:
         return f'hulpkolom: {aux_a} tegen {aux_b}'
+    # De tweede hulpkolom staat ook in het plan (Line 01: de gemiddelde forecast).
+    aux2_a, aux2_b = getattr(before, 'aux_2_column', None), getattr(after, 'aux_2_column', None)
+    try:
+        same = _close(aux2_a, aux2_b)
+    except (TypeError, ValueError):
+        same = str(aux2_a) == str(aux2_b)
+    if not same:
+        return f'tweede hulpkolom: {aux2_a} tegen {aux2_b}'
     return None
 
 
@@ -687,6 +772,11 @@ def input_differences(reference, candidate, products: Iterable[dict]) -> List[st
                         ('stock', 'stockbestand')):
         rows_a = ((getattr(a, 'extract_reading', None) or {}).get(name) or {}).get('rows', [])
         rows_b = ((getattr(b, 'extract_reading', None) or {}).get(name) or {}).get('rows', [])
+        # Welke kolom de eenheid heeft, is geen lezing van een regel: een
+        # bestand dat een eenheidskolom kreeg, laat haar bij de bestaande regels
+        # leeg (eenheid en factor worden wel vergeleken).
+        rows_a = [{k: v for k, v in row.items() if k != 'unit_column'} for row in rows_a]
+        rows_b = [{k: v for k, v in row.items() if k != 'unit_column'} for row in rows_b]
         if rows_b[:len(rows_a)] != rows_a:
             found.append(f'de bestaande regels van het {label} worden anders gelezen')
     return found
@@ -722,7 +812,14 @@ def plan_differences(reference, candidate, products: Iterable[dict] = (),
                         break
     for p in products:
         number = p['material_number']
-        if reference.data.materials.get(number) != candidate.data.materials.get(number):
+        # De velden die het product zelf kent. Wat de masterdata er al bij had
+        # (een product dat er al stond), blijft daar; raakt het de planning, dan
+        # zien de lijnen hierboven het.
+        material_a = reference.data.materials.get(number)
+        material_b = candidate.data.materials.get(number)
+        if (material_a is None or material_b is None
+                or any(getattr(material_a, key) != getattr(material_b, key)
+                       for key in _MODELED_MATERIAL)):
             found.append(f'{number}: het materiaal zelf wijkt af van het toegevoegde product')
     edges = sum(len(p['bom_as_parent']) + len(p['bom_as_child']) for p in products)
     from_files = len(reference.data.bom) - edges
