@@ -500,9 +500,10 @@ def overlay_master_data(loader, master: dict) -> None:
     if vp:
         loader.valuation_params = ValuationParameters(**vp)
 
-    # De samenvatting van het forecastbestand (gepland, inactief, onbekend) werd
-    # gemaakt met de materialen van het werkboek; nu beslist de app-master.
-    refresh = getattr(loader, 'refresh_forecast_summary', None)
+    # De forecast werd gelezen met de materialen van het werkboek; nu beslist de
+    # app-master: een materiaal dat pas hier actief is, krijgt zijn forecast uit
+    # het bestand terug, en de samenvatting en de weigering tellen opnieuw.
+    refresh = getattr(loader, 'refresh_forecast_after_master', None)
     if callable(refresh):
         refresh()
 

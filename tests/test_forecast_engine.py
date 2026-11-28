@@ -296,6 +296,64 @@ def test_the_forecast_summary_follows_the_app_master_that_comes_over_the_workboo
     assert after['text'] != before['text']
 
 
+def _loaded_then_overlaid(tmp_path, workbook_change, app_change):
+    """Een lader met de masterdata van het werkboek, daarna de app-master erover
+    (zoals een werkboekinstantie)."""
+    import contextlib
+    import io
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import overlay_master_data, serialize_master
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    files = write_extract_files(tmp_path)
+    workbook_master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    app_master = json.loads(json.dumps(workbook_master))
+    for material in workbook_master['materials']:
+        workbook_change(material)
+    for material in app_master['materials']:
+        app_change(material)
+    with contextlib.redirect_stdout(io.StringIO()):
+        loader = DataLoader(extract_files=dict(files), master_data=workbook_master)
+        loader.load_all()
+        before = {'forecasts': dict(loader.forecasts), 'blocking': list(loader.forecast_blocking),
+                  'warnings': list(loader.load_warnings)}
+        overlay_master_data(loader, app_master)
+    return loader, before
+
+
+def test_a_material_inactive_in_the_workbook_but_active_in_the_app_gets_its_forecast(tmp_path):
+    """Het omgekeerde geval: de lezer liet M1 weg (inactief in het werkboek);
+    de app-master zet het actief. Dan krijgt M1 zijn forecast uit het bestand
+    terug, en lijn 01 rekent ermee, niet met 0."""
+    def m1_inactive(material):
+        if material['material_number'] == 'M1':
+            material['is_active'] = False
+
+    loader, before = _loaded_then_overlaid(tmp_path, m1_inactive, lambda material: None)
+    assert 'M1' not in before['forecasts'] and 'M1' in loader.forecasts
+    assert loader.forecasts['M1'] == loader.forecast_file_rows['M1']['values']
+    rows = ForecastEngine(loader, 1, 3).calculate()
+    assert any(row.material_number == 'M1' and any(row.values.values()) for row in rows)
+    assert loader.forecast_summary['inactive'] == 0
+
+
+def test_the_refusal_that_depends_on_the_master_follows_the_app_master(tmp_path):
+    """'Geen enkel materiaal bekend en actief met volume' hangt van de masterdata
+    af: komt de app-master erover, dan vervalt de weigering (en haar
+    waarschuwing) als die materialen daar actief zijn, en komt ze erbij als ze
+    daar allemaal inactief zijn."""
+    def inactive(material):
+        material['is_active'] = False
+
+    loader, before = _loaded_then_overlaid(tmp_path, inactive, lambda material: None)
+    assert len(before['blocking']) == 1 and loader.forecast_blocking == []
+    assert not [w for w in loader.load_warnings if 'Geen enkel materiaal' in w['message']]
+    loader, before = _loaded_then_overlaid(tmp_path, lambda material: None, inactive)
+    assert before['blocking'] == [] and len(loader.forecast_blocking) == 1
+    assert [w for w in loader.load_warnings if 'Geen enkel materiaal' in w['message']]
+
+
 def test_an_edit_of_a_parent_gives_an_inactive_component_no_rows_as_a_restart(tmp_path):
     """Een volledige doorrekening geeft een inactieve component geen enkele regel.
     De cascade na een bewerking van de ouder gaf hem wel regels (L02 en voorraad)
