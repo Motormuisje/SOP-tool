@@ -18,6 +18,13 @@ from modules.models import PlanningRow, LineType, ShiftSystem, ProductType, SHIF
 from modules.data_loader import DataLoader
 
 
+def _product_type_text(material) -> str:
+    """The product type as the Material master names it (column C of the
+    planning sheet), or the mapped type when the master leaves it empty."""
+    raw = str(getattr(material, 'product_type_raw', '') or '').strip()
+    return raw if raw and raw.lower() != 'nan' else material.product_type.value
+
+
 class CapacityEngine:
     def __init__(self, data: DataLoader, production_plan: Dict[str, Dict[str, float]],
                  all_line_data: Dict[str, Dict[str, Dict[str, float]]] = None,
@@ -623,7 +630,12 @@ class CapacityEngine:
           - truck col B = tm.name          (e.g. "Bulk Product")
           - truck col C = tm.product_type_raw (e.g. "01. Demand forecast")
           - source rows  = all_line_data[product_type_raw]
-          - filtered by  material.product_type.value == tm.name
+          - filtered by  the material's product type as column C of the
+            planning sheet shows it: the Material master's text
+            (product_type_raw), else the mapped type. Winterswijk has a truck
+            "Container" for four materials whose type text is "Container" and
+            whose mapped type is "Other": compared with the mapped type, that
+            truck found nothing and stayed at 0 hours.
         """
         truck_hours: Dict[str, Dict[str, float]] = {}
         for truck_mat_id, tm in self.data.materials.items():
@@ -648,7 +660,7 @@ class CapacityEngine:
                 material = self.data.materials.get(mat_num)
                 if not material:
                     continue
-                if material.product_type.value != product_type_filter:
+                if _product_type_text(material) != product_type_filter:
                     continue
                 for period in self.periods:
                     qty = plan_data.get(period, 0.0)
