@@ -488,9 +488,11 @@ class FteEngine:
         coefficient — so a site that has not entered staffing norms yet sees
         exactly the FTE it saw before, instead of a table full of zeros.
 
-        The 1.0 fallback mirrors CapacityEngine._calculate_fte_requirements and
-        _calculate_truck_fte, which use it for groups and trucks. The control
-        room is the one place where VBA does NOT fall back
+        Like CapacityEngine._calculate_fte_requirements and
+        _calculate_truck_fte: the master record's coefficient counts, also 0
+        (the workbook computes Line 12 with it; a group or truck with 0 needs no
+        crew). Only without a master record do groups and trucks fall back to
+        1.0. The control room never falls back
         (_calculate_control_room_fte: "fte_requirements == 0 means this site's
         control room needs no FTE"), so neither do we — otherwise a site that
         needs no control-room crew would see 4,18 FTE and the labour cost that
@@ -501,9 +503,8 @@ class FteEngine:
             source = 'wat-als' if group_id in self._overridden_norms else 'staffing_norms'
             return float(norm.operators_per_hour), source
         material = (getattr(self.data, 'materials', None) or {}).get(group_id)
-        coefficient = float(getattr(material, 'fte_requirements', 0.0) or 0.0)
-        if coefficient > 0:
-            return coefficient, 'line12_coefficient'
+        if material is not None:
+            return float(getattr(material, 'fte_requirements', 0.0) or 0.0), 'line12_coefficient'
         if group_id == CONTROL_ROOM_MATERIAL:
             return 0.0, 'line12_coefficient'
         return 1.0, 'default'

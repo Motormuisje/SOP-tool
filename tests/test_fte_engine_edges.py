@@ -64,16 +64,28 @@ class TestOperatorFallbacks:
         # De groep houdt zijn eigen norm.
         assert _line(result, 'ZZ_MILL', CATEGORY_GROUP).operators_per_hour == 1.0
 
-    def test_a_group_without_any_norm_defaults_to_one_operator(self):
-        """Zonder norm én zonder L12-coëfficiënt is 1,0 de VBA-terugval — maar
-        de herkomst moet 'default' zeggen, niet 'staffing_norms'."""
+    def test_a_group_without_any_norm_or_master_record_defaults_to_one_operator(self):
+        """Zonder norm én zonder masterrecord is 1,0 de VBA-terugval — maar de
+        herkomst moet 'default' zeggen, niet 'staffing_norms'. (Een groepsregel
+        bestaat alleen met een masterrecord; de terugval zelf, rechtstreeks.)"""
+        from modules.fte_engine import FteEngine
+        data, plan = _mill_setup(hours_per_period=100.0)
+        cap = CapacityEngine(data, plan, {})
+        engine = FteEngine(data, cap.calculate())
+        assert engine._group_operators('ZZ_ZONDER_RECORD') == (1.0, 'default')
+
+    def test_a_group_whose_master_says_zero_needs_no_operators_like_line_12(self):
+        """FTE requirements 0 in de Material master: Line 12 rekent met 0
+        (CapacityEngine), dus de werkbank ook, met de L12-coëfficiënt als
+        herkomst. Met 1,0 zou de werkbank FTE en loonkost tonen die Line 12 niet
+        heeft."""
         data, plan = _mill_setup(hours_per_period=100.0)
         data.materials['ZZ_MILL'].fte_requirements = 0.0
         result = _run(data, plan)
 
         group = _line(result, 'ZZ_MILL', CATEGORY_GROUP)
-        assert group.operators_per_hour == 1.0
-        assert group.operators_source == 'default'
+        assert group.operators_per_hour == 0.0
+        assert group.operators_source == 'line12_coefficient'
 
     def test_a_norm_with_the_wrong_scope_is_not_used(self):
         """Een norm met scope 'machine' op een groepscode mag niet als
