@@ -825,7 +825,11 @@ class CapacityEngine:
                     if m:
                         machine_names.append(m.machine_code)
             mat = self.data.materials.get(group_id)
-            fte_coeff = mat.fte_requirements if (mat and mat.fte_requirements > 0) else 1.0
+            # Met een masterrecord geldt zijn waarde, ook 0: de groep heeft dan
+            # geen mensen nodig (het klant-Excel neemt kolom O van de Material
+            # master over). Alleen zonder record de terugval naar 1 FTE. Zelfde
+            # regel als de controlekamer hieronder.
+            fte_coeff = mat.fte_requirements if mat else 1.0
             aux2_str = str(round(fte_hours_per_year, 2)) if fte_hours_per_year != int(fte_hours_per_year) else str(int(fte_hours_per_year))
             fte_data = {p: hours[p] * fte_coeff / fte_monthly_hours if fte_monthly_hours > 0 else 0.0 for p in self.periods}
             self.rows_12.append(PlanningRow(
@@ -856,7 +860,8 @@ class CapacityEngine:
         aux2_str = str(round(fte_hours_per_year, 2)) if fte_hours_per_year != int(fte_hours_per_year) else str(int(fte_hours_per_year))
         for truck_mat_id, hours in truck_hours_cache.items():
             tm = self.data.materials.get(truck_mat_id)
-            fte_coeff = tm.fte_requirements if (tm and tm.fte_requirements > 0) else 1.0
+            # Zoals bij de groepen: met een masterrecord geldt zijn waarde, ook 0.
+            fte_coeff = tm.fte_requirements if tm else 1.0
             fte_data = {p: hours[p] * fte_coeff / fte_monthly_hours if fte_monthly_hours > 0 else 0.0 for p in self.periods}
             self.rows_12.append(PlanningRow(
                 material_number=truck_mat_id, material_name=tm.name if tm else '',

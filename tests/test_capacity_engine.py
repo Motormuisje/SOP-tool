@@ -218,6 +218,44 @@ class TestFTERequirements:
         group_fte = [r for r in fte_rows if r.material_number == "ZZ_GROUP01"]
         assert group_fte[0].values["2025-01"] == pytest.approx(0.0)
 
+    def test_a_group_with_fte_requirements_zero_needs_no_fte(self):
+        """Ankerkade ZZ_GROUP03 (PDS01): FTE requirements 0 in de Material master.
+        Het klant-Excel rekent met 0; het programma gaf 1 FTE per groep."""
+        data, plan = _minimal_setup()
+        data.materials["ZZ_GROUP01"] = _mat("ZZ_GROUP01", name="Group Material",
+                                            fte_requirements=0.0)
+        results = CapacityEngine(data, plan).calculate()
+        row = next(r for r in results[LineType.FTE_REQUIREMENTS.value]
+                   if r.material_number == "ZZ_GROUP01")
+        assert all(value == 0.0 for value in row.values.values())
+        assert float(row.aux_column) == 0.0
+
+    def test_a_group_without_master_record_keeps_the_fallback_of_one_fte(self):
+        """Groepen komen uit de Material master; valt het record na het opbouwen
+        weg, dan blijft de terugval naar 1 FTE (het oude resultaat)."""
+        data, plan = _minimal_setup()
+        eng = CapacityEngine(data, plan)
+        del data.materials["ZZ_GROUP01"]
+        results = eng.calculate()
+        row = next(r for r in results[LineType.FTE_REQUIREMENTS.value]
+                   if r.material_number == "ZZ_GROUP01")
+        assert row.values["2025-01"] == pytest.approx(1.0 / (1492 / 12), rel=0.01)
+        assert float(row.aux_column) == 1.0
+
+    def test_trucks_follow_the_same_rule(self):
+        """Een vrachtwagenregel met FTE requirements 0 heeft geen FTE nodig; zonder
+        masterrecord blijft de terugval naar 1."""
+        data, plan = _minimal_setup()
+        data.materials["ZZ_TRUCK"] = _mat("ZZ_TRUCK", name="Trucks", fte_requirements=0.0)
+        eng = CapacityEngine(data, plan)
+        eng._truck_hours_cache = {"ZZ_TRUCK": {p: 10.0 for p in PERIODS},
+                                  "ZZ_TRUCK_ZONDER_RECORD": {p: 10.0 for p in PERIODS}}
+        eng.rows_12 = []
+        eng._calculate_truck_fte()
+        rows = {r.material_number: r for r in eng.rows_12}
+        assert all(value == 0.0 for value in rows["ZZ_TRUCK"].values.values())
+        assert rows["ZZ_TRUCK_ZONDER_RECORD"].values["2025-01"] == pytest.approx(10.0 / (1492 / 12))
+
 
 # ---------------------------------------------------------------------------
 # _calculate_shift_availability (Line 11)

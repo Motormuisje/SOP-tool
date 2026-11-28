@@ -44,6 +44,9 @@ def _make_data():
         name="Group marker",
         product_type=ProductType.OTHER,
         product_family="FAM",
+        # Eén FTE per groep. Met een masterrecord geldt zijn waarde, ook 0
+        # (Ankerkade B-01); de standaard van Material is 0.
+        fte_requirements=1.0,
     )
     machine = Machine(
         machine_id=MACHINE_ID,
