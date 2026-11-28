@@ -47,6 +47,11 @@ _GROUPED_BY = {sep: _re.compile(r'^\d{1,3}(' + _re.escape(sep) + r'\d{3})+$', _r
                for sep in (',', '.')}
 _DIGITS = _re.compile(r'^\d+$', _re.ASCII)
 _PLAIN = _re.compile(r'^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$', _re.ASCII)
+# Wat String.prototype.trim() in JavaScript weghaalt (witruimte en regeleinden,
+# ook U+FEFF), en niet meer: str.strip() zonder argument haalt ook U+0085 en
+# U+001C..U+001F weg, en U+FEFF niet.
+_JS_TRIM = ('\t\n\v\f\r \xa0         '
+            '       　﻿')
 
 
 def parse_locale_number(value):
@@ -61,8 +66,12 @@ def parse_locale_number(value):
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value) if _math.isfinite(value) else None
-    text = str('' if value is None else value).strip()
+        try:
+            number = float(value)
+        except OverflowError:                      # een geheel getal als 10**400
+            return None
+        return number if _math.isfinite(number) else None
+    text = str('' if value is None else value).strip(_JS_TRIM)
     if not text:
         return None
     sign = text[0] if text[0] in '+-' else ''
