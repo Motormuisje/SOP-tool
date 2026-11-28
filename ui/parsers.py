@@ -35,3 +35,58 @@ def valuation_params_from_config(value) -> ValuationParameters:
         days_sales_outstanding=int(float(vp.get('7', 0) or 0)),
         days_payable_outstanding=int(float(vp.get('8', 0) or 0)),
     )
+
+
+# ---------------------------------------------------------------------------
+# Getallen zoals het masterdatavenster ze aanvaardt
+# ---------------------------------------------------------------------------
+import math as _math
+import re as _re
+
+_GROUPED_BY = {sep: _re.compile(r'^\d{1,3}(' + _re.escape(sep) + r'\d{3})+$', _re.ASCII)
+               for sep in (',', '.')}
+_DIGITS = _re.compile(r'^\d+$', _re.ASCII)
+_PLAIN = _re.compile(r'^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$', _re.ASCII)
+
+
+def parse_locale_number(value):
+    """Een getal volgens dezelfde regels als parseLocaleNumber in
+    ui/static/sop_planning.js, of None als het geen getal is.
+
+    Nederlands ("1.234,5") en Engels ("1,234.5"): staan beide tekens erin, dan
+    is het laatste het decimaalteken en het andere het duizendtal. Eén komma is
+    een decimaalteken ("2,5" is 2,5), één punt ook ("2.5"). Herhaald hetzelfde
+    teken is een duizendtal, alleen in echte groepen van drie ("3000,5,6" is
+    geen getal). De hele tekst moet een getal zijn ("12abc" is geen getal)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if _math.isfinite(value) else None
+    text = str('' if value is None else value).strip()
+    if not text:
+        return None
+    sign = text[0] if text[0] in '+-' else ''
+    body = text[1:] if sign else text
+    commas, dots = body.count(','), body.count('.')
+    if commas and dots:
+        decimal = ',' if body.rfind(',') > body.rfind('.') else '.'
+        grouping = '.' if decimal == ',' else ','
+        pieces = body.split(decimal)
+        if len(pieces) != 2 or not _DIGITS.match(pieces[1]) \
+                or not _GROUPED_BY[grouping].match(pieces[0]):
+            return None
+        body = pieces[0].replace(grouping, '') + '.' + pieces[1]
+    elif commas > 1:
+        if not _GROUPED_BY[','].match(body):
+            return None
+        body = body.replace(',', '')
+    elif dots > 1:
+        if not _GROUPED_BY['.'].match(body):
+            return None
+        body = body.replace('.', '')
+    elif commas == 1:
+        body = body.replace(',', '.')
+    if not _PLAIN.match(body):
+        return None
+    number = float(sign + body)
+    return number if _math.isfinite(number) else None

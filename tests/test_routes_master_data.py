@@ -422,3 +422,88 @@ def test_patch_config_warns_about_unknown_unlimited_machine(md_app):
     machines = md_app.client.get('/api/master_data/machines').get_json()['value']
     if machines:  # zonder machines in de store is er niets om tegen te toetsen
         assert any('ZZZ-BESTAAT-NIET' in w for w in body.get('warnings', []))
+
+
+
+# ---------------------------------------------------------------------------
+# Tekst in een getalveld (B-04, beide sites)
+# ---------------------------------------------------------------------------
+def _invalid_number_cases(master):
+    """Per dataset die via PATCH bewerkt kan worden: een waarde met 'abc' in een
+    getalveld, en het veld dat de melding moet noemen."""
+    def with_change(dataset, change):
+        value = json.loads(json.dumps(master[dataset]))
+        change(value)
+        return value
+
+    return [
+        ('safety_stock', with_change('safety_stock', lambda v: v['M1'].update(safety_stock='abc')),
+         'M1 (safety_stock)'),
+        ('materials', with_change('materials', lambda v: v[0].update(fte_requirements='abc')),
+         'M1 (fte_requirements)'),
+        ('machines', with_change('machines', lambda v: v[0].update(oee='abc')), 'PBA01 (oee)'),
+        ('machines', with_change('machines', lambda v: v[0]['availability_by_period'].update(
+            {'2026-01': 'veel'})), 'PBA01 2026-01 (availability_by_period)'),
+        ('purchase', with_change('purchase', lambda v: v['moq'].update(M2='abc')), 'M2 (moq)'),
+        ('purchase', with_change('purchase', lambda v: v['lead_times'].update(M2='twee')),
+         'M2 (lead_times)'),
+        ('sales_prices', with_change('sales_prices', lambda v: v['M1'].update(
+            ex_works_revenue='abc')), 'M1 (ex_works_revenue)'),
+        ('material_costs', {'M2': {'plant_code': 'NLX1', 'product_code': 'M2',
+                                   'product_name': 'Child', 'cost_per_unit': 'abc'}},
+         'M2 (cost_per_unit)'),
+        ('machine_costs', {'PBA01': {'plant_code': 'NLX1', 'cost_center': 'PBA01',
+                                     'variable_cost_per_hour': 'abc'}},
+         'PBA01 (variable_cost_per_hour)'),
+        ('fte', with_change('fte', lambda v: v.update(fte_hours_per_year='abc')),
+         'fte (fte_hours_per_year)'),
+        ('valuation_params', with_change('valuation_params', lambda v: v.update(
+            direct_fte_cost_per_month='abc')), 'valuation_params (direct_fte_cost_per_month)'),
+        ('config', with_change('config', lambda v: v.update(forecast_months='abc')),
+         'config (forecast_months)'),
+    ]
+
+
+def test_patch_refuses_text_in_a_number_field_of_every_dataset(md_app):
+    """Het masterdatavenster weigert 'abc' als getal. Een rechtstreeks PATCH-verzoek
+    werd bewaard (200, versie omhoog); nu 400 met een melding die sleutel en veld
+    noemt, en versie en inhoud blijven gelijk."""
+    master = _seed_store(md_app.store)
+    for dataset, value, where in _invalid_number_cases(master):
+        before = master_store.load_master_store(md_app.store.path)
+        res = md_app.client.patch(f'/api/master_data/{dataset}', json={'value': value})
+        assert res.status_code == 400, (dataset, res.get_json())
+        assert res.get_json()['error'] == f'Wijziging geweigerd: ongeldig getal bij {where}.'
+        after = master_store.load_master_store(md_app.store.path)
+        assert after['version'] == before['version'] and after['master'] == before['master'], dataset
+
+
+def test_patch_accepts_numbers_and_numbers_written_as_the_screen_reads_them(md_app):
+    master = _seed_store(md_app.store)
+    safety = json.loads(json.dumps(master['safety_stock']))
+    safety['M1']['safety_stock'] = 12.5
+    res = md_app.client.patch('/api/master_data/safety_stock', json={'value': safety})
+    assert res.status_code == 200 and res.get_json()['version'] == 2
+    # Een getal als tekst, zoals het venster het aanvaardt, wordt als getal bewaard.
+    safety['M1'].update(safety_stock='1.234,5', lot_size='2,5')
+    res = md_app.client.patch('/api/master_data/safety_stock', json={'value': safety})
+    assert res.status_code == 200
+    stored = master_store.load_master_store(md_app.store.path)['master']['safety_stock']['M1']
+    assert (stored['safety_stock'], stored['lot_size']) == (1234.5, 2.5)
+    # Geen geheel getal waar de dataset er een vraagt.
+    purchase = json.loads(json.dumps(master['purchase']))
+    purchase['lead_times']['M2'] = 1.5
+    res = md_app.client.patch('/api/master_data/purchase', json={'value': purchase})
+    assert res.status_code == 400 and 'M2 (lead_times)' in res.get_json()['error']
+
+
+def test_parse_locale_number_follows_the_screen():
+    """Zelfde regels als parseLocaleNumber in ui/static/sop_planning.js."""
+    from ui.parsers import parse_locale_number
+    for text, number in (('12,5', 12.5), ('2.5', 2.5), ('1.234,5', 1234.5), ('1,234.5', 1234.5),
+                         ('1.234.567', 1234567.0), ('1,234,567', 1234567.0), ('-3', -3.0),
+                         ('+4,25', 4.25), ('1e3', 1000.0), (7, 7.0), (0.5, 0.5)):
+        assert parse_locale_number(text) == number, text
+    for text in ('abc', '12abc', '3000,5,6', '1,2.3,4', '', '  ', None, True, float('nan'),
+                 '1.23.4', '٣'):
+        assert parse_locale_number(text) is None, text
