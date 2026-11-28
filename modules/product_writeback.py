@@ -618,11 +618,13 @@ _PRICE_LABELS = {'ex_works_revenue': 'omzet', 'volume_2025': 'volume', 'plant_co
 _COST_LABELS = {'plant_code': 'site', 'product_code': 'product', 'product_name': 'naam'}
 
 
-def _master_view(master: dict, number: str) -> Dict[str, object]:
+def _master_view(master: dict, number: str) -> Dict[Tuple[str, str], object]:
     """De velden van een product in de masterdata die het schrijven kan raken,
-    met hun naam op het scherm: eerst zoals de planner ze kent, daarna elk
-    bewaard veld van de records die het schrijven vervangt (verkoopprijs,
-    grondstofkost) of aanvult (veiligheidsvoorraad, materiaal)."""
+    per pad (groep, veld) met hun bewaarde waarde: eerst zoals de planner ze
+    kent (groep ''), daarna elk bewaard veld van de records die het schrijven
+    vervangt (verkoopprijs, grondstofkost) of aanvult (veiligheidsvoorraad,
+    materiaal). Het label komt pas bij het tonen; zo verbergt een gelijke naam
+    op het scherm geen verschil."""
     material = next((m for m in master.get('materials') or []
                      if str(m.get('material_number')) == number), None) or {}
     purchase = master.get('purchase') or {}
@@ -630,27 +632,15 @@ def _master_view(master: dict, number: str) -> Dict[str, object]:
     cost = (master.get('material_costs') or {}).get(number) or {}
     safety = (master.get('safety_stock') or {}).get(number) or {}
     revenue, volume = price.get('ex_works_revenue'), price.get('volume_2025')
-    stored: Dict[str, object] = {}
-    for key, value in material.items():
-        if key not in _SHOWN_MATERIAL:
-            stored[f'materiaal: {key}'] = value
-    for key, value in safety.items():
-        if key not in ('material_number', 'safety_stock'):
-            stored[f'veiligheidsvoorraad: {key}'] = value
-    for key, value in price.items():
-        stored[f'verkoopprijs: {_PRICE_LABELS.get(key, key)}'] = value
-    for key, value in cost.items():
-        if key != 'cost_per_unit':
-            stored[f'grondstofkost: {_COST_LABELS.get(key, key)}'] = value
-    return {
+    shown = {
         'naam': material.get('name'),
-        'productnaam': material.get('product_name') or None,
+        'productnaam': material.get('product_name'),
         'soort': material.get('product_type'),
-        'soort (tekst)': material.get('product_type_raw') or None,
-        'familie': material.get('product_family') or None,
-        'voorraadwaarde': material.get('default_inventory_value') or None,
+        'soort (tekst)': material.get('product_type_raw'),
+        'familie': material.get('product_family'),
+        'voorraadwaarde': material.get('default_inventory_value'),
         'actief': material.get('is_active') if material else None,
-        'veiligheidsvoorraad': ((master.get('safety_stock') or {}).get(number) or {}).get('safety_stock'),
+        'veiligheidsvoorraad': safety.get('safety_stock'),
         'levertijd': (purchase.get('lead_times') or {}).get(number),
         'bestelhoeveelheid': (purchase.get('moq') or {}).get(number),
         'op de inkooplijst': (number in set(purchase.get('sheet_materials') or [])) if material else None,
@@ -660,8 +650,28 @@ def _master_view(master: dict, number: str) -> Dict[str, object]:
         'verkoopprijs per eenheid': (revenue / volume if revenue is not None and volume
                                      else revenue),
         'grondstofkost': cost.get('cost_per_unit'),
-        **stored,
     }
+    view: Dict[Tuple[str, str], object] = {('', label): value for label, value in shown.items()}
+    for key, value in material.items():
+        if key not in _SHOWN_MATERIAL:
+            view[('materiaal', key)] = value
+    for key, value in safety.items():
+        if key not in ('material_number', 'safety_stock'):
+            view[('veiligheidsvoorraad', key)] = value
+    for key, value in price.items():
+        view[('verkoopprijs', key)] = value
+    for key, value in cost.items():
+        if key != 'cost_per_unit':
+            view[('grondstofkost', key)] = value
+    return view
+
+
+def _label(path: Tuple[str, str]) -> str:
+    group, key = path
+    if not group:
+        return key
+    names = {'verkoopprijs': _PRICE_LABELS, 'grondstofkost': _COST_LABELS}.get(group, {})
+    return f'{group}: {names.get(key, key)}'
 
 
 def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> List[str]:
@@ -670,7 +680,10 @@ def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> Lis
     het niet kent (machinegroepen, strategische voorraad, ...), blijft staan en
     staat hier dus niet bij. Elk bewaard veld dat verandert, staat erbij, ook
     als de planning hetzelfde leest (een prijs als 1000 voor 10 eenheden die 100
-    voor 1 wordt)."""
+    voor 1 wordt) en ook van leeg naar 0. Alleen lege tekst tegen geen waarde
+    (allebei 'leeg') staat er niet bij. Zien twee verschillende waarden er kort
+    hetzelfde uit (123,4567 en 123,4568; '100' als tekst en 100), dan staan ze er
+    exact."""
     def shown(value) -> str:
         if value is None or value == '':
             return 'leeg'
@@ -683,9 +696,16 @@ def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> Lis
     lines = []
     for number in numbers:
         before, after = _master_view(master, number), _master_view(candidate, number)
-        labels = list(before) + [label for label in after if label not in before]
-        changed = [f'{label} {shown(before.get(label))} → {shown(after.get(label))}'
-                   for label in labels if before.get(label) != after.get(label)]
+        paths = list(before) + [path for path in after if path not in before]
+        changed = []
+        for path in paths:
+            old, new = before.get(path), after.get(path)
+            if old == new or (old in (None, '') and new in (None, '')):
+                continue
+            shown_old, shown_new = shown(old), shown(new)
+            if shown_old == shown_new:
+                shown_old, shown_new = repr(old), repr(new)
+            changed.append(f'{_label(path)} {shown_old} → {shown_new}')
         if changed:
             lines.append(f"{number}: {'; '.join(changed)}")
     return lines

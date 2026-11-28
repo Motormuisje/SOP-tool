@@ -945,6 +945,28 @@ def test_every_stored_field_that_changes_is_named_also_when_the_plan_reads_the_s
         assert part in lines[0], (part, lines[0])
 
 
+def test_no_change_hides_behind_how_it_is_shown(tmp_path):
+    """Leeg naar 0, een extra veld dat op het scherm net zo heet als een ander,
+    en twee getallen die er kort hetzelfde uitzien: elk staat in de lijst. Lege
+    tekst tegen geen waarde (allebei 'leeg') niet."""
+    from modules.product_writeback import master_changes
+    product = _product(**{**FULL, 'raw_material_cost': 4.0, 'default_inventory_value': 0.0})
+    master = master_with_products(_master(), [product])
+    record = next(m for m in master['materials'] if m['material_number'] == '900000001')
+    record['default_inventory_value'] = None                   # leeg → 0
+    record['product_name'] = ''                                # '' tegen None: niet tonen
+    price = master['sales_prices']['900000001']
+    price['site'] = 'B'                                        # heet op het scherm als plant_code
+    master['material_costs']['900000001']['cost_per_unit'] = 4.0000001
+    after = master_with_products(master, [product])
+    next(m for m in after['materials'] if m['material_number'] == '900000001')['product_name'] = None
+    line = master_changes(master, after, ['900000001'])[0]
+    assert 'voorraadwaarde leeg → 0' in line, line
+    assert 'verkoopprijs: site B → leeg' in line, line             # het extra veld verdwijnt
+    assert 'grondstofkost 4.0000001 → 4.0' in line, line           # exact, want kort allebei '4'
+    assert 'productnaam' not in line, line
+
+
 def test_what_stays_in_the_master_and_changes_the_plan_refuses_the_write(tmp_path):
     """Een strategische voorraad die al in de masterdata stond, blijft staan. De
     instantie rekende er niet mee (het toegevoegde product kent ze niet): de

@@ -514,9 +514,13 @@ def create_products_blueprint(
                     # materiaalgroep die een ander verzoek intussen wijzigde, blijft:
                     # het terugzetten wijst die sleutels nooit toe en verwijdert ze
                     # nooit, ook niet even. Een hernoemen dat tijdens het terugzetten
-                    # binnenkomt, gaat zo niet verloren.
-                    for key in [key for key in sess if key not in _KEPT_ON_ROLLBACK]:
-                        del sess[key]
+                    # binnenkomt, gaat zo niet verloren. list(sess) neemt de
+                    # sleutels in één stap (zonder Python-code tussen twee
+                    # sleutels): een ander verzoek dat intussen een eerste naam
+                    # toevoegt, kan het terugzetten zo niet laten afbreken.
+                    for key in list(sess):
+                        if key not in _KEPT_ON_ROLLBACK:
+                            del sess[key]
                     for key, value in snapshot.items():
                         if key not in _KEPT_ON_ROLLBACK:
                             sess[key] = value

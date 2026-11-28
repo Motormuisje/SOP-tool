@@ -855,6 +855,79 @@ def test_putting_the_instance_back_never_assigns_what_another_window_may_change(
     assert [entry['digest'] for entry in trail] == [digest]
 
 
+def test_a_first_name_added_while_the_rollback_collects_keys_does_not_abort_it(shop):
+    """Een ander venster geeft de instantie haar eerste naam precies terwijl het
+    terugzetten de sleutels van de sessie verzamelt. Liep dat verzamelen in
+    Python over de sessie zelf, dan brak het af ('dictionary changed size') en
+    bleef de instantie half omgezet: nieuwe bestanden, lege overlay. Hier voegt
+    een tracer de naam toe tussen twee sleutels van elke Python-lus over een
+    dict in het schrijven, zoals een threadwissel dat kan."""
+    import sys
+    add(shop)
+    shop.sess.pop('custom_name', None)
+    files_before = dict(shop.sess['extract_files'])
+    digest = write_back(shop).get_json()['digest']
+    inserted = []
+
+    def in_the_loop(frame, event, arg):
+        if event == 'line' and not inserted and \
+                type(frame.f_locals.get('.0')).__name__ == 'dict_keyiterator':
+            shop.sess['custom_name'] = 'Eerste naam uit een ander venster'
+            inserted.append(frame.f_code.co_name)
+        return in_the_loop
+
+    def tracer(frame, event, arg):
+        caller = frame.f_back
+        if (event == 'call' and frame.f_code.co_name in ('<listcomp>', '<dictcomp>', '<setcomp>',
+                                                          '<genexpr>')
+                and caller is not None and caller.f_code.co_name == '_write_back'):
+            return in_the_loop
+        return None
+
+    def breaks_after_the_rebuild(engine):
+        sys.settrace(tracer)                    # vanaf hier: het terugzetten
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = breaks_after_the_rebuild
+    try:
+        response = write_back(shop, digest)
+    finally:
+        sys.settrace(None)
+        shop.payload_hook = None
+    assert response.status_code == 400
+    assert shop.sess['extract_files'] == files_before          # teruggezet, niet half omgezet
+    assert shop.sess['added_products'] and shop.sess['added_products'][0]['material_number'] == NEW
+    if inserted:                                               # de naam van het andere venster blijft
+        assert shop.sess['custom_name'] == 'Eerste naam uit een ander venster'
+
+
+def test_putting_back_restores_a_vanished_kept_key_and_drops_a_new_plain_one(shop):
+    """Wat het terugzetten doet met sleutels die tijdens de poging verschenen of
+    verdwenen: een bewaarde sleutel die verdween, komt terug uit de
+    momentopname; een bewaarde sleutel die erbij kwam, blijft; een gewone
+    sleutel die erbij kwam, gaat weg."""
+    add(shop)
+    shop.sess['comments'] = {'een': 'opmerking'}
+    shop.sess.pop('active_material_group', None)
+    digest = write_back(shop).get_json()['digest']
+
+    def changes_keys_then_breaks(engine):
+        shop.sess.pop('comments', None)
+        shop.sess['active_material_group'] = 'groep uit een ander venster'
+        shop.sess['tijdelijk'] = 'van de poging'
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = changes_keys_then_breaks
+    try:
+        response = write_back(shop, digest)
+    finally:
+        shop.payload_hook = None
+    assert response.status_code == 400
+    assert shop.sess['comments'] == {'een': 'opmerking'}
+    assert shop.sess['active_material_group'] == 'groep uit een ander venster'
+    assert 'tijdelijk' not in shop.sess
+
+
 class _ItemsBreakOnce(dict):
     """Een sessie waarvan het doorlopen één keer mislukt zodra ze scherp staat:
     een onverwachte fout ná het bewaren van de masterdata."""
