@@ -54,6 +54,12 @@ _JS_TRIM = ('\t\n\v\f\r \xa0         '
             '       　﻿')
 
 
+def blank_text(value) -> bool:
+    """Tekst die leeg is na trim() zoals in JavaScript (dezelfde tekens als
+    parse_locale_number weghaalt)."""
+    return isinstance(value, str) and not value.strip(_JS_TRIM)
+
+
 def parse_locale_number(value):
     """Een getal volgens dezelfde regels als parseLocaleNumber in
     ui/static/sop_planning.js, of None als het geen getal is.
