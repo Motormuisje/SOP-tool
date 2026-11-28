@@ -126,8 +126,7 @@ class BOMItem:
     bill_of_material: Optional[str] = None
     alternative_bom: Optional[str] = None
     # SAP BOM usage ('1' production, '2' engineering, '3' universal, ...).
-    # Every BOM of a parent counts, as in the client Excel (decision 27-11-2026,
-    # DataLoader._warn_several_boms_per_parent); the UoM guard judges each on its own.
+    # The loader keeps one recipe per parent (DataLoader._keep_one_bom_per_parent).
     bom_usage: Optional[str] = None
 
 

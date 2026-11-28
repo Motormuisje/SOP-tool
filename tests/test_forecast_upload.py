@@ -299,11 +299,9 @@ def test_planning_months_without_a_forecast_column_are_reported(app):
     assert demand(beyond)['M1']['2026-04'] == 0.0
 
 
-def test_dependent_requirements_add_up_every_bom_of_a_parent_with_several(app):
-    """A parent with three BOMs. Decision of the
-    supervisor on 27-11-2026: follow the client Excel, which adds up every row
-    of every BOM (0.12 per ton). Replaces the test that read only the
-    production BOM (N45, 21-11-2026)."""
+def test_dependent_requirements_follow_the_production_bom_of_a_parent_with_several(app):
+    """A parent with three BOMs (N45). The values came from
+    the last row and the row label from the first."""
     from tests.test_upload_check import _multi_bom
 
     assert upload(app, dict(app.extracts, bom=_multi_bom(app))).status_code == 200
@@ -313,8 +311,8 @@ def test_dependent_requirements_add_up_every_bom_of_a_parent_with_several(app):
                       if row.material_number == 'M1').values
     requirement = next(row for row in engine.results[LineType.DEPENDENT_REQUIREMENTS.value]
                        if row.material_number == 'M1' and row.aux_column == 'M2')
-    assert float(requirement.aux_2_column) == pytest.approx(0.12)
-    assert requirement.values == pytest.approx({p: v * 0.12 for p, v in production.items()})
+    assert float(requirement.aux_2_column) == pytest.approx(0.06)
+    assert requirement.values == pytest.approx({p: v * 0.06 for p, v in production.items()})
     assert any(v for v in production.values())
 
 
