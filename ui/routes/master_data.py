@@ -122,13 +122,15 @@ def _number_fields(cls) -> dict:
     """{veld: (geheel getal, mag leeg)} voor de velden van een modelklasse die
     een getal zijn (int, float, of Optional daarvan)."""
     import dataclasses
+    import types
     import typing
+    unions = (typing.Union, getattr(types, 'UnionType', typing.Union))   # Optional[x] en x | None
     hints = typing.get_type_hints(cls)
     out = {}
     for field in dataclasses.fields(cls):
         hint, optional = hints[field.name], False
         args = typing.get_args(hint)
-        if typing.get_origin(hint) is typing.Union and type(None) in args:
+        if typing.get_origin(hint) in unions and type(None) in args:
             rest = [arg for arg in args if arg is not type(None)]
             if len(rest) == 1:
                 hint, optional = rest[0], True
@@ -141,20 +143,30 @@ class _NotANumber(ValueError):
     pass
 
 
-def _number_in(container, field, key, label, integer=False, optional=True):
+def _number_in(container, field, key, label, integer=False, optional=True, keyed=False):
     """Controleer ``container[field]`` en zet een getal-als-tekst om in een getal.
-    Leeg (None) blijft zoals het was; lege tekst in een veld dat leeg mag zijn,
-    wordt None."""
+
+    Een veld dat ontbreekt, blijft ontbreken (een record van materials/add kent
+    niet elk veld). Leeg (None of lege tekst) mag alleen in een veld dat leeg mag
+    zijn (Optional in het model) en wordt dan None; in een verplicht getalveld
+    wordt het geweigerd, anders loopt de volgende berekening vast op None. In een
+    tabel per sleutel (levertijden, actuals, ...) blijft None zoals het was."""
     from ui.parsers import parse_locale_number
-    raw = container.get(field)
-    if raw is None:
+    if field not in container:
         return
-    if isinstance(raw, str) and not raw.strip() and optional:
-        container[field] = None
+    raw = container[field]
+    if raw is None and (optional or keyed):
         return
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if optional:
+            container[field] = None
+            return
+        raise _NotANumber(f'leeg veld bij {key} ({label}); daar hoort een getal.')
     number = parse_locale_number(raw)
-    if number is None or (integer and number != int(number)):
+    if number is None:
         raise _NotANumber(f'ongeldig getal bij {key} ({label}).')
+    if integer and number != int(number):
+        raise _NotANumber(f'geen geheel getal bij {key} ({label}).')
     container[field] = int(number) if integer else number
 
 
@@ -176,49 +188,57 @@ def _checked_numbers(dataset: str, value):
         for field, (integer, optional) in _number_fields(cls).items():
             _number_in(item, field, key, field, integer, optional)
 
+    def table(container, field, where):
+        """Een tabel (dict) of niets; tekst of een lijst op die plek weigeren
+        in plaats van erover te struikelen (een 500 zonder melding)."""
+        inner = container.get(field)
+        if inner is not None and not isinstance(inner, dict):
+            raise _NotANumber(f'ongeldige vorm bij {where} ({field}): hier hoort een tabel.')
+        return inner or {}
+
     def keyed(mapping, label, integer=False, prefix=''):
         for key in list(mapping):
-            _number_in(mapping, key, f'{prefix}{key}', label, integer, optional=False)
+            _number_in(mapping, key, f'{prefix}{key}', label, integer, optional=False, keyed=True)
+
+    def records(items, where):
+        for item in items:
+            if not isinstance(item, dict):
+                raise _NotANumber(f'ongeldige vorm bij {where}: elke regel is een tabel.')
+            yield item
 
     try:
         if dataset == 'materials' and isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict):
-                    record(Material, item, item.get('material_number'))
+            for item in records(value, 'materials'):
+                record(Material, item, item.get('material_number'))
         elif dataset == 'machines' and isinstance(value, list):
-            for item in value:
-                if isinstance(item, dict):
-                    record(Machine, item, item.get('machine_code'))
-                    if isinstance(item.get('availability_by_period'), dict):
-                        keyed(item['availability_by_period'], 'availability_by_period',
-                              prefix=f"{item.get('machine_code')} ")
+            for item in records(value, 'machines'):
+                record(Machine, item, item.get('machine_code'))
+                keyed(table(item, 'availability_by_period', item.get('machine_code')),
+                      'availability_by_period', prefix=f"{item.get('machine_code')} ")
         elif dataset in ('safety_stock', 'sales_prices', 'material_costs', 'machine_costs') \
                 and isinstance(value, dict):
             cls = {'safety_stock': SafetyStockConfig, 'sales_prices': SalesPriceItem,
                    'material_costs': RawMaterialCost, 'machine_costs': MachineCost}[dataset]
-            for key, item in value.items():
-                if isinstance(item, dict):
+            for key in list(value):
+                item = table(value, key, dataset)
+                if key in value and value[key] is not None:
                     record(cls, item, key)
         elif dataset == 'purchase' and isinstance(value, dict):
-            if isinstance(value.get('lead_times'), dict):
-                keyed(value['lead_times'], 'lead_times', integer=True)
-            if isinstance(value.get('moq'), dict):
-                keyed(value['moq'], 'moq')
-            for material, months in (value.get('actuals') or {}).items():
-                if isinstance(months, dict):
-                    keyed(months, 'actuals', prefix=f'{material} ')
+            keyed(table(value, 'lead_times', 'purchase'), 'lead_times', integer=True)
+            keyed(table(value, 'moq', 'purchase'), 'moq')
+            actuals = table(value, 'actuals', 'purchase')
+            for material in list(actuals):
+                keyed(table(actuals, material, 'actuals'), 'actuals', prefix=f'{material} ')
         elif dataset == 'valuation_params' and isinstance(value, dict):
             record(ValuationParameters, value, 'valuation_params')
         elif dataset == 'fte' and isinstance(value, dict):
             _number_in(value, 'fte_hours_per_year', 'fte', 'fte_hours_per_year')
-            if isinstance(value.get('shift_hours'), dict):
-                keyed(value['shift_hours'], 'shift_hours')
+            keyed(table(value, 'shift_hours', 'fte'), 'shift_hours')
         elif dataset == 'config' and isinstance(value, dict):
             _number_in(value, 'forecast_months', 'config', 'forecast_months', integer=True)
             _number_in(value, 'forecast_actuals_months', 'config', 'forecast_actuals_months',
                        integer=True)
-            if isinstance(value.get('purchased_and_produced'), dict):
-                keyed(value['purchased_and_produced'], 'purchased_and_produced')
+            keyed(table(value, 'purchased_and_produced', 'config'), 'purchased_and_produced')
     except _NotANumber as refused:
         return value, str(refused)
     return value, None
@@ -317,10 +337,17 @@ def _apply_product_sections(candidate: dict, number: str, name: str, body: dict)
     hydratie en slaat op via de CAS — één store-mutatie voor het hele
     product."""
     def _num(section, key):
+        # Dezelfde regels als het masterdatavenster en PATCH: '12,5' is 12,5;
+        # 'nan', 'inf' en true zijn geen getal (float() liet ze door, en een
+        # NaN in de store maakt de materialentabel onbewaarbaar).
+        from ui.parsers import parse_locale_number
         raw = section.get(key)
-        if raw in (None, ''):
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
             return None
-        return float(raw)
+        number = parse_locale_number(raw)
+        if number is None:
+            raise ValueError(f'{key} is geen getal')
+        return number
 
     site = str(((candidate.get('config') or {}).get('site')) or '')
     try:
@@ -345,6 +372,8 @@ def _apply_product_sections(candidate: dict, number: str, name: str, body: dict)
             sheet = set(purchase.get('sheet_materials') or [])
             lead = _num(pu, 'lead_time')
             moq = _num(pu, 'moq')
+            if lead is not None and lead != int(lead):
+                raise ValueError('lead_time moet een geheel getal zijn')    # zoals PATCH
             if lead is not None and lead > 0:
                 lead_times[number] = int(lead)
             if moq is not None and moq > 0:
@@ -605,6 +634,11 @@ def create_master_data_blueprint(
                     value = str(body.get(field_name) or '').strip()
                     if value and value != str(existing.get(field_name) or ''):
                         updates[field_name] = value
+                if 'product_type' in updates:
+                    # De vrachtwagens filteren op de tekst van het producttype;
+                    # die volgt het nieuwe type (anders bleef het materiaal bij
+                    # de vrachtwagen van zijn oude type).
+                    updates['product_type_raw'] = updates['product_type']
                 sections_present = any(k in body for k in (
                     'safety_stock', 'purchase', 'sales_price', 'material_cost'))
                 if not updates and not sections_present:
@@ -624,6 +658,8 @@ def create_master_data_blueprint(
                     value = str(body.get(field_name) or '').strip()
                     if value:
                         existing[field_name] = value
+                        if field_name == 'product_type':
+                            existing['product_type_raw'] = value   # de tekst volgt het type
                 action = 'reactivated'
         else:
             new_material = {
@@ -638,10 +674,11 @@ def create_master_data_blueprint(
                 if value:
                     new_material[optional_field] = value
             if body.get('default_inventory_value') not in (None, ''):
-                try:
-                    new_material['default_inventory_value'] = float(body['default_inventory_value'])
-                except (TypeError, ValueError):
+                from ui.parsers import parse_locale_number
+                inventory_value = parse_locale_number(body['default_inventory_value'])
+                if inventory_value is None:
                     return jsonify({'error': 'Ongeldige voorraadwaarde per eenheid.'}), 400
+                new_material['default_inventory_value'] = inventory_value
             materials.append(new_material)
             action = 'added'
         candidate['materials'] = materials

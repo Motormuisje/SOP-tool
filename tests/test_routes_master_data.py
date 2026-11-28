@@ -497,6 +497,124 @@ def test_patch_accepts_numbers_and_numbers_written_as_the_screen_reads_them(md_a
     assert res.status_code == 400 and 'M2 (lead_times)' in res.get_json()['error']
 
 
+def test_patch_refuses_a_malformed_shape_or_a_number_too_large_with_400(md_app):
+    """Tekst of een lijst waar een tabel hoort, of een geheel getal dat geen
+    float kan worden: een duidelijke 400 en niets bewaard, geen 500."""
+    master = _seed_store(md_app.store)
+
+    def changed(dataset, change):
+        value = json.loads(json.dumps(master[dataset]))
+        change(value)
+        return value
+
+    cases = [
+        ('purchase', changed('purchase', lambda v: v.update(actuals='abc')), 'ongeldige vorm'),
+        ('purchase', changed('purchase', lambda v: v.update(actuals={'M1': 'abc'})), 'ongeldige vorm'),
+        ('purchase', changed('purchase', lambda v: v.update(lead_times=['M2', 3])), 'ongeldige vorm'),
+        ('machines', changed('machines', lambda v: v[0].update(availability_by_period='abc')),
+         'ongeldige vorm'),
+        ('machines', changed('machines', lambda v: v.append('PBA02')), 'ongeldige vorm'),
+        ('safety_stock', changed('safety_stock', lambda v: v.update(M1='abc')), 'ongeldige vorm'),
+        ('fte', changed('fte', lambda v: v.update(shift_hours='veel')), 'ongeldige vorm'),
+    ]
+    for dataset, value, words in cases:
+        before = master_store.load_master_store(md_app.store.path)
+        res = md_app.client.patch(f'/api/master_data/{dataset}', json={'value': value})
+        assert res.status_code == 400, (dataset, res.status_code)
+        assert words in res.get_json()['error'], (dataset, res.get_json())
+        assert master_store.load_master_store(md_app.store.path)['version'] == before['version']
+    huge = '{"value": {"lead_times": {}, "moq": {"M2": 1' + '0' * 400 + '}}}'
+    res = md_app.client.patch('/api/master_data/purchase', data=huge, content_type='application/json')
+    assert res.status_code == 400 and 'ongeldig getal bij M2 (moq)' in res.get_json()['error']
+
+
+def test_patch_refuses_empty_in_a_required_number_field_but_allows_a_missing_one(md_app):
+    """null in een verplicht getalveld (geen Optional in het model) werd bewaard;
+    de volgende berekening liep vast op None. Een veld dat ontbreekt (een record
+    van materials/add) blijft mogen; een veld dat leeg mag zijn, wordt None."""
+    master = _seed_store(md_app.store)
+    materials = json.loads(json.dumps(master['materials']))
+    materials[0]['default_inventory_value'] = None
+    res = md_app.client.patch('/api/master_data/materials', json={'value': materials})
+    assert res.status_code == 400
+    assert res.get_json()['error'] == ('Wijziging geweigerd: leeg veld bij M1 '
+                                       '(default_inventory_value); daar hoort een getal.')
+    machines = json.loads(json.dumps(master['machines']))
+    machines[0]['oee'] = None
+    res = md_app.client.patch('/api/master_data/machines', json={'value': machines})
+    assert res.status_code == 400 and 'leeg veld bij PBA01 (oee)' in res.get_json()['error']
+    machines[0]['oee'] = master['machines'][0]['oee']
+    machines[0]['shift_hours_override'] = ''                  # mag leeg: wordt None
+    assert md_app.client.patch('/api/master_data/machines', json={'value': machines}).status_code == 200
+    stored = master_store.load_master_store(md_app.store.path)['master']['machines'][0]
+    assert stored['shift_hours_override'] is None
+    materials = json.loads(json.dumps(master['materials']))
+    materials[0].pop('default_inventory_value')               # ontbreekt: geen weigering
+    assert md_app.client.patch('/api/master_data/materials', json={'value': materials}).status_code == 200
+
+
+def test_patch_says_when_a_whole_number_is_needed(md_app):
+    """'30,5' dagen in een geheel-getalveld: de melding zegt dat het een geheel
+    getal moet zijn, niet alleen 'ongeldig getal'."""
+    master = _seed_store(md_app.store)
+    params = json.loads(json.dumps(master['valuation_params']))
+    params['days_sales_outstanding'] = '30,5'
+    res = md_app.client.patch('/api/master_data/valuation_params', json={'value': params})
+    assert res.status_code == 400
+    assert res.get_json()['error'] == ('Wijziging geweigerd: geen geheel getal bij '
+                                       'valuation_params (days_sales_outstanding).')
+
+
+def test_adding_a_material_reads_numbers_like_the_screen_and_refuses_nan(md_app):
+    """materials/add las getallen met float(): 'nan' en 'inf' kwamen in de store
+    (en maakten de materialentabel daarna onbewaarbaar), '12,5' werd geweigerd en
+    een levertijd 1,5 werd stil 1."""
+    _seed_store(md_app.store)
+    for body in ({'material': 'M9', 'default_inventory_value': 'nan'},
+                 {'material': 'M9', 'default_inventory_value': True},
+                 {'material': 'M9', 'safety_stock': {'safety_stock': 'inf'}},
+                 {'material': 'M9', 'purchase': {'lead_time': '1,5'}}):
+        res = md_app.client.post('/api/master_data/materials/add', json=body)
+        assert res.status_code == 400, body
+    stored = master_store.get_current_master_record()['master']
+    assert 'M9' not in {m['material_number'] for m in stored['materials']}
+    res = md_app.client.post('/api/master_data/materials/add', json={
+        'material': 'M9', 'default_inventory_value': '12,5',
+        'safety_stock': {'safety_stock': '1.234,5'}, 'purchase': {'lead_time': '3'}})
+    assert res.status_code == 200, res.get_json()
+    stored = master_store.get_current_master_record()['master']
+    by_num = {m['material_number']: m for m in stored['materials']}
+    assert by_num['M9']['default_inventory_value'] == 12.5
+    assert stored['safety_stock']['M9']['safety_stock'] == 1234.5
+    assert stored['purchase']['lead_times']['M9'] == 3
+
+
+def test_retyping_a_material_in_the_app_moves_its_type_text_along(md_app):
+    """De vrachtwagens filteren op de tekst van het producttype. Zet de app een
+    ander type (wizard, heractiveren), dan volgt die tekst; anders bleef het
+    materiaal bij de vrachtwagen van zijn oude type."""
+    master = _seed_store(md_app.store)
+    materials = json.loads(json.dumps(master['materials']))
+    materials[0]['product_type_raw'] = 'Container'
+    assert md_app.client.patch('/api/master_data/materials', json={'value': materials}).status_code == 200
+    res = md_app.client.post('/api/master_data/materials/add',
+                             json={'material': 'M1', 'product_type': 'Packaged Product'})
+    assert res.get_json()['action'] == 'updated'
+    stored = {m['material_number']: m for m in master_store.get_current_master_record()['master']['materials']}
+    assert (stored['M1']['product_type'], stored['M1']['product_type_raw']) == (
+        'Packaged Product', 'Packaged Product')
+    # Heractiveren met een type: idem.
+    materials = [dict(m) for m in master_store.get_current_master_record()['master']['materials']]
+    target = next(m for m in materials if m['material_number'] == 'M2')
+    target.update(is_active=False, product_type_raw='Container')
+    md_app.client.patch('/api/master_data/materials', json={'value': materials})
+    res = md_app.client.post('/api/master_data/materials/add',
+                             json={'material': 'M2', 'product_type': 'Bulk Product'})
+    assert res.get_json()['action'] == 'reactivated'
+    stored = {m['material_number']: m for m in master_store.get_current_master_record()['master']['materials']}
+    assert stored['M2']['product_type_raw'] == 'Bulk Product'
+
+
 def test_parse_locale_number_follows_the_screen():
     """Zelfde regels als parseLocaleNumber in ui/static/sop_planning.js."""
     from ui.parsers import parse_locale_number
@@ -507,3 +625,9 @@ def test_parse_locale_number_follows_the_screen():
     for text in ('abc', '12abc', '3000,5,6', '1,2.3,4', '', '  ', None, True, float('nan'),
                  '1.23.4', '٣'):
         assert parse_locale_number(text) is None, text
+    # String.prototype.trim(): U+FEFF en NBSP eromheen weg, U+0085 niet; een
+    # geheel getal dat geen float kan worden, is geen getal (geen OverflowError).
+    assert parse_locale_number('﻿12,5﻿') == 12.5
+    assert parse_locale_number('\xa012\xa0') == 12.0
+    assert parse_locale_number('12,5\x85') is None
+    assert parse_locale_number(10 ** 400) is None
