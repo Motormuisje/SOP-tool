@@ -1249,18 +1249,20 @@ class DataLoader:
 
     def refresh_forecast_after_master(self) -> None:
         """When the app master comes over a workbook (overlay_master_data), the
-        forecast follows it. A material the workbook has inactive was left out
-        by the reader; active in the app, it gets its forecast back from the file
-        (a material that became inactive keeps its forecast: the forecast engine
-        skips it). The summary and the refusal that depends on the master are
-        counted again."""
+        forecast follows it. A material the reader did not see as known and
+        active (inactive: left out; unknown: its last non-empty row kept) gets,
+        once active in the app, what a known material gets: the file's last row,
+        also when that is empty. A material that became inactive keeps its
+        forecast: the forecast engine skips it. The summary and the refusal that
+        depends on the master are counted again."""
         rows = getattr(self, 'forecast_file_rows', None)
         forecasts = getattr(self, 'forecasts', None)
+        active_at_read = getattr(self, '_forecast_active_at_read', set())
         if rows is not None and isinstance(forecasts, dict):
             for code, entry in rows.items():
                 material = self.materials.get(code)
                 values = entry.get('values')
-                if (material is not None and material.is_active and code not in forecasts
+                if (material is not None and material.is_active and code not in active_at_read
                         and values is not None):
                     forecasts[code] = dict(values) if values else {}
         self.refresh_forecast_summary()
@@ -1281,8 +1283,16 @@ class DataLoader:
             last[code] = values
         # Every material the file holds, planned or not: what the upload check
         # shows the planner before a session exists.
-        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''), 'values': values}
+        # Een kopie: wat later met de forecast gebeurt, verandert niet wat het
+        # bestand gaf (refresh_forecast_after_master leest het terug).
+        self.forecast_file_rows = {code: {'name': (names or {}).get(code, ''),
+                                          'values': dict(values) if values is not None else None}
                                    for code, values in last.items()}
+        # Wie de lezer als bekend en actief zag: alleen voor die materialen gold
+        # 'de laatste regel telt, ook leeg'. Een onbekend materiaal hield zijn
+        # laatste niet-lege regel; inactief liet hij weg.
+        self._forecast_active_at_read = {c for c in last
+                                         if c in self.materials and self.materials[c].is_active}
         volume = {c: sum(values.values()) for c, values in last.items()}
         distinct = list(dict.fromkeys(periods))
         self.forecast_periods = distinct

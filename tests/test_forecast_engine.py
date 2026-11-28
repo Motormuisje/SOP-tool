@@ -338,6 +338,79 @@ def test_a_material_inactive_in_the_workbook_but_active_in_the_app_gets_its_fore
     assert loader.forecast_summary['inactive'] == 0
 
 
+def test_a_restored_forecast_plans_exactly_as_when_the_material_was_active_from_the_start(tmp_path):
+    """Niet alleen 'niet nul': per periode dezelfde lijn 01 (en hulpkolommen) als
+    een lader die het materiaal vanaf het begin actief kent."""
+    import contextlib
+    import io
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import serialize_master
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    def m1_inactive(material):
+        if material['material_number'] == 'M1':
+            material['is_active'] = False
+
+    (tmp_path / 'hersteld').mkdir()
+    (tmp_path / 'controle').mkdir()
+    restored, _before = _loaded_then_overlaid(tmp_path / 'hersteld', m1_inactive, lambda material: None)
+    files = write_extract_files(tmp_path / 'controle')
+    master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    with contextlib.redirect_stdout(io.StringIO()):
+        control = DataLoader(extract_files=dict(files), master_data=master)
+        control.load_all()
+
+    def line_01(loader):
+        return {row.material_number: (dict(row.values), row.aux_column, getattr(row, 'aux_2_column', None))
+                for row in ForecastEngine(loader, 1, 3).calculate()}
+
+    assert line_01(restored)['M1'] == line_01(control)['M1']
+
+
+def test_a_material_known_only_to_the_app_gets_the_last_row_also_when_empty(tmp_path):
+    """Staat een materiaal twee keer in het bestand en is de laatste regel leeg:
+    een bekend materiaal krijgt de laatste (leeg), een onbekend houdt zijn
+    laatste niet-lege regel (vastgelegd gedrag van de lezer). Maakt de app-master
+    het onbekende materiaal bekend en actief, dan geldt de regel van een bekend
+    materiaal: de laatste regel, zoals de samenvatting hem telt; niet de eerdere
+    50 als vraag. (De lezer weigert zo'n bestand bij een upload; de geladen
+    stand moet toch kloppen.)"""
+    import openpyxl
+    files_dir = tmp_path / 'bestanden'
+    files_dir.mkdir()
+
+    def add_m9_twice(files):
+        wb = openpyxl.load_workbook(files['forecast'])
+        ws = wb.active
+        ws.append(['M9 - Nieuw', 50, 50, 50, 50, 50])
+        ws.append(['M9 - Nieuw', None, None, None, None, None])
+        wb.save(files['forecast'])
+
+    import contextlib
+    import io
+    import json
+    from modules.data_loader import DataLoader
+    from modules.master_data import overlay_master_data, serialize_master
+    from tests.master_fixtures import fake_master_loader, write_extract_files
+
+    files = write_extract_files(files_dir)
+    add_m9_twice(files)
+    workbook_master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    app_master = json.loads(json.dumps(workbook_master))
+    m9 = dict(next(m for m in app_master['materials'] if m['material_number'] == 'M2'))
+    m9.update(material_number='M9', name='Nieuw')
+    app_master['materials'].append(m9)
+    with contextlib.redirect_stdout(io.StringIO()):
+        loader = DataLoader(extract_files=dict(files), master_data=workbook_master)
+        loader.load_all()
+        assert any(loader.forecasts['M9'].values())             # onbekend: de eerdere regel
+        overlay_master_data(loader, app_master)
+    assert loader.forecasts.get('M9') == {}
+    rows = {row.material_number: row for row in ForecastEngine(loader, 1, 3).calculate()}
+    assert not any((rows['M9'].values if 'M9' in rows else {}).values())
+
+
 def test_the_refusal_that_depends_on_the_master_follows_the_app_master(tmp_path):
     """'Geen enkel materiaal bekend en actief met volume' hangt van de masterdata
     af: komt de app-master erover, dan vervalt de weigering (en haar
