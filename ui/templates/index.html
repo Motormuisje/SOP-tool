@@ -15848,7 +15848,7 @@ async function confirmWriteBack() {
         } else if (outcome && outcome.known && outcome.master_saved) {
             notify('Niet doorgevoerd: de instantie rekent verder met haar eigen bestanden en de toegevoegde producten. De masterdata kent de producten al; opnieuw schrijven maakt het af.', 'warning', 15000);
         } else if (outcome && outcome.known) {
-            notify('Er is niets geschreven. Je kunt het opnieuw proberen.', 'info', 12000);
+            notify('Er is (nog) niets geschreven: de server kent die bevestiging niet. Je kunt het opnieuw proberen; dubbel schrijven kan niet.', 'info', 12000);
         } else {
             notify('De uitkomst is onbekend: intussen is een andere instantie geopend, of de server antwoordt niet. Open de instantie opnieuw en kijk in Config bij Dynamische producten.', 'warning', 15000);
         }

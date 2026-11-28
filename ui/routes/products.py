@@ -459,7 +459,18 @@ def create_products_blueprint(
             if new_record is None:
                 shutil.rmtree(str(folder), ignore_errors=True)
                 return {'error': _VERSION_CONFLICT_ERROR}, 409
-            master_mirror.refresh_mirror()
+            # Vanaf hier kent de masterdata de producten. Meteen vastleggen, vóór
+            # alles wat nog kan mislukken: de navraag na een verloren antwoord zegt
+            # dan 'masterdata bewaard', ook als er hierna iets onverwachts misgaat.
+            sess.setdefault('metadata', {}).setdefault('write_back_master_saved', []).append({
+                'at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                'digest': preview['digest'],
+                'master_version': new_record.get('version'),
+            })
+            try:
+                master_mirror.refresh_mirror()
+            except Exception as exc:                 # de kopie in Excel is een gemak
+                print(f'[write-back] masterkopie niet bijgewerkt: {exc}')
 
             # Tot de instantie omgezet of teruggezet is, bewaart geen ander
             # verzoek de sessies. Dat bewaart ze allemaal, en zou zo de
@@ -469,7 +480,9 @@ def create_products_blueprint(
                 # De sessie zoals ze was, om ze volledig terug te zetten als de
                 # herbouw mislukt: ook na het installeren en het naspelen van de
                 # bewerkingen.
-                snapshot = {key: _copied(value) for key, value in sess.items() if key != 'engine'}
+                # list(): een ander verzoek dat intussen een sleutel toevoegt (een
+                # eerste naam), laat het doorlopen niet mislukken.
+                snapshot = {key: _copied(value) for key, value in list(sess.items()) if key != 'engine'}
                 engine_before = sess.get('engine')
                 sess['extract_files'] = final_files
                 if fractions is not None:
@@ -498,11 +511,17 @@ def create_products_blueprint(
                     # verder met haar oude bestanden en de producten als overlay
                     # (een product dat ook in de masterdata staat, blijft rekenen:
                     # modules/product_overlay.py). Een naam, opmerking of
-                    # materiaalgroep die een ander verzoek intussen wijzigde, blijft.
-                    kept = {key: sess[key] for key in _KEPT_ON_ROLLBACK if key in sess}
-                    sess.clear()
-                    sess.update(snapshot)
-                    sess.update(kept)
+                    # materiaalgroep die een ander verzoek intussen wijzigde, blijft:
+                    # het terugzetten wijst die sleutels nooit toe en verwijdert ze
+                    # nooit, ook niet even. Een hernoemen dat tijdens het terugzetten
+                    # binnenkomt, gaat zo niet verloren.
+                    for key in [key for key in sess if key not in _KEPT_ON_ROLLBACK]:
+                        del sess[key]
+                    for key, value in snapshot.items():
+                        if key not in _KEPT_ON_ROLLBACK:
+                            sess[key] = value
+                        else:
+                            sess.setdefault(key, value)      # alleen als ze intussen ontbrak
                     sess['engine'] = engine_before
                     _set_products(sess, products)
                     response, status = payload
@@ -624,7 +643,11 @@ def create_products_blueprint(
             if not settled:
                 # Nog altijd onderweg: onbekend, zonder op de vergrendeling te wachten.
                 return jsonify({'known': False, 'pending': True, 'session_id': None})
-            with engine_rebuild_lock:
+            # Ook het wachten op de vergrendeling (een herberekening van een ander
+            # venster) valt binnen dezelfde termijn.
+            if not engine_rebuild_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                return jsonify({'known': False, 'pending': True, 'session_id': None})
+            try:
                 with _CONFIRMATIONS_CHANGED:
                     arrived = digest in _CONFIRMATIONS
                 if arrived:
@@ -644,8 +667,14 @@ def create_products_blueprint(
                 written = recorded('written_products')
                 # 'master_saved' zonder 'written': de masterdata kent de producten,
                 # de instantie is niet omgezet (opnieuw schrijven maakt het af).
+                # Geen spoor van deze vingerafdruk: tot nu toe is er niets
+                # geschreven. Een bevestiging die toch nog aankomt, schrijft niet
+                # dubbel: de vingerafdruk past dan niet meer bij wat er staat.
                 return jsonify({'known': True, 'session_id': sess.get('id'), 'written': written,
-                                'master_saved': written or recorded('write_back_not_converted')})
+                                'master_saved': (written or recorded('write_back_not_converted')
+                                                 or recorded('write_back_master_saved'))})
+            finally:
+                engine_rebuild_lock.release()
 
     @bp.route('/api/products/source-files', methods=['GET'])
     def download_source_files():

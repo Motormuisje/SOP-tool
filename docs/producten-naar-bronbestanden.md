@@ -41,13 +41,13 @@ overgenomen.
 | Bestand | Wat erbij komt |
 |---|---|
 | BOM (`EXP_BOM`) | Een regel per stuklijstkoppeling, onder de laatste regel. Een nieuwe component van een bestaande ouder krijgt het recept dat de lader van die ouder gebruikt (stuklijstnummer, verbruik, alternatief, productieversie). Een ouder die het bestand nog niet kent, krijgt een eigen stuklijstnummer (het hoogste in het bestand plus één, minstens 90000000), verbruik 1 en alternatief 1. Header-hoeveelheid 1. |
-| | Eenheid: elke nieuwe regel krijgt er een. Heeft het bestand een eenheidskolom, dan de eenheid waarin het die component al voert (anders `TO`), en de hoeveelheid omgerekend naar die eenheid. Heeft het er geen (zoals de SAP-export van nu), dan krijgt de kopie achteraan een kolom `Component UoM`: de nieuwe regels staan er als `TO` in, de bestaande laten haar leeg en lezen zoals ze lazen. Een regel met een eenheid rekent de lader niet om, dus een omrekenfactor die later voor een component wordt bevestigd, gewijzigd of ingetrokken, verandert het geschreven product niet. |
+| | Eenheid: elke nieuwe regel krijgt er een. Heeft het bestand een eenheidskolom, dan de eenheid waarin het die component al voert (anders `TO`; ook als die 'eenheid' tekst is die pandas als lege cel leest, zoals `NA` of `N/A`), en de hoeveelheid omgerekend naar die eenheid. Heeft het er geen (zoals de SAP-export van nu), dan krijgt de kopie achteraan een kolom `Component UoM`: de nieuwe regels staan er als `TO` in, de bestaande laten haar leeg en lezen zoals ze lazen. Een regel met een eenheid rekent de lader niet om, dus een omrekenfactor die later voor een component wordt bevestigd, gewijzigd of ingetrokken, verandert het geschreven product niet. |
 | | Productieversie (PV): heeft de kolom er bij elke regel een, dan krijgt een nieuwe regel de meest voorkomende, als getal of als tekst zoals de kolom ze heeft (pandas leest ook `0001` als getal; één lege cel zou elke bestaande PV als kommagetal laten lezen). |
 | Routing (`EXP_ROUTING`) | Een regel per routing: werkplek, basisaantal, standaardtijd; productieversie zoals bij de BOM. |
 | Stock (`SAPUI5 Export`) | Een regel als de startvoorraad niet 0 is: onbeperkte en totale voorraad = de startvoorraad, totale waarde en waarde onbeperkt = voorraad × voorraadwaarde per eenheid. Zo waardeert de planning de voorraad zoals voorheen. |
 | Forecast | Een regel per product met forecast, direct onder de laatste materiaalregel; wat eronder stond (totaalregel, notities) schuift mee naar beneden, met samengevoegde cellen, rijhoogte en verborgen rijen. Materiaalcel `<nummer> - <naam>`. |
 | Masterdata | Het materiaal (naam, soort, familie, voorraadwaarde), de veiligheidsvoorraad (ook als die 0 is), levertijd, bestelhoeveelheid en lidmaatschap van de inkooplijst, verdeling inkoop en productie, verkoopprijs en grondstofkost, precies zoals de instantie ermee rekende. |
-| | Stond het product al in de masterdata, dan overschrijft het schrijven alleen wat het toegevoegde product zelf kent, ook een leeg veld. Wat het niet kent (productielijn, machinegroepen, vrachtwagen-, FTE- en controlekamervelden, SPC-product en cluster, strategische voorraad, doelvoorraad, lotgrootte), blijft staan. De voorvertoning noemt per product elke wijziging. Raakt wat er blijft staan de planning van deze instantie, dan ziet de toets dat en wordt er niets geschreven. |
+| | Stond het product al in de masterdata, dan overschrijft het schrijven alleen wat het toegevoegde product zelf kent, ook een leeg veld. Wat het niet kent (productielijn, machinegroepen, vrachtwagen-, FTE- en controlekamervelden, SPC-product en cluster, strategische voorraad, doelvoorraad, lotgrootte), blijft staan. De voorvertoning noemt per product elke wijziging, ook van een bewaard veld dat de planning hetzelfde laat lezen (een verkoopprijs van 1000 voor 10 eenheden wordt 100 voor 1; een andere site of naam in het prijs- of kostrecord). Raakt wat er blijft staan de planning van deze instantie, dan ziet de toets dat en wordt er niets geschreven. |
 
 **Forecast.** In de kolom die de planning voor een planningsmaand leest, staat
 het volume van die maand. Dat geldt ook als het bestand op positie wordt
@@ -180,10 +180,17 @@ Komt het antwoord op het doorvoeren niet aan (of geeft de server een fout),
 dan vraagt de pagina na of het doorgevoerd is: bij de instantie staat elke
 geslaagde bevestiging met haar vingerafdruk (`metadata.written_products`). Die
 vraag wacht op een bevestiging die nog loopt of nog op haar beurt wacht (ook
-een die binnenkomt terwijl de vraag al wachtte), hoogstens een kwartier. Kende
-de masterdata de producten al wel maar is de instantie niet omgezet, dan zegt
-de pagina dat. Is intussen een andere instantie geopend, of loopt de
+een die binnenkomt terwijl de vraag al wachtte), hoogstens een kwartier; ook
+het wachten op de vergrendeling (een herberekening in een ander venster) valt
+binnen dat kwartier. Kende de masterdata de producten al wel maar is de
+instantie niet omgezet, dan zegt de pagina dat. Dat is vastgelegd zodra de
+masterdata bewaard is (`metadata.write_back_master_saved`), dus ook na een
+onverwachte fout daarna. Is intussen een andere instantie geopend, of loopt de
 bevestiging na een kwartier nog, dan zegt de pagina dat de uitkomst onbekend is.
+Kent de server de bevestiging niet, dan is er tot dan niets geschreven; een
+bevestiging die toch nog aankomt, schrijft niet dubbel (haar vingerafdruk past
+dan niet meer bij wat er staat). De Excel-kopie van de masterdata bijwerken mag
+mislukken (een geopend werkboek); het schrijven gaat dan gewoon door.
 
 Elk verzoek noemt een instantie: de voorvertoning die van het venster, de
 bevestiging die van de voorvertoning. Het doorvoeren bepaalt pas na het wachten

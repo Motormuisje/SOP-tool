@@ -349,6 +349,8 @@ def test_a_rebuild_that_fails_late_puts_the_whole_instance_back(shop):
     before.pop('custom_name', None)
     trail = after['metadata'].pop('write_back_not_converted')
     assert [entry['digest'] for entry in trail] == [digest] and trail[0]['error']
+    saved = after['metadata'].pop('write_back_master_saved')         # vastgelegd vóór de herbouw
+    assert [entry['digest'] for entry in saved] == [digest]
     assert after == before
     assert len([name for name in folders(shop) if name.startswith('upload_')]) == 1
     # Bewaard na het terugzetten.
@@ -758,6 +760,154 @@ def test_the_question_gives_up_without_waiting_for_the_lock(shop, monkeypatch):
     assert result['answer']['known'] is False and result['answer']['pending'] is True
 
 
+def test_the_question_gives_up_on_the_lock_also_without_a_confirmation_underway(shop, monkeypatch):
+    """Houdt een herberekening van een ander venster de vergrendeling vast en is er
+    geen bevestiging met deze vingerafdruk onderweg, dan wacht de navraag ook niet
+    langer dan haar termijn: onbekend, in plaats van onbeperkt wachten."""
+    import ui.routes.products as product_routes
+    from ui.locks import engine_rebuild_lock
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+    monkeypatch.setattr(product_routes, '_OUTCOME_WAIT_SECONDS', 0.2)
+    result = {}
+    engine_rebuild_lock.acquire()
+    try:
+        asker = threading.Thread(target=lambda: result.setdefault('answer', shop.client.get(
+            '/api/products/added/write-back/outcome',
+            query_string={'digest': digest, 'session_id': shop.sid}).get_json()))
+        asker.start()
+        asker.join(10)
+        still_waiting = asker.is_alive()
+    finally:
+        engine_rebuild_lock.release()
+    asker.join(30)
+    assert not still_waiting
+    assert result['answer']['known'] is False and result['answer']['pending'] is True
+
+
+class _WatchedSession(dict):
+    """Een sessie die noteert wie een van de bewaarde sleutels toewijst of
+    verwijdert zolang ze 'scherp' staat."""
+
+    def __init__(self, *args, keys=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.keys, self.armed, self.touched = set(keys), False, []
+
+    def _note(self, key):
+        if self.armed and key in self.keys:
+            self.touched.append(key)
+
+    def __setitem__(self, key, value):
+        self._note(key)
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key):
+        self._note(key)
+        super().__delitem__(key)
+
+    def pop(self, key, *default):
+        self._note(key)
+        return super().pop(key, *default)
+
+    def clear(self):
+        for key in list(self):
+            self._note(key)
+        super().clear()
+
+    def update(self, *args, **kwargs):
+        for key in dict(*args, **kwargs):
+            self._note(key)
+        super().update(*args, **kwargs)
+
+    def setdefault(self, key, default=None):
+        if key not in self:
+            self._note(key)
+        return super().setdefault(key, default)
+
+
+def test_putting_the_instance_back_never_assigns_what_another_window_may_change(shop):
+    """Het terugzetten na een mislukte herbouw raakt de naam, de opmerkingen en de
+    materiaalgroepen niet aan: geen toewijzing, geen verwijdering, ook niet even.
+    Een hernoemen dat tijdens het terugzetten binnenkomt (en dan op de
+    sessievergrendeling wacht om te bewaren), gaat zo niet verloren."""
+    import ui.routes.products as product_routes
+    add(shop)
+    shop.sess['custom_name'] = 'Voor'
+    watched = _WatchedSession(shop.sess, keys=product_routes._KEPT_ON_ROLLBACK)
+    shop.sessions[shop.sid] = watched
+    shop.sess = watched
+    digest = write_back(shop).get_json()['digest']
+
+    def breaks_after_the_rebuild(engine):
+        watched.armed = True                       # vanaf hier: het terugzetten
+        raise RuntimeError('verbinding weg')
+
+    shop.payload_hook = breaks_after_the_rebuild
+    try:
+        response = write_back(shop, digest)
+    finally:
+        shop.payload_hook = None
+        watched.armed = False
+    assert response.status_code == 400
+    assert watched.touched == []
+    assert watched['custom_name'] == 'Voor'
+    trail = watched['metadata']['write_back_not_converted']
+    assert [entry['digest'] for entry in trail] == [digest]
+
+
+class _ItemsBreakOnce(dict):
+    """Een sessie waarvan het doorlopen één keer mislukt zodra ze scherp staat:
+    een onverwachte fout ná het bewaren van de masterdata."""
+    armed = False
+
+    def items(self):
+        if self.armed:
+            self.armed = False
+            raise RuntimeError('dictionary changed size during iteration')
+        return super().items()
+
+
+def test_a_failure_right_after_the_master_was_saved_is_known_as_master_saved(shop, monkeypatch):
+    """Gaat er ná het bewaren van de masterdata iets onverwachts mis (buiten de
+    herbouw om), dan zegt de navraag 'masterdata bewaard, niet omgezet', niet
+    'er is niets geschreven'."""
+    import ui.master_mirror as master_mirror
+    add(shop)
+    session = _ItemsBreakOnce(shop.sess)
+    shop.sessions[shop.sid] = session
+    shop.sess = session
+    digest = write_back(shop).get_json()['digest']
+    version = master_version()
+
+    def arms_the_session():
+        session.armed = True
+        return {}
+
+    monkeypatch.setattr(master_mirror, 'refresh_mirror', arms_the_session)
+    with pytest.raises(RuntimeError):
+        shop.client.post('/api/products/added/write-back',
+                         json={'approved': digest, 'session_id': shop.sid})
+    assert master_version() > version                              # de masterdata is bewaard
+    outcome = shop.client.get('/api/products/added/write-back/outcome',
+                              query_string={'digest': digest, 'session_id': shop.sid}).get_json()
+    assert (outcome['known'], outcome['written'], outcome['master_saved']) == (True, False, True)
+
+
+def test_a_mirror_that_cannot_be_refreshed_does_not_stop_the_write(shop, monkeypatch):
+    """De Excel-kopie van de masterdata is een gemak: lukt het bijwerken ervan
+    niet, dan gaat het schrijven gewoon door."""
+    import ui.master_mirror as master_mirror
+    add(shop)
+    digest = write_back(shop).get_json()['digest']
+
+    def breaks():
+        raise OSError('het werkboek is open')
+
+    monkeypatch.setattr(master_mirror, 'refresh_mirror', breaks)
+    response = write_back(shop, digest)
+    assert response.status_code == 200 and shop.sess['added_products'] == []
+
+
 class _ArrivesWhileTheQuestionWaits:
     """De vergrendeling, waarbij precies als de navraag haar krijgt een bevestiging
     binnenkomt (een verzoek dat onderweg vertraagd was) die even later klaar is."""
@@ -767,8 +917,7 @@ class _ArrivesWhileTheQuestionWaits:
         self.arrived = False
         self.done = threading.Event()
 
-    def __enter__(self):
-        entered = self.lock.__enter__()
+    def _arrive(self):
         if threading.current_thread().name == 'navraag' and not self.arrived:
             self.arrived = True
             _underway(self.routes, self.digest, +1)
@@ -779,6 +928,19 @@ class _ArrivesWhileTheQuestionWaits:
                 _underway(self.routes, self.digest, -1)
 
             threading.Thread(target=finishes).start()
+
+    def acquire(self, blocking=True, timeout=-1):
+        got = self.lock.acquire(blocking, timeout)
+        if got:
+            self._arrive()
+        return got
+
+    def release(self):
+        self.lock.release()
+
+    def __enter__(self):
+        entered = self.lock.__enter__()
+        self._arrive()
         return entered
 
     def __exit__(self, *exc):

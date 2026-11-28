@@ -921,7 +921,28 @@ def test_a_product_already_in_the_master_keeps_what_the_added_product_does_not_k
     next(m for m in flipped['materials'] if m['material_number'] == '900000001')['is_active'] = False
     flipped['sales_prices']['900000001']['volume_2025'] = 31.0               # 310 / 31 = 10 per eenheid
     assert master_changes(flipped, master_with_products(flipped, [_product(**FULL)]), ['900000001']) == [
-        '900000001: actief nee → ja; verkoopprijs per eenheid 10 → 310']
+        '900000001: actief nee → ja; verkoopprijs per eenheid 10 → 310; verkoopprijs: volume 31 → 1']
+
+
+def test_every_stored_field_that_changes_is_named_also_when_the_plan_reads_the_same(tmp_path):
+    """De verkoopprijs en de grondstofkost worden als record vervangen. Leest de
+    planning dezelfde prijs (1000 voor 10 eenheden wordt 100 voor 1), dan
+    verandert er toch wat er bewaard staat; de voorvertoning noemt het, net als
+    een andere site of naam in die records."""
+    from modules.product_writeback import master_changes
+    product = _product(**FULL, raw_material_cost=4.0)
+    master = master_with_products(_master(), [product])
+    price = master['sales_prices']['900000001']
+    assert price['ex_works_revenue'] == product['sales_price'] and price['volume_2025'] == 1.0
+    price.update(ex_works_revenue=product['sales_price'] * 10, volume_2025=10.0, plant_code='ELDERS')
+    master['material_costs']['900000001']['product_name'] = 'Oude naam'
+    after = master_with_products(master, [product])
+    lines = master_changes(master, after, ['900000001'])
+    assert len(lines) == 1 and 'verkoopprijs per eenheid' not in lines[0]       # de planning leest hetzelfde
+    for part in (f"verkoopprijs: omzet {product['sales_price'] * 10:g} → {product['sales_price']:g}",
+                 'verkoopprijs: volume 10 → 1', 'verkoopprijs: site ELDERS →',
+                 'grondstofkost: naam Oude naam → '):
+        assert part in lines[0], (part, lines[0])
 
 
 def test_what_stays_in_the_master_and_changes_the_plan_refuses_the_write(tmp_path):
@@ -1046,14 +1067,16 @@ def test_on_freshly_read_data_every_bom_row_is_a_file_row(tmp_path):
         validate_added_product(additive, data, other_added=[parent], master_only_ok=True)
 
 
-def test_a_unit_the_loader_reads_as_none_is_not_copied(tmp_path):
-    """Een eenheidscel met de tekst 'nan' leest de lader als geen eenheid. Die
-    'eenheid' overnemen zou de nieuwe regel weer omrekenbaar maken: ze komt in TO."""
+@pytest.mark.parametrize('text', ['nan', 'NA', 'N/A', 'NULL', '#N/A'])
+def test_a_unit_the_loader_reads_as_none_is_not_copied(tmp_path, text):
+    """Een eenheidscel met de tekst 'nan' (of 'NA', 'N/A', ...: pandas leest die
+    als lege cel) leest de lader als geen eenheid. Die 'eenheid' overnemen zou de
+    nieuwe regel weer omrekenbaar maken: ze komt in TO."""
     files = write_extract_files(tmp_path)
     wb = openpyxl.load_workbook(files['bom'])
     ws = wb['EXP_BOM']
     ws.cell(row=1, column=11, value='Component UoM')
-    ws.cell(row=2, column=11, value='nan')
+    ws.cell(row=2, column=11, value=text)
     wb.save(files['bom'])
     products = [_product(**{**FULL, 'bom_as_parent': [{'component': 'M2', 'qty_per': 0.25}]})]
     reference, candidate, _new, report, _m, _old = _written(tmp_path, products, files=files)

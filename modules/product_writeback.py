@@ -33,6 +33,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 from modules import forecast_adjustments
 from modules.extract_writer import (
     BOM_SHEET,
+    NA_TEXTS,
     ROUTING_SHEET,
     STOCK_SHEET,
     ExtractSheet,
@@ -191,8 +192,10 @@ def _write_bom(source, target, data, products: List[dict], site: str,
                 # ton. Een stuk (PC, ST) blijft zo een stuk.
                 found = sheet.most_common_where(unit_column, 'Component', component)
                 unit = str(found).strip() if found is not None else ''
-                if not unit or unit.upper() == 'NAN':
-                    # Wat de lader als 'geen eenheid' leest, telt niet als eenheid.
+                if not unit or unit in NA_TEXTS or unit.upper() == 'NAN':
+                    # Wat de lader als 'geen eenheid' leest, telt niet als eenheid:
+                    # ook 'NA', 'N/A', 'NULL', ... leest pandas als lege cel. Zo'n
+                    # regel zou een later bevestigde omrekenfactor toch omrekenen.
                     unit = 'TO'
                 factor = MASS_UNIT_FACTORS.get(unit.upper(), 1.0)
                 if factor != 1:
@@ -607,14 +610,38 @@ def master_with_products(master: dict, products: List[dict]) -> dict:
     return candidate
 
 
+_SHOWN_MATERIAL = frozenset({'material_number', 'name', 'product_name', 'product_type',
+                             'product_type_raw', 'product_family', 'default_inventory_value',
+                             'is_active'})
+_PRICE_LABELS = {'ex_works_revenue': 'omzet', 'volume_2025': 'volume', 'plant_code': 'site',
+                 'product_id': 'product'}
+_COST_LABELS = {'plant_code': 'site', 'product_code': 'product', 'product_name': 'naam'}
+
+
 def _master_view(master: dict, number: str) -> Dict[str, object]:
-    """De velden van een product in de masterdata die een toegevoegd product zelf
-    kent, met hun naam op het scherm."""
+    """De velden van een product in de masterdata die het schrijven kan raken,
+    met hun naam op het scherm: eerst zoals de planner ze kent, daarna elk
+    bewaard veld van de records die het schrijven vervangt (verkoopprijs,
+    grondstofkost) of aanvult (veiligheidsvoorraad, materiaal)."""
     material = next((m for m in master.get('materials') or []
                      if str(m.get('material_number')) == number), None) or {}
     purchase = master.get('purchase') or {}
     price = (master.get('sales_prices') or {}).get(number) or {}
+    cost = (master.get('material_costs') or {}).get(number) or {}
+    safety = (master.get('safety_stock') or {}).get(number) or {}
     revenue, volume = price.get('ex_works_revenue'), price.get('volume_2025')
+    stored: Dict[str, object] = {}
+    for key, value in material.items():
+        if key not in _SHOWN_MATERIAL:
+            stored[f'materiaal: {key}'] = value
+    for key, value in safety.items():
+        if key not in ('material_number', 'safety_stock'):
+            stored[f'veiligheidsvoorraad: {key}'] = value
+    for key, value in price.items():
+        stored[f'verkoopprijs: {_PRICE_LABELS.get(key, key)}'] = value
+    for key, value in cost.items():
+        if key != 'cost_per_unit':
+            stored[f'grondstofkost: {_COST_LABELS.get(key, key)}'] = value
     return {
         'naam': material.get('name'),
         'productnaam': material.get('product_name') or None,
@@ -632,7 +659,8 @@ def _master_view(master: dict, number: str) -> Dict[str, object]:
         # Zoals de planning de prijs leest: omzet gedeeld door volume.
         'verkoopprijs per eenheid': (revenue / volume if revenue is not None and volume
                                      else revenue),
-        'grondstofkost': ((master.get('material_costs') or {}).get(number) or {}).get('cost_per_unit'),
+        'grondstofkost': cost.get('cost_per_unit'),
+        **stored,
     }
 
 
@@ -640,7 +668,9 @@ def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> Lis
     """Wat er in de masterdata verandert voor producten die er al stonden: het
     toegevoegde product overschrijft wat het zelf kent, ook een leeg veld. Wat
     het niet kent (machinegroepen, strategische voorraad, ...), blijft staan en
-    staat hier dus niet bij."""
+    staat hier dus niet bij. Elk bewaard veld dat verandert, staat erbij, ook
+    als de planning hetzelfde leest (een prijs als 1000 voor 10 eenheden die 100
+    voor 1 wordt)."""
     def shown(value) -> str:
         if value is None or value == '':
             return 'leeg'
@@ -653,8 +683,9 @@ def master_changes(master: dict, candidate: dict, numbers: Iterable[str]) -> Lis
     lines = []
     for number in numbers:
         before, after = _master_view(master, number), _master_view(candidate, number)
-        changed = [f'{label} {shown(before[label])} → {shown(after[label])}'
-                   for label in before if before[label] != after[label]]
+        labels = list(before) + [label for label in after if label not in before]
+        changed = [f'{label} {shown(before.get(label))} → {shown(after.get(label))}'
+                   for label in labels if before.get(label) != after.get(label)]
         if changed:
             lines.append(f"{number}: {'; '.join(changed)}")
     return lines
