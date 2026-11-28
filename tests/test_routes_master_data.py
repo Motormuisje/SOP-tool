@@ -613,6 +613,31 @@ def test_retyping_a_material_in_the_app_moves_its_type_text_along(md_app):
     assert res.get_json()['action'] == 'reactivated'
     stored = {m['material_number']: m for m in master_store.get_current_master_record()['master']['materials']}
     assert stored['M2']['product_type_raw'] == 'Bulk Product'
+    # Heractiveren met HETZELFDE type laat de tekst staan: 'Container' bij
+    # 'Other' blijft bij de vrachtwagen 'Container'.
+    materials = [dict(m) for m in master_store.get_current_master_record()['master']['materials']]
+    target = next(m for m in materials if m['material_number'] == 'M2')
+    target.update(is_active=False, product_type='Other', product_type_raw='Container')
+    md_app.client.patch('/api/master_data/materials', json={'value': materials})
+    res = md_app.client.post('/api/master_data/materials/add',
+                             json={'material': 'M2', 'product_type': 'Other'})
+    assert res.get_json()['action'] == 'reactivated'
+    stored = {m['material_number']: m for m in master_store.get_current_master_record()['master']['materials']}
+    assert (stored['M2']['product_type'], stored['M2']['product_type_raw']) == ('Other', 'Container')
+
+
+def test_blank_means_what_the_screen_trims(md_app):
+    """Leeg is wat trim() in JavaScript leeg laat. U+0085 is dat niet: geen stille
+    0 als veiligheidsvoorraad. Alleen U+FEFF in een veld dat leeg mag zijn: leeg."""
+    master = _seed_store(md_app.store)
+    res = md_app.client.post('/api/master_data/materials/add', json={
+        'material': 'M9', 'safety_stock': {'safety_stock': '\u0085'}})
+    assert res.status_code == 400
+    machines = json.loads(json.dumps(master['machines']))
+    machines[0]['shift_hours_override'] = '﻿'
+    assert md_app.client.patch('/api/master_data/machines', json={'value': machines}).status_code == 200
+    stored = master_store.load_master_store(md_app.store.path)['master']['machines'][0]
+    assert stored['shift_hours_override'] is None
 
 
 def test_parse_locale_number_follows_the_screen():

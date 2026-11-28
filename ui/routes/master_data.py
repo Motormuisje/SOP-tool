@@ -160,13 +160,13 @@ def _number_in(container, field, key, label, integer=False, optional=True, keyed
     zijn (Optional in het model) en wordt dan None; in een verplicht getalveld
     wordt het geweigerd, anders loopt de volgende berekening vast op None. In een
     tabel per sleutel (levertijden, actuals, ...) blijft None zoals het was."""
-    from ui.parsers import parse_locale_number
+    from ui.parsers import blank_text, parse_locale_number
     if field not in container:
         return
     raw = container[field]
     if raw is None and (optional or keyed):
         return
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
+    if raw is None or blank_text(raw):
         if optional:
             container[field] = None
             return
@@ -509,9 +509,9 @@ def _apply_product_sections(candidate: dict, number: str, name: str, body: dict)
         # Dezelfde regels als het masterdatavenster en PATCH: '12,5' is 12,5;
         # 'nan', 'inf' en true zijn geen getal (float() liet ze door, en een
         # NaN in de store maakt de materialentabel onbewaarbaar).
-        from ui.parsers import parse_locale_number
+        from ui.parsers import blank_text, parse_locale_number
         raw = section.get(key)
-        if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if raw is None or blank_text(raw):
             return None
         number = parse_locale_number(raw)
         if number is None:
@@ -878,9 +878,12 @@ def create_master_data_blueprint(
                 for field_name in ('name', 'product_type', 'product_family'):
                     value = str(body.get(field_name) or '').strip()
                     if value:
+                        if field_name == 'product_type' and value != str(existing.get(field_name) or ''):
+                            # Alleen een ánder type neemt de tekst mee; hetzelfde
+                            # type laat de tekst staan ('Container' bij 'Other'
+                            # blijft bij zijn vrachtwagen).
+                            existing['product_type_raw'] = value
                         existing[field_name] = value
-                        if field_name == 'product_type':
-                            existing['product_type_raw'] = value   # de tekst volgt het type
                 action = 'reactivated'
         else:
             new_material = {
