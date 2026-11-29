@@ -16,6 +16,7 @@ base_version-botsing, "+ rij toevoegen" bij de F2-CF-datasets (select-, csv- en
 map-kolommen) en de aantallen op de statuskaart.
 """
 
+import json
 import re
 
 import pytest
@@ -842,3 +843,51 @@ def test_geen_kommagetal_of_negatief_getal_waar_het_niet_kan(browser_page, golde
 
     assert [u for u in posted if "/api/master_data/" in u] == []
     assert _version(base_url) == version_before
+
+
+def test_opslaan_verandert_alleen_wat_de_gebruiker_veranderde(browser_page, golden_fixture_path):
+    """Strenge test G-01: één vinkje Actief uit en weer aan, en opslaan maakte
+    van de hele tabel een wijziging: spaties aan het einde van namen weg, een
+    getal veranderde van vorm (0.0 en 0, 1 en 1.0), een lege machinegroep werd ''. Een cel
+    die niemand aanraakte, houdt de bewaarde waarde; een bewerkte cel landt."""
+    page = browser_page
+    base_url = page.server["base_url"]
+    _prepare(page, golden_fixture_path)
+    materials = _dataset(base_url, "materials")
+    machines = _dataset(base_url, "machines")
+    seeded_materials = json.loads(json.dumps(materials))
+    seeded_materials[0]["name"] = seeded_materials[0]["name"] + "  "
+    seeded_machines = json.loads(json.dumps(machines))
+    seeded_machines[0]["machine_group"] = None
+    try:
+        for name, value in (("materials", seeded_materials), ("machines", seeded_machines)):
+            resp = requests.patch(f"{base_url}/api/master_data/{name}", json={"value": value}, timeout=120)
+            assert resp.ok, resp.text
+        stored_materials = json.dumps(_dataset(base_url, "materials"), sort_keys=True)
+        assert '.0,' in stored_materials        # kommagetallen als 0.0, die de browser als 0 stuurt
+
+        _open_dataset(page, "materials")
+        toggle = page.locator(_cell(seeded_materials[1]["material_number"], "is_active"))
+        toggle.click()
+        toggle.click()
+        _save_dataset(page, "materials")
+        saved = _dataset(base_url, "materials")
+        changed = [(m["material_number"], field, before.get(field), m.get(field))
+                   for before, m in zip(json.loads(stored_materials), saved)
+                   for field in sorted(set(before) | set(m))
+                   if json.dumps(before.get(field)) != json.dumps(m.get(field))]
+        assert changed == [] and len(saved) == len(json.loads(stored_materials)), changed[:8]
+
+        _open_dataset(page, "machines")
+        target = seeded_machines[1]["machine_code"]
+        _set_cell(page, target, "oee", "0,5")
+        _save_dataset(page, "machines")
+        after = {m["machine_code"]: m for m in _dataset(base_url, "machines")}
+        assert after[target]["oee"] == 0.5
+        expected = {m["machine_code"]: m for m in seeded_machines}
+        expected[target] = {**expected[target], "oee": 0.5}
+        assert json.dumps(after, sort_keys=True) == json.dumps(expected, sort_keys=True)
+    finally:
+        requests.patch(base_url + "/api/master_data/materials", json={"value": materials}, timeout=120)
+        requests.patch(base_url + "/api/master_data/machines", json={"value": machines}, timeout=120)
+    assert page.js_errors == []

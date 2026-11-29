@@ -668,3 +668,39 @@ def test_a_lead_time_null_is_refused_as_an_empty_field(md_app):
     res = md_app.client.patch('/api/master_data/purchase', json={'value': purchase})
     assert res.status_code == 400
     assert f'leeg veld bij {target} (lead_times)' in res.get_json()['error']
+
+
+def test_saving_an_unchanged_dataset_keeps_every_value_as_it_was(md_app):
+    """Strenge test G-01: bewaren zonder iets te wijzigen maakte van de hele
+    dataset een wijziging. In de browser is 0.0 gewoon 0 en een lege cel '',
+    dus wat terugkomt is gelijk maar niet identiek. Wat gelijk is aan de
+    bewaarde waarde, blijft de bewaarde waarde (met haar type); een echte
+    wijziging landt."""
+    master = json.loads(json.dumps(serialize_master(fake_master_loader()), default=str))
+    master['materials'][0]['fte_requirements'] = 1            # een geheel getal in de store
+    master['materials'][1]['fte_requirements'] = 0.0
+    master['machines'][0]['machine_group'] = None
+    master_store.save_master_store(md_app.store.path, master, source_filename='seed.xlsm')
+    master_store.set_store_path(md_app.store.path)
+
+    def stored(name):
+        return master_store.load_master_store(md_app.store.path)['master'][name]
+
+    before = json.dumps(stored('materials'), sort_keys=True)
+    as_the_browser_sends = json.loads(json.dumps(stored('materials')).replace('0.0', '0'))
+    as_the_browser_sends[0]['fte_requirements'] = 1.0
+    assert md_app.client.patch('/api/master_data/materials',
+                               json={'value': as_the_browser_sends}).status_code == 200
+    assert json.dumps(stored('materials'), sort_keys=True) == before
+    assert type(stored('materials')[0]['fte_requirements']) is int
+    assert type(stored('materials')[1]['fte_requirements']) is float
+
+    machines = json.loads(json.dumps(stored('machines')))
+    machines[0]['machine_group'] = ''                         # leeg zoals het scherm het leest
+    assert md_app.client.patch('/api/master_data/machines', json={'value': machines}).status_code == 200
+    assert stored('machines')[0]['machine_group'] is None
+
+    changed = json.loads(json.dumps(stored('materials')))
+    changed[1]['fte_requirements'] = 0.5                      # een echte wijziging landt
+    assert md_app.client.patch('/api/master_data/materials', json={'value': changed}).status_code == 200
+    assert stored('materials')[1]['fte_requirements'] == 0.5
