@@ -1319,3 +1319,11 @@ def test_calculate_for_another_instance_than_the_open_one_is_refused(workflow_ca
         "session_id": "een-andere-instantie"})
     assert response.status_code == 409
     assert response.get_json()["session_changed"] is True
+
+
+@pytest.mark.no_fixture
+def test_calculate_refuses_a_fraction_of_a_month(workflow_calculate_app, tmp_path):
+    workflow_calculate_app.add_session(file_path=str(tmp_path / "workbook.xlsm"))
+    response = workflow_calculate_app.client.post("/api/calculate", json={
+        "planning_month": "2025/12", "months_actuals": 2.5, "months_forecast": 12})
+    assert response.status_code == 400 and "gehele" in response.get_json()["error"]

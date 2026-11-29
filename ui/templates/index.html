@@ -3671,6 +3671,15 @@ function _renderMasterFreshness(freshness) {
     banner.style.display = '';
 }
 
+// Een ander venster kan intussen de masterdata wijzigen: bij terugkeer naar
+// dit venster opnieuw nagaan of de getoonde cijfers nog bij de masterdata horen.
+window.addEventListener('focus', async () => {
+    try {
+        const r = await fetch('/api/master_freshness');
+        if (r.ok) _renderMasterFreshness(await r.json());
+    } catch (e) { /* geen berekening of geen verbinding: niets te melden */ }
+});
+
 async function loadResults() {
     const res = await fetch('/api/results'); const data = await res.json();
     _renderMasterFreshness(data.master_freshness);
@@ -10347,7 +10356,12 @@ function updateEditBadge() {
     _saveUiPrefs();
 }
 
-function saveEditsJSON() { window.location.href = '/api/edits/export'; }
+function saveEditsJSON() {
+    // De bewerkingen van de instantie die dit venster toont, niet van een
+    // instantie die een ander venster intussen opende.
+    const sid = state.activeSessionId;
+    window.location.href = '/api/edits/export' + (sid ? `?session_id=${encodeURIComponent(sid)}` : '');
+}
 
 async function loadEditsJSON(event) {
     const file = event.target.files[0];
@@ -10456,27 +10470,29 @@ async function resetValuePlanningEdits() {
 async function undoEdit() {
     if (!current_engine_loaded()) return;
     try {
-        const res = await fetch('/api/undo', { method: 'POST' });
+        const res = await fetch('/api/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                               body: JSON.stringify({ session_id: state.activeSessionId || null }) });
         const data = await res.json();
         if (data.error) { log('Undo: ' + data.error); notify(data.error, 'info', 7000); return; }
         await _applyVolumeChangeResult(data);
         _syncPendingEditsToServer();
         log('Undo applied.');
         _markAutoSaved();
-    } catch (err) { log('Undo error: ' + err); }
+    } catch (err) { log('Undo error: ' + err); notify('Ongedaan maken mislukt: ' + err, 'error', 7000); }
 }
 
 async function redoEdit() {
     if (!current_engine_loaded()) return;
     try {
-        const res = await fetch('/api/redo', { method: 'POST' });
+        const res = await fetch('/api/redo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                               body: JSON.stringify({ session_id: state.activeSessionId || null }) });
         const data = await res.json();
         if (data.error) { log('Redo: ' + data.error); notify(data.error, 'info', 7000); return; }
         await _applyVolumeChangeResult(data);
         _syncPendingEditsToServer();
         log('Redo applied.');
         _markAutoSaved();
-    } catch (err) { log('Redo error: ' + err); }
+    } catch (err) { log('Redo error: ' + err); notify('Opnieuw doen mislukt: ' + err, 'error', 7000); }
 }
 
 async function _applyVolumeChangeResult(data) {
@@ -21170,7 +21186,13 @@ async function loadConfigTab() {
     // nog niet ('Cannot access _cfgDirtyInit before initialization'). Wachten
     // tot het hele script gelezen is.
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => { loadConfigTab(); }, { once: true });
+        if (!loadConfigTab._deferred) {                // één keer, ook bij meer aanroepen
+            loadConfigTab._deferred = true;
+            document.addEventListener('DOMContentLoaded', () => {
+                loadConfigTab._deferred = false;
+                loadConfigTab();
+            }, { once: true });
+        }
         return;
     }
     _cfgInitDirtyTracking();

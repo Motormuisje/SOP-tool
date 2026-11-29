@@ -134,9 +134,8 @@ def create_edits_blueprint(
         data = request.get_json() or {}
         line_type = data.get('line_type')
         material_number = data.get('material_number')
-        try:
-            new_value = float(data.get('new_value', 0))
-        except (TypeError, ValueError):
+        new_value = _finite_number(data.get('new_value', 0))
+        if new_value is None:                      # ook 'NaN' en 'inf'
             return jsonify({'error': 'Invalid aux value'}), 400
 
         if line_type not in value_aux_editable_line_types:
@@ -287,6 +286,15 @@ def create_edits_blueprint(
             else:
                 sess[key] = value
 
+    def _other_instance(sess, wanted):
+        """Een verzoek van een pagina die een andere instantie toont dan de open
+        (een ander venster wisselde intussen): weigeren, niets doen."""
+        if wanted and wanted != (sess or {}).get('id'):
+            return jsonify({'error': 'Intussen is in een ander venster een andere instantie '
+                                     'geopend. Er is niets gedaan; herlaad de pagina.',
+                            'session_changed': True}), 409
+        return None
+
     def _move_group(sess, current_engine, from_stack, to_stack, value_key, forward):
         """Undo or redo one step. The stacks follow the ENGINE: an entry moves
         to the opposite stack only once it has really been applied.
@@ -335,17 +343,20 @@ def create_edits_blueprint(
         sess, current_engine = get_active()
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
+        refused = _other_instance(sess, (request.get_json(silent=True) or {}).get('session_id'))
+        if refused is not None:
+            return refused
         undo_stack = sess.get('undo_stack', [])
         redo_stack = sess.setdefault('redo_stack', [])
         if not undo_stack:
             if sess.get('pending_edits'):
-                # De geschiedenis van ongedaan maken leeft alleen in het geheugen;
-                # de bewerkingen zelf staan op schijf. Na een herstart zijn ze er
-                # dus nog, maar is er niets meer om stap voor stap terug te zetten.
-                return jsonify({'error': 'Ongedaan maken kan alleen voor bewerkingen sinds de '
-                                         'laatste start van het programma. De bewerkingen van '
-                                         'daarvoor blijven staan: zet de cel zelf terug of '
-                                         'gebruik Reset.'}), 400
+                # De geschiedenis van ongedaan maken leeft alleen in het geheugen,
+                # en een import van bewerkingen zet er niets op; de bewerkingen
+                # zelf staan op schijf.
+                return jsonify({'error': 'Er is geen geschiedenis om ongedaan te maken: die is er '
+                                         'alleen voor bewerkingen in deze sessie van het programma '
+                                         '(niet na een herstart of een import). De bewerkingen '
+                                         'blijven staan: zet de cel zelf terug of gebruik Reset.'}), 400
             return jsonify({'error': 'Er is niets om ongedaan te maken.'}), 400
 
         # Reverting applies old_values in stack (reverse) order so cells that
@@ -358,6 +369,9 @@ def create_edits_blueprint(
         sess, current_engine = get_active()
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
+        refused = _other_instance(sess, (request.get_json(silent=True) or {}).get('session_id'))
+        if refused is not None:
+            return refused
         undo_stack = sess.setdefault('undo_stack', [])
         redo_stack = sess.get('redo_stack', [])
         if not redo_stack:
@@ -442,6 +456,9 @@ def create_edits_blueprint(
         sess, current_engine = get_active()
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
+        refused = _other_instance(sess, request.args.get('session_id'))
+        if refused is not None:
+            return refused
 
         edits = []
         for _, rows in current_engine.results.items():
@@ -494,18 +511,54 @@ def create_edits_blueprint(
         if current_engine is None:
             return jsonify({'error': 'No calculations run'}), 400
 
-        try:
-            data = request.get_json()
-            if not data:
-                return jsonify({'error': 'No JSON body'}), 400
+        data = request.get_json(silent=True)
+        if not data or not isinstance(data, dict):
+            return jsonify({'error': 'No JSON body'}), 400
+        edits = data.get('edits', [])
+        value_aux_edits = data.get('value_aux_edits', [])
+        if not isinstance(edits, list) or not isinstance(value_aux_edits, list):
+            return jsonify({'error': 'Ongeldig bestand met bewerkingen.'}), 400
+        # Alles of niets: eerst elke regel nakijken, dan toepassen; mislukt er
+        # toch een, dan gaan de engine en de sessie terug naar ervoor. Anders
+        # bleven de regels vóór de fout toegepast achter een foutmelding.
+        parsed = []
+        for index, edit in enumerate(edits, start=1):
+            value = _finite_number(edit.get('new', 0)) if isinstance(edit, dict) else None
+            if value is None:
+                return jsonify({'error': f'Bewerking {index} heeft geen geldig getal. '
+                                         f'Er is niets geïmporteerd.'}), 400
+            parsed.append((edit.get('line_type'), edit.get('material_number'), edit.get('period'),
+                           value, str(edit.get('aux_column', '') or '')))
+        parsed_aux = []
+        for index, edit in enumerate(value_aux_edits, start=1):
+            if not isinstance(edit, dict) or edit.get('line_type') not in value_aux_editable_line_types:
+                continue
+            original = _finite_number(edit.get('original', 0))
+            new_value = _finite_number(edit.get('new', edit.get('original', 0)))
+            if original is None or new_value is None:
+                return jsonify({'error': f'Hulpkolombewerking {index} heeft geen geldig getal. '
+                                         f'Er is niets geïmporteerd.'}), 400
+            parsed_aux.append((edit.get('line_type'), edit.get('material_number'), original, new_value))
 
-            edits = data.get('edits', [])
-            for edit in edits:
-                line_type = edit.get('line_type')
-                material_number = edit.get('material_number')
-                period = edit.get('period')
-                new_value = float(edit.get('new', 0))
-                aux_column = str(edit.get('aux_column', '') or '')
+        snapshot = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
+        saved_edit_state = _session_edit_state(sess)
+        saved_aux = copy.deepcopy(sess.get('value_aux_overrides'))
+        touched = []                            # is er al iets toegepast?
+
+        def _roll_back(force=False):
+            # Een geweigerde regel verandert niets; alleen wat al toegepast was
+            # (of een uitzondering midden in een cascade) gaat terug.
+            if not touched and not force:
+                return
+            restore_engine_state(current_engine, snapshot)
+            _restore_session_edit_state(sess, saved_edit_state)
+            if saved_aux is None:
+                sess.pop('value_aux_overrides', None)
+            else:
+                sess['value_aux_overrides'] = saved_aux
+
+        try:
+            for line_type, material_number, period, new_value, aux_column in parsed:
                 resp = apply_volume_change(
                     sess,
                     current_engine,
@@ -518,21 +571,15 @@ def create_edits_blueprint(
                 )
                 if resp.status_code >= 400:
                     payload = resp.get_json(silent=True) or {}
-                    return jsonify({'error': f'Could not import edit: {payload.get("error", "unknown error")}'}), resp.status_code
+                    _roll_back()
+                    return jsonify({'error': f'Could not import edit: {payload.get("error", "unknown error")}. '
+                                             f'Er is niets geïmporteerd.'}), resp.status_code
+                touched.append(material_number)
 
-            value_aux_edits = data.get('value_aux_edits', [])
-            if value_aux_edits:
+            if parsed_aux:
+                touched.append('value_aux_overrides')
                 overrides = sess.setdefault('value_aux_overrides', {})
-                for edit in value_aux_edits:
-                    line_type = edit.get('line_type')
-                    material_number = edit.get('material_number')
-                    if line_type not in value_aux_editable_line_types:
-                        continue
-                    try:
-                        original = float(edit.get('original', 0))
-                        new_value = float(edit.get('new', original))
-                    except (TypeError, ValueError):
-                        continue
+                for line_type, material_number, original, new_value in parsed_aux:
                     key = f'{line_type}||{material_number}'
                     if abs(new_value - original) < 1e-9:
                         overrides.pop(key, None)
@@ -567,7 +614,9 @@ def create_edits_blueprint(
             })
         except Exception as exc:
             import traceback
-            return jsonify({'error': str(exc), 'trace': traceback.format_exc()}), 500
+            _roll_back(force=True)              # alles of niets, ook bij een uitzondering
+            return jsonify({'error': f'{exc}. Er is niets geïmporteerd.',
+                            'trace': traceback.format_exc()}), 500
 
     @bp.route('/api/reset_edits', methods=['POST'])
     @serialized_with_rebuilds

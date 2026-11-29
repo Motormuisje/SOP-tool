@@ -245,17 +245,27 @@ def create_workflow_blueprint(
                     # die andere instantie verankeren op de planningsmaand van
                     # deze pagina: weigeren.
                     wanted = req_data.get('session_id')
-                    if wanted and wanted != sess.get('id'):
+                    # Opnieuw kijken binnen de vergrendeling: een ander venster
+                    # kan een andere instantie geopend hebben terwijl dit
+                    # verzoek wachtte.
+                    current_sess, _current_engine = get_active()
+                    if wanted and wanted != (current_sess or {}).get('id'):
                         return jsonify({
                             'error': 'Intussen is in een ander venster een andere instantie '
                                      'geopend. Er is niets berekend; herlaad de pagina.',
                             'session_changed': True}), 409
                     planning_month = req_data.get('planning_month', None)
                     try:
-                        months_actuals = int(float(req_data.get('months_actuals', 0) or 0))
-                        months_forecast = int(float(req_data.get('months_forecast', 12) or 12))
+                        raw_actuals = float(req_data.get('months_actuals', 0) or 0)
+                        raw_forecast = float(req_data.get('months_forecast', 12) or 12)
+                        months_actuals = int(raw_actuals)
+                        months_forecast = int(raw_forecast)
                     except (TypeError, ValueError, OverflowError):
                         return jsonify({'error': 'Ongeldige waarde voor months_actuals/months_forecast.'}), 400
+                    if raw_actuals != months_actuals or raw_forecast != months_forecast:
+                        # 2,5 maand werd stil 2.
+                        return jsonify({'error': 'months_actuals en months_forecast moeten gehele '
+                                                 'aantallen maanden zijn.'}), 400
                     # The horizon a rebuild will use (master data first): what
                     # is calculated now is what comes back after a restart.
                     months_forecast = resolve_months_forecast(
