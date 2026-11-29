@@ -107,6 +107,78 @@ def fixed_manual_values(row):
         for period, edit in row.manual_edits.items()
     }
 
+def _calc_order(data):
+    """Where a full calculation (planning_engine, step 4) puts a material: BOM
+    level by level, sorted within a level, then the standalone safety-stock
+    materials in their order. The row lists are in this order after a
+    calculation and after a restart; the export (Values_Planning sheet) and
+    the pages follow it."""
+    levels = getattr(data, 'bom_levels', None) or {}
+    standalone = {}
+    for material in (getattr(data, 'safety_stock', None) or {}):
+        if material not in levels:
+            standalone.setdefault(material, len(standalone))
+
+    def place(material):
+        if material in levels:
+            return (0, levels[material], str(material))
+        if material in standalone:
+            return (1, standalone[material], '')
+        return (2, 0, '')
+    return place
+
+
+def _put_rows(current_engine, line_type, drop, new_rows, place):
+    """Replace rows of one line type: drop the rows `drop` matches and put
+    `new_rows` where a full calculation puts them, after the rows that come
+    before or at the same place. Appending them at the end (as before) moved a
+    recalculated material, or one that got new rows by a PAP change, to the
+    end of its line until a restart put it back (strict test G-04)."""
+    rows = [r for r in current_engine.results.get(line_type, []) if not drop(r)]
+    for row in new_rows:
+        key = place(row)
+        low, high = 0, len(rows)          # the lists are in calculation order: binary search
+        while low < high:
+            middle = (low + high) // 2
+            if place(rows[middle]) > key:
+                high = middle
+            else:
+                low = middle + 1
+        rows.insert(low, row)
+    current_engine.results[line_type] = rows
+
+
+def _put_inventory_rows(current_engine, mat, inv_line_types, new_rows, order):
+    """The material's rows on the inventory lines replaced by `new_rows`, each
+    at its place in the calculation order."""
+    by_line = {}
+    for row in new_rows:
+        by_line.setdefault(row.line_type, []).append(row)
+    at_material = lambda r: order(r.material_number)  # noqa: E731
+    for lt in inv_line_types:
+        _put_rows(current_engine, lt, lambda r: r.material_number == mat,
+                  by_line.pop(lt, []), at_material)
+    for lt, rows in by_line.items():
+        if lt in current_engine.results:
+            _put_rows(current_engine, lt, lambda r: False, rows, at_material)
+
+
+def _put_dependency_rows(current_engine, parent, l08_rows, child, l02_rows, order):
+    """With `l08_rows`: the parent's L08 rows replaced. With `child` and
+    `l02_rows`: the child's L02 row from this parent replaced. A full
+    calculation writes L08 per parent in calculation order, and L02 per child
+    in calculation order with its parents in calculation order."""
+    if l08_rows is not None:
+        _put_rows(current_engine, LineType.DEPENDENT_REQUIREMENTS.value,
+                  lambda r: r.material_number == parent, l08_rows,
+                  lambda r: order(r.material_number))
+    if child is not None:
+        _put_rows(current_engine, LineType.DEPENDENT_DEMAND.value,
+                  lambda r: r.material_number == child and r.aux_column == parent,
+                  l02_rows or [],
+                  lambda r: (order(r.material_number), order(r.aux_column)))
+
+
 def _inactive(current_engine, material_number) -> bool:
     """Een materiaal dat in de masterdata staat en inactief is. Een volledige
     doorrekening (planning_engine) slaat het helemaal over: geen regels, en geen
@@ -225,13 +297,8 @@ def recalc_one_material(
         LineType.MIN_TARGET_STOCK.value, LineType.PRODUCTION_PLAN.value,
         LineType.PURCHASE_RECEIPT.value, LineType.PURCHASE_PLAN.value,
     ]
-    for lt in inv_line_types:
-        current_engine.results[lt] = [
-            r for r in current_engine.results.get(lt, []) if r.material_number != mat
-        ]
-    for row in inv_result['rows']:
-        if row.line_type in current_engine.results:
-            current_engine.results[row.line_type].append(row)
+    order = _calc_order(current_engine.data)
+    _put_inventory_rows(current_engine, mat, inv_line_types, inv_result['rows'], order)
 
     if inv_result.get('purch_raw_need'):
         current_engine.all_purch_raw_needs[mat] = inv_result['purch_raw_need']
@@ -276,28 +343,21 @@ def recalc_one_material(
         current_engine.all_purchase_receipts.pop(mat, None)
 
     # Compute dependent requirements and push updated L02/L03 to children
-    current_engine.results[LineType.DEPENDENT_REQUIREMENTS.value] = [
-        r for r in current_engine.results.get(LineType.DEPENDENT_REQUIREMENTS.value, [])
-        if r.material_number != mat
-    ]
     children_demand = {}
+    dr_rows = []
     if inv_result['production_plan'] is not None:
         children_demand = bom_eng.compute_dependent_requirements(mat, inv_result['production_plan'])
         if children_demand:
             dr_rows = bom_eng.create_dependent_requirements_rows(mat, children_demand)
-            current_engine.results[LineType.DEPENDENT_REQUIREMENTS.value].extend(dr_rows)
+    _put_dependency_rows(current_engine, mat, dr_rows, None, None, order)
 
     for child_mat, child_period_demand in children_demand.items():
         if _inactive(current_engine, child_mat):
             continue                  # de ouder houdt zijn L08-regel; de component krijgt niets
-        current_engine.results[LineType.DEPENDENT_DEMAND.value] = [
-            r for r in current_engine.results.get(LineType.DEPENDENT_DEMAND.value, [])
-            if not (r.material_number == child_mat and r.aux_column == mat)
-        ]
         child_l02_new = bom_eng.create_dependent_demand_rows(
             child_mat, {mat: child_period_demand}
         )
-        current_engine.results[LineType.DEPENDENT_DEMAND.value].extend(child_l02_new)
+        _put_dependency_rows(current_engine, mat, None, child_mat, child_l02_new, order)
 
         child_l01_row = next(
             (r for r in current_engine.results.get(LineType.DEMAND_FORECAST.value, [])
@@ -691,11 +751,6 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
         # a subsequent edit would forget prior edited months and recompute them heuristically.
         prior_prod_edits = dict(prod_row.manual_edits) if prod_row and getattr(prod_row, 'manual_edits', None) else {}
         prior_purch_edits = dict(purch_row.manual_edits) if purch_row and getattr(purch_row, 'manual_edits', None) else {}
-        for lt in inv_line_types:
-            current_engine.results[lt] = [
-                r for r in current_engine.results.get(lt, []) if r.material_number != material_number
-            ]
-
         for row in inv_result['rows']:
             if row.line_type == LineType.MIN_TARGET_STOCK.value and l05_row:
                 row.values = dict(l05_row.values)
@@ -704,8 +759,8 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
                 row.manual_edits = prior_prod_edits
             elif row.line_type == LineType.PURCHASE_RECEIPT.value and prior_purch_edits:
                 row.manual_edits = prior_purch_edits
-            if row.line_type in current_engine.results:
-                current_engine.results[row.line_type].append(row)
+        order = _calc_order(current_engine.data)
+        _put_inventory_rows(current_engine, material_number, inv_line_types, inv_result['rows'], order)
 
         if inv_result['production_plan'] is not None:
             current_engine.all_production_plans[material_number] = inv_result['production_plan']
@@ -718,11 +773,8 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
 
         # Rebuild L08 dependent requirements from the (now updated) production plan
         bom_eng = BOMEngine(current_engine.data)
-        current_engine.results[LineType.DEPENDENT_REQUIREMENTS.value] = [
-            r for r in current_engine.results.get(LineType.DEPENDENT_REQUIREMENTS.value, [])
-            if r.material_number != material_number
-        ]
         children_demand = {}
+        dr_rows = []
         prod_row = next((r for r in current_engine.results.get(LineType.PRODUCTION_PLAN.value, [])
                           if r.material_number == material_number), None)
         if prod_row is not None:
@@ -731,20 +783,16 @@ def apply_volume_change(sess, current_engine, line_type, material_number, period
             )
             if children_demand:
                 dr_rows = bom_eng.create_dependent_requirements_rows(material_number, children_demand)
-                current_engine.results[LineType.DEPENDENT_REQUIREMENTS.value].extend(dr_rows)
+        _put_dependency_rows(current_engine, material_number, dr_rows, None, None, order)
 
         # Propagate to child materials: refresh direct L02 links from edited parent
         for child_mat, child_period_demand in children_demand.items():
             if _inactive(current_engine, child_mat):
                 continue              # zoals een volledige doorrekening: geen regels
-            current_engine.results[LineType.DEPENDENT_DEMAND.value] = [
-                r for r in current_engine.results.get(LineType.DEPENDENT_DEMAND.value, [])
-                if not (r.material_number == child_mat and r.aux_column == material_number)
-            ]
             child_l02_new = bom_eng.create_dependent_demand_rows(
                 child_mat, {material_number: child_period_demand}
             )
-            current_engine.results[LineType.DEPENDENT_DEMAND.value].extend(child_l02_new)
+            _put_dependency_rows(current_engine, material_number, None, child_mat, child_l02_new, order)
 
         # Full downstream cascade: recalculate every affected child (and deeper levels)
         inv_eng = InventoryEngine(current_engine.data)

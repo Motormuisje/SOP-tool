@@ -41,6 +41,7 @@ input the app passes to it) is made once and deep-copied per case.
 
 import contextlib
 import copy
+import functools
 import io
 import json
 import math
@@ -64,10 +65,12 @@ from ui.parsers import (
     valuation_params_from_config,
 )
 from ui.pending_edits import aux_str
+from ui.cascade import finish_pap_recalc, recalc_pap_material
 from ui.replay import recalculate_value_results, replay_pending_edits
 from ui.routes.edit_state import create_edit_state_blueprint
 from ui.routes.edits import create_edits_blueprint
 from ui.routes.machines import create_machines_blueprint
+from ui.routes.pap import create_pap_blueprint
 from ui.serializers import planning_value_payload
 from ui.session_store import load_sessions_from_disk, save_sessions_to_disk
 from ui.state_snapshot import (
@@ -82,6 +85,7 @@ from ui.volume_change import (
     SHIFT_HOURS_LOOKUP_FALLBACK,
     VALUE_AUX_EDITABLE_LINE_TYPES,
     apply_volume_change,
+    recalc_one_material,
     recalculate_capacity_and_values,
 )
 
@@ -683,10 +687,36 @@ def _diff_edit_state(live, replay):
     return diffs
 
 
+def _order_key(row):
+    # A material-number aux (the parent on L02, the child on L08) is part of
+    # the place; a computed aux (a ratio, an average) is not.
+    aux = row.aux_column
+    return str(row.material_number), aux if isinstance(aux, str) else ''
+
+
+def _diff_order(section, live_by_lt, replay_by_lt):
+    """The row order per line type, first differing place only. The export
+    (Values_Planning sheet) and the pages follow it: a material that got rows
+    by a live recalculation stood at the end of its line until a restart put
+    it back in its place (strict test G-04)."""
+    diffs = []
+    for line_type in sorted(set(live_by_lt) | set(replay_by_lt)):
+        left = [_order_key(r) for r in live_by_lt.get(line_type) or []]
+        right = [_order_key(r) for r in replay_by_lt.get(line_type) or []]
+        if sorted(left) != sorted(right):
+            continue              # different rows: _diff_rows reports those
+        at = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), None)
+        if at is not None:
+            diffs.append((section, line_type, f'place {at}', '', 'order', left[at], right[at]))
+    return diffs
+
+
 def _compare(live_sess, live_engine, restart_sess, restart_engine):
     cells = _diff_rows('results', live_engine.results, restart_engine.results, with_stock=True)
     cells += _diff_rows('value_results', live_engine.value_results, restart_engine.value_results,
                         with_stock=False)
+    cells += _diff_order('results', live_engine.results, restart_engine.results)
+    cells += _diff_order('value_results', live_engine.value_results, restart_engine.value_results)
     state = _diff_edit_state(_edit_state(live_sess, live_engine),
                              _edit_state(restart_sess, restart_engine))
     return cells, state
@@ -1053,3 +1083,40 @@ def test_reset_puts_back_the_session_pap_together_with_the_rows(golden_fixture_p
     assert live == calculated_with
     rebuilt = get_session_config_overrides(sess, harness.global_config).get('purchased_and_produced')
     assert parse_purchased_and_produced(rebuilt or '') == live
+
+
+def test_pap_gives_a_produced_material_purchase_rows_in_their_place(golden_fixture_path, tmp_path):
+    """Strict test G-04: a PAP split gives a material that was only produced
+    rows on the purchase lines. Live they were appended at the end of their
+    line; after a restart they stood in calculation order, so the
+    Values_Planning sheet of the export came out in another order."""
+    def drive(harness):
+        def recalc(engine, material):
+            recalc_pap_material(engine, material, functools.partial(
+                recalc_one_material, inventory_overrides=harness.sess.get('inventory_overrides') or {}))
+
+        harness.app.register_blueprint(create_pap_blueprint(
+            lambda: (harness.sess, harness.engine),
+            harness.global_config,
+            format_purchased_and_produced,
+            lambda sess, engine: ensure_reset_baseline(sess, engine, SHIFT_HOURS_LOOKUP_FALLBACK),
+            recalc,
+            lambda engine: finish_pap_recalc(engine, harness.sess, recalculate_capacity_and_values),
+            lambda: None,
+            lambda engine: {},
+        ))
+        engine = harness.engine
+        split = engine.data.purchased_and_produced or {}
+        purchased = {str(r.material_number) for r in engine.results[L06_PURCH]}
+        # The first produced material in calculation order: appended at the
+        # end, it lands as far from its place as it can.
+        material = next(str(r.material_number) for r in engine.results[L06_PROD]
+                        if str(r.material_number) not in purchased
+                        and str(r.material_number) not in split)
+        response = harness.client.post('/api/pap', json={'material_number': material, 'fraction': 0.5})
+        _require(response.status_code == 200, response.get_json())
+        _require(material in {str(r.material_number) for r in engine.results[L06_PURCH]},
+                 f'the PAP split gave {material} no purchase row')
+        return [f'PAP {material} = 0.5']
+
+    _run_and_compare(golden_fixture_path, tmp_path, 'PAP split on a produced material', drive)
