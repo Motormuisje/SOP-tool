@@ -6028,6 +6028,18 @@ function _masterDatasetHtml(spec, value) {
         + '</tbody></table>';
 }
 
+// Of de gebruiker een cel veranderde: de browser onthoudt de beginstand van
+// elk veld (defaultValue, defaultChecked, defaultSelected). Een cel zonder
+// invoerveld telt als gewijzigd: wat erin staat is onbekend, dus lezen en
+// controleren zoals voorheen (en weigeren).
+function _masterCellTouched(cell) {
+    const input = cell && cell.querySelector('.master-edit');
+    if (!input) return true;
+    if (input.type === 'checkbox') return input.checked !== input.defaultChecked;
+    if (input.tagName === 'SELECT') return Array.from(input.options).some(o => o.selected !== o.defaultSelected);
+    return input.value !== input.defaultValue;
+}
+
 function _masterCellValue(cell, kind) {
     const input = cell.querySelector('.master-edit');
     if (!input) return undefined;
@@ -6050,6 +6062,7 @@ function collectMasterDataset(dataset) {
     if (spec.kind === 'form') {
         const out = { ...(original || {}) };
         for (const row of document.querySelectorAll('#masterDatasetBody tr[data-master-field]')) {
+            if (!_masterCellTouched(row.cells[1])) continue;     // bewaarde waarde blijft (G-01)
             const parsed = _masterCellValue(row.cells[1], 'number');
             if (parsed === null) return { error: 'Ongeldig getal in het formulier.' };
             out[row.dataset.masterField] = parsed;
@@ -6062,6 +6075,7 @@ function collectMasterDataset(dataset) {
             const field = row.dataset.masterField;
             const input = row.querySelector('.master-edit');
             if (!input) continue;
+            if (!_masterCellTouched(row)) continue;              // bewaarde waarde blijft (G-01)
             if (field === 'forecast_align_to_month') { out[field] = input.checked; continue; }
             const raw = input.value.trim();
             if (field === 'unlimited_capacity_machine') {
@@ -6112,6 +6126,7 @@ function collectMasterDataset(dataset) {
         const out = { ...(original || {}), shift_hours: { ...((original || {}).shift_hours || {}) } };
         for (const row of document.querySelectorAll('#masterDatasetBody tr[data-master-field]')) {
             const field = row.dataset.masterField;
+            if (!_masterCellTouched(row.cells[1])) continue;     // bewaarde waarde blijft (G-01)
             const kind = field === 'default_shift_name' ? 'text' : 'number';
             const parsed = _masterCellValue(row.cells[1], kind);
             if (parsed === null) return { error: `Ongeldig getal bij ${field}.` };
@@ -6126,6 +6141,7 @@ function collectMasterDataset(dataset) {
             out[field] = parsed;
         }
         for (const row of document.querySelectorAll('#masterDatasetBody tr[data-master-shift]')) {
+            if (!_masterCellTouched(row.cells[1])) continue;
             const parsed = _masterCellValue(row.cells[1], 'number');
             if (parsed === null) return { error: `Ongeldig getal bij ploeg ${row.dataset.masterShift}.` };
             if (!(parsed > 0)) return { error: `Uren/maand bij ploeg ${row.dataset.masterShift} moet groter dan 0 zijn.` };
@@ -6162,8 +6178,17 @@ function collectMasterDataset(dataset) {
     }
     if (spec.kind === 'purchase') {
         const value = { ...(original || {}), lead_times: {}, moq: {} };
+        const storedLead = (original || {}).lead_times || {};
+        const storedMoq = (original || {}).moq || {};
         for (const row of document.querySelectorAll('#masterDatasetBody tr[data-master-key]')) {
             const mat = row.dataset.masterKey;
+            if (!_masterCellTouched(row.querySelector('[data-master-col="lead"]'))
+                    && !_masterCellTouched(row.querySelector('[data-master-col="moq"]'))) {
+                // Niet aangeraakt: levertijd en MOQ blijven zoals bewaard (G-01).
+                if (mat in storedLead) value.lead_times[mat] = storedLead[mat];
+                if (mat in storedMoq) value.moq[mat] = storedMoq[mat];
+                continue;
+            }
             const lead = _masterCellValue(row.querySelector('[data-master-col="lead"]'), 'number');
             const moq = _masterCellValue(row.querySelector('[data-master-col="moq"]'), 'number');
             // Number.isFinite i.p.v. '=== null': _masterCellValue geeft ook
@@ -6192,10 +6217,19 @@ function collectMasterDataset(dataset) {
         return { value };
     }
     const byKey = {};
+    const stored = new Set(spec.kind === 'list'
+        ? (original || []).map(item => String(item[spec.key]))
+        : Object.keys(original || {}).map(String));
     for (const row of document.querySelectorAll('#masterDatasetBody tr[data-master-key]')) {
         const patch = {};
         for (const col of spec.cols) {
             const cell = row.querySelector(`[data-master-col="${col[0]}"]`);
+            // Een cel die niemand aanraakte, houdt de bewaarde waarde. Alles
+            // opnieuw van het scherm lezen maakte van bewaren een wijziging
+            // van de hele tabel: 1 werd 1.0, spaties aan het einde gingen
+            // weg, leeg werd '' en een lang getal veranderde op het 16e
+            // cijfer (strenge test G-01).
+            if (stored.has(String(row.dataset.masterKey)) && !_masterCellTouched(cell)) continue;
             const parsed = _masterCellValue(cell, col[2]);
             if (parsed === null) return { error: `Ongeldig getal bij ${row.dataset.masterKey}.` };
             patch[col[0]] = parsed;
