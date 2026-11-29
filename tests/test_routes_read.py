@@ -166,3 +166,19 @@ def test_read_routes_return_400_without_engine(read_route_app, path):
 
     assert response.status_code == 400
     assert response.get_json()["error"] == "No calculations run"
+
+
+def test_results_say_when_they_predate_the_current_master_data(read_route_app, monkeypatch):
+    """Na een wijziging in de masterdata rekent een andere instantie verder met
+    haar vorige berekening tot iemand Calculate klikt; /api/results zegt dat,
+    zodat de pagina het kan melden."""
+    from types import SimpleNamespace as NS
+    import ui.routes.read as read_routes
+    monkeypatch.setattr(read_routes.master_store, 'get_current_master_record', lambda: {'version': 5})
+    read_route_app.engine._resolved_master_source = NS(version=4)
+    fresh = read_route_app.client.get("/api/results").get_json()["master_freshness"]
+    assert fresh == {"built": 4, "current": 5, "stale": True}
+    read_route_app.engine._resolved_master_source = NS(version=5)
+    assert read_route_app.client.get("/api/results").get_json()["master_freshness"]["stale"] is False
+    read_route_app.engine._resolved_master_source = None              # werkboek zonder store
+    assert read_route_app.client.get("/api/results").get_json()["master_freshness"]["stale"] is False

@@ -549,7 +549,7 @@ def test_undo_empty_stack_returns_400(edits_mock_app):
     response = edits_mock_app.client.post("/api/undo")
 
     assert response.status_code == 400
-    assert response.get_json()["error"] == "Nothing to undo"
+    assert response.get_json()["error"] == "Er is niets om ongedaan te maken."
 
 
 @pytest.mark.no_fixture
@@ -624,7 +624,7 @@ def test_redo_empty_stack_returns_400(edits_mock_app):
     response = edits_mock_app.client.post("/api/redo")
 
     assert response.status_code == 400
-    assert response.get_json()["error"] == "Nothing to redo"
+    assert response.get_json()["error"] == "Er is niets om opnieuw te doen."
 
 
 @pytest.mark.no_fixture
@@ -893,3 +893,14 @@ def test_reset_edits_no_clean_engine_returns_400(edits_mock_app):
 
     assert response.status_code == 400
     assert response.get_json()["error"] == "No clean reset baseline available. Recalculate this session first."
+
+
+@pytest.mark.no_fixture
+def test_undo_after_a_restart_explains_why_it_cannot(edits_mock_app):
+    """Na een herstart staan de bewerkingen er nog, maar de geschiedenis van
+    ongedaan maken niet: de melding zegt dat, in plaats van niets te doen."""
+    sess = edits_mock_app.make_session()
+    sess["pending_edits"] = {"01. Demand forecast||M1||||2026-01": {"new_value": 5.0}}
+    response = edits_mock_app.client.post("/api/undo")
+    assert response.status_code == 400
+    assert "sinds de laatste start" in response.get_json()["error"]

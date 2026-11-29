@@ -6,7 +6,7 @@ from typing import Callable
 from flask import Blueprint, jsonify
 
 from modules.inventory_quality_engine import InventoryQualityEngine
-from ui import upload_check
+from ui import master_store, upload_check
 from modules.models import LineType
 from ui.scoping import (
     group_material_set,
@@ -56,6 +56,17 @@ def create_read_blueprint(
             }
 
         response = {'periods': current_engine.data.periods, 'results': results}
+        # Met welke masterdata deze berekening gemaakt is, en welke er nu is.
+        # Na een wijziging in de masterdata rekent een andere instantie verder
+        # met haar vorige berekening tot iemand Calculate klikt; de pagina zegt
+        # dat dan, in plaats van oude cijfers als actueel te tonen.
+        source = getattr(current_engine, '_resolved_master_source', None)
+        built = getattr(source, 'version', None)
+        record = master_store.get_current_master_record()
+        current = record.get('version') if record else None
+        response['master_freshness'] = {
+            'built': built, 'current': current,
+            'stale': built is not None and current is not None and built != current}
         if baseline_results:
             response['baseline_results'] = baseline_results
         response.update(moq_warnings_payload(current_engine))

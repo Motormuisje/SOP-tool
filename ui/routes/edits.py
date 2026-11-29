@@ -338,7 +338,15 @@ def create_edits_blueprint(
         undo_stack = sess.get('undo_stack', [])
         redo_stack = sess.setdefault('redo_stack', [])
         if not undo_stack:
-            return jsonify({'error': 'Nothing to undo'}), 400
+            if sess.get('pending_edits'):
+                # De geschiedenis van ongedaan maken leeft alleen in het geheugen;
+                # de bewerkingen zelf staan op schijf. Na een herstart zijn ze er
+                # dus nog, maar is er niets meer om stap voor stap terug te zetten.
+                return jsonify({'error': 'Ongedaan maken kan alleen voor bewerkingen sinds de '
+                                         'laatste start van het programma. De bewerkingen van '
+                                         'daarvoor blijven staan: zet de cel zelf terug of '
+                                         'gebruik Reset.'}), 400
+            return jsonify({'error': 'Er is niets om ongedaan te maken.'}), 400
 
         # Reverting applies old_values in stack (reverse) order so cells that
         # share a material unwind to the true pre-bulk state.
@@ -353,7 +361,7 @@ def create_edits_blueprint(
         undo_stack = sess.setdefault('undo_stack', [])
         redo_stack = sess.get('redo_stack', [])
         if not redo_stack:
-            return jsonify({'error': 'Nothing to redo'}), 400
+            return jsonify({'error': 'Er is niets om opnieuw te doen.'}), 400
 
         # Reapply in forward (application) order.
         return _move_group(sess, current_engine, redo_stack, undo_stack, 'new_value', forward=True)
