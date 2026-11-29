@@ -205,9 +205,10 @@ def _checked_numbers(dataset: str, value):
             raise _NotANumber(f'ongeldige vorm bij {where} ({field}): hier hoort een tabel.')
         return inner or {}
 
-    def keyed(mapping, label, integer=False, prefix=''):
+    def keyed(mapping, label, integer=False, prefix='', allow_none=True):
         for key in list(mapping):
-            _number_in(mapping, key, f'{prefix}{key}', label, integer, optional=False, keyed=True)
+            _number_in(mapping, key, f'{prefix}{key}', label, integer, optional=False,
+                       keyed=allow_none)
 
     def records(items, where):
         for item in items:
@@ -233,7 +234,10 @@ def _checked_numbers(dataset: str, value):
                 if key in value and value[key] is not None:
                     record(cls, item, key)
         elif dataset == 'purchase' and isinstance(value, dict):
-            keyed(table(value, 'lead_times', 'purchase'), 'lead_times', integer=True)
+            # Een levertijd null liep pas in de hydratie vast (int(None), een
+            # technische melding): als leeg veld weigeren.
+            keyed(table(value, 'lead_times', 'purchase'), 'lead_times', integer=True,
+                  allow_none=False)
             keyed(table(value, 'moq', 'purchase'), 'moq')
             actuals = table(value, 'actuals', 'purchase')
             for material in list(actuals):
