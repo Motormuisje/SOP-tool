@@ -1,5 +1,7 @@
 """Read-only result and dashboard routes."""
 
+import hashlib
+import json
 import logging
 from typing import Callable
 
@@ -22,12 +24,64 @@ from ui.scoping import (
 logger = logging.getLogger(__name__)
 
 
+_STORE_HASHES: dict = {}
+
+
+def _content_hash(master) -> str:
+    try:
+        canonical = json.dumps(master, sort_keys=True, ensure_ascii=True, separators=(',', ':'),
+                               default=str)
+    except TypeError:
+        canonical = repr(master)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+
+
+def master_freshness(engine) -> dict:
+    """Met welke masterdata deze berekening gemaakt is, en welke er nu is.
+
+    Verouderd: een andere versie, of berekend zonder masterdata van de app
+    terwijl die er nu wel is. Bij een gelijk versienummer telt de inhoud: een
+    nieuwe import begint weer bij versie 1."""
+    source = getattr(engine, '_resolved_master_source', None)
+    built = getattr(source, 'version', None)
+    record = master_store.get_current_master_record()
+    current = record.get('version') if record else None
+    if current is None:
+        stale = False
+    elif built is None or built != current:
+        stale = True
+    else:
+        key = (record.get('version'), record.get('imported_at'), record.get('edited_at'))
+        if key not in _STORE_HASHES:
+            _STORE_HASHES.clear()
+            _STORE_HASHES[key] = _content_hash(record.get('master'))
+        built_hash = getattr(engine, '_master_content_hash', None)
+        if built_hash is None:
+            master = getattr(source, 'master_data', None)
+            built_hash = _content_hash(master) if master is not None else None
+            try:
+                engine._master_content_hash = built_hash
+            except AttributeError:
+                pass
+        stale = built_hash is not None and built_hash != _STORE_HASHES[key]
+    return {'built': built, 'current': current, 'stale': stale}
+
+
 def create_read_blueprint(
     get_active: Callable[[], tuple],
     row_payload: Callable[[object], dict],
     moq_warnings_payload: Callable[[object], dict],
 ) -> Blueprint:
     bp = Blueprint('read', __name__)
+
+    @bp.route('/api/master_freshness')
+    def get_master_freshness():
+        """Licht: alleen of de open instantie bij de huidige masterdata hoort
+        (de pagina vraagt het als het venster weer de aandacht krijgt)."""
+        _sess, current_engine = get_active()
+        if current_engine is None:
+            return jsonify({'error': 'No calculations run'}), 400
+        return jsonify(master_freshness(current_engine))
 
     @bp.route('/api/results')
     def get_results():
@@ -56,17 +110,10 @@ def create_read_blueprint(
             }
 
         response = {'periods': current_engine.data.periods, 'results': results}
-        # Met welke masterdata deze berekening gemaakt is, en welke er nu is.
         # Na een wijziging in de masterdata rekent een andere instantie verder
         # met haar vorige berekening tot iemand Calculate klikt; de pagina zegt
         # dat dan, in plaats van oude cijfers als actueel te tonen.
-        source = getattr(current_engine, '_resolved_master_source', None)
-        built = getattr(source, 'version', None)
-        record = master_store.get_current_master_record()
-        current = record.get('version') if record else None
-        response['master_freshness'] = {
-            'built': built, 'current': current,
-            'stale': built is not None and current is not None and built != current}
+        response['master_freshness'] = master_freshness(current_engine)
         if baseline_results:
             response['baseline_results'] = baseline_results
         response.update(moq_warnings_payload(current_engine))
@@ -206,21 +253,18 @@ def create_read_blueprint(
         except Exception:
             logger.exception("InventoryQualityEngine failed; dashboard will show empty quality data")
 
-        demand_trend = {}
-        for row in current_engine.results.get(LineType.TOTAL_DEMAND.value, []):
-            for period in periods:
-                demand_trend[period] = round(demand_trend.get(period, 0.0) + row.values.get(period, 0.0), 1)
+        # Eerst optellen, dan één keer afronden: na elke optelling afronden
+        # liet duizend bijdragen van 0,04 op 0 uitkomen in plaats van 40.
+        def _trend(line_type):
+            totals = {period: 0.0 for period in periods}
+            for row in current_engine.results.get(line_type, []):
+                for period in periods:
+                    totals[period] += row.values.get(period, 0.0) or 0.0
+            return {period: round(value, 1) for period, value in totals.items()}
 
-        inventory_trend = {}
-        target_trend = {}
-        for row in current_engine.results.get(LineType.INVENTORY.value, []):
-            for period in periods:
-                inventory_trend[period] = round(
-                    inventory_trend.get(period, 0.0) + row.values.get(period, 0.0), 1
-                )
-        for row in current_engine.results.get(LineType.MIN_TARGET_STOCK.value, []):
-            for period in periods:
-                target_trend[period] = round(target_trend.get(period, 0.0) + row.values.get(period, 0.0), 1)
+        demand_trend = _trend(LineType.TOTAL_DEMAND.value)
+        inventory_trend = _trend(LineType.INVENTORY.value)
+        target_trend = _trend(LineType.MIN_TARGET_STOCK.value)
 
         payload = {
             'periods': periods,

@@ -59,15 +59,16 @@ def scoped_marker(group: dict, data) -> dict:
 
 
 def scope_trend(rows: Iterable, materials: set, periods: List[str]) -> Dict[str, float]:
-    """Sum row values per period over the group's rows — same accumulate-and-
-    round(1) semantics as the unscoped trends in ui/routes/read.py."""
+    """Sum row values per period over the group's rows, then round once to
+    one decimal, as the unscoped trends in ui/routes/read.py. (Rounding after
+    every addition let a thousand contributions of 0.04 come out at 0.)"""
     trend: Dict[str, float] = {}
     for row in rows:
         if str(row.material_number) not in materials:
             continue
         for period in periods:
-            trend[period] = round(trend.get(period, 0.0) + row.values.get(period, 0.0), 1)
-    return trend
+            trend[period] = trend.get(period, 0.0) + (row.values.get(period, 0.0) or 0.0)
+    return {period: round(value, 1) for period, value in trend.items()}
 
 
 def material_l07_hours_by_machine(l07_rows: Iterable, materials: Optional[set],
