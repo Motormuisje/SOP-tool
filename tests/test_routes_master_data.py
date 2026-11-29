@@ -656,3 +656,15 @@ def test_parse_locale_number_follows_the_screen():
     assert parse_locale_number('\xa012\xa0') == 12.0
     assert parse_locale_number('12,5\x85') is None
     assert parse_locale_number(10 ** 400) is None
+
+
+def test_a_lead_time_null_is_refused_as_an_empty_field(md_app):
+    """Een levertijd null gaf een technische melding uit de hydratie
+    (int() ... 'NoneType'); nu dezelfde weigering als een leeg verplicht veld."""
+    master = _seed_store(md_app.store)
+    purchase = json.loads(json.dumps(master['purchase']))
+    target = sorted(purchase['lead_times'])[0]
+    purchase['lead_times'][target] = None
+    res = md_app.client.patch('/api/master_data/purchase', json={'value': purchase})
+    assert res.status_code == 400
+    assert f'leeg veld bij {target} (lead_times)' in res.get_json()['error']
