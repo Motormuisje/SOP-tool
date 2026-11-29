@@ -240,6 +240,16 @@ def create_workflow_blueprint(
                     else:
                         req_data = request.form.to_dict() or {}
 
+                    # De pagina noemt de instantie die ze toont. Heeft een ander
+                    # venster intussen een andere geopend, dan zou deze berekening
+                    # die andere instantie verankeren op de planningsmaand van
+                    # deze pagina: weigeren.
+                    wanted = req_data.get('session_id')
+                    if wanted and wanted != sess.get('id'):
+                        return jsonify({
+                            'error': 'Intussen is in een ander venster een andere instantie '
+                                     'geopend. Er is niets berekend; herlaad de pagina.',
+                            'session_changed': True}), 409
                     planning_month = req_data.get('planning_month', None)
                     try:
                         months_actuals = int(float(req_data.get('months_actuals', 0) or 0))

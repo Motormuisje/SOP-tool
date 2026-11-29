@@ -1307,3 +1307,15 @@ def test_failing_upload_restores_stdout(workflow_error_app):
 
     assert response.status_code == 400
     assert sys.stdout is orig
+
+
+@pytest.mark.no_fixture
+def test_calculate_for_another_instance_than_the_open_one_is_refused(workflow_calculate_app, tmp_path):
+    """Een pagina die nog een andere instantie toont (een ander venster opende
+    intussen een andere), mag die niet op haar eigen planningsmaand verankeren."""
+    workflow_calculate_app.add_session(file_path=str(tmp_path / "workbook.xlsm"))
+    response = workflow_calculate_app.client.post("/api/calculate", json={
+        "planning_month": "2025/12", "months_actuals": 6, "months_forecast": 12,
+        "session_id": "een-andere-instantie"})
+    assert response.status_code == 409
+    assert response.get_json()["session_changed"] is True
