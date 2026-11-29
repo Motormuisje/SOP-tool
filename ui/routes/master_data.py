@@ -987,6 +987,12 @@ def create_master_data_blueprint(
         value, error = _checked_numbers(dataset, value)
         if error:
             return jsonify({'error': f'Wijziging geweigerd: {error}'}), 400
+        # Wat niet veranderde, blijft zoals het bewaard was, zoals bij de
+        # import van het masterwerkboek: in de browser is 0.0 gewoon 0 en ''
+        # hetzelfde als leeg, dus bewaren zonder te wijzigen maakte van de
+        # hele dataset een wijziging (strenge test G-01).
+        from modules.master_workbook import absorb_equivalents
+        value = absorb_equivalents((record.get('master') or {}).get(dataset), value)
         candidate = dict(record.get('master') or {})
         candidate[dataset] = value
         error, warnings = _validate_dataset_values(dataset, value, candidate)

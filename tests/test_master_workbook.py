@@ -8,6 +8,7 @@ import pytest
 from modules.master_data import serialize_master
 from modules.master_workbook import (
     MasterWorkbookError,
+    absorb_equivalents,
     export_master_workbook,
     parse_master_workbook,
 )
@@ -237,3 +238,15 @@ def test_absorb_equivalents_treats_iso_date_forms_as_equal():
     # Echte wijzigingen blijven wijzigingen.
     assert absorb_equivalents('2026-01-01', '2026-02-01T00:00:00') == '2026-02-01T00:00:00'
     assert absorb_equivalents('2026-01-01T12:30:00', '2026-01-01') == '2026-01-01'
+
+
+def test_an_unchanged_whole_number_keeps_its_stored_form():
+    """Strenge test G-01: een ongewijzigde rondgang via het werkboek maakte van
+    elke 1 een 1.0 (blad FTE requirements van de export toonde '1.0'), want
+    gelijk (1 == 1.0) gaf de inkomende vorm terug. Een Excel-cel kent het
+    verschil niet; de bewaarde vorm blijft. True blijft een bool."""
+    previous = {'a': 1, 'b': 0.0, 'c': True, 'd': 2}
+    incoming = {'a': 1.0, 'b': 0, 'c': True, 'd': 2.5}
+    assert absorb_equivalents(previous, incoming) == {'a': 1, 'b': 0.0, 'c': True, 'd': 2.5}
+    assert type(incoming['a']) is int and type(incoming['b']) is float
+    assert absorb_equivalents({'x': 1}, {'x': True}) == {'x': True}

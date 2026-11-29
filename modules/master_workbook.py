@@ -771,7 +771,13 @@ def absorb_equivalents(previous, incoming):
                 incoming[i] = absorb_equivalents(prev_by_id[ident], item)
         return incoming
     if incoming == previous:
-        return incoming
+        # 1 == 1.0: equal, so the stored form stays. Returning `incoming`
+        # turned every whole number into 1.0 after an unchanged round trip
+        # (the FTE requirements sheet then showed '1.0'). A bool keeps its
+        # own type (True == 1 as well).
+        if isinstance(incoming, bool) != isinstance(previous, bool):
+            return incoming
+        return previous
     if incoming in (None, '') and previous in (None, ''):
         return previous
     if (isinstance(incoming, (int, float)) and isinstance(previous, (int, float))
