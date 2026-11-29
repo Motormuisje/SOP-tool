@@ -80,14 +80,15 @@ def test_dashboard_scoped_trends_and_financials(scoped_app):
     _activate(scoped_app.sess, mats)
     payload = scoped_app.client.get('/api/dashboard').get_json()
 
-    # Trends: exact dezelfde accumulate-and-round als de route, over de groep.
-    expected = {}
+    # Trends: eerst optellen over de groep, dan één keer afronden, zoals de
+    # route. (Na elke optelling afronden liet de som afdrijven.)
+    sums = {}
     for row in engine.results.get(LineType.TOTAL_DEMAND.value, []):
         if str(row.material_number) not in set(mats):
             continue
         for period in engine.data.periods:
-            expected[period] = round(
-                expected.get(period, 0.0) + row.values.get(period, 0.0), 1)
+            sums[period] = sums.get(period, 0.0) + (row.values.get(period, 0.0) or 0.0)
+    expected = {period: round(value, 1) for period, value in sums.items()}
     assert payload['demand_trend'] == expected
     assert sum(expected.values()) > 0
 
