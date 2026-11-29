@@ -2955,10 +2955,11 @@ async function runCalc() {
         const res = await fetch('/api/calculate', { 
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ planning_month: planningMonth, months_actuals: monthsActuals, months_forecast: monthsForecast })
+            body: JSON.stringify({ planning_month: planningMonth, months_actuals: monthsActuals,
+                                   months_forecast: monthsForecast, session_id: state.activeSessionId || null })
         });
         const data = await res.json();
-        if (data.error) { _restoreEditStateAfterFailedCalc(); notify(data.error, 'error', 4200); status('Error'); return; }
+        if (data.error) { _restoreEditStateAfterFailedCalc(); notify(data.error, 'error', data.session_changed ? 9000 : 4200); status('Error'); return; }
         // Show engine output in Log tab
         const logEl = document.getElementById('log');
         if (logEl) logEl.innerHTML = '';
@@ -3323,8 +3324,30 @@ async function _renderDashboardOrDefer() {
     else { state.dashboardDirty = true; }
 }
 
+function _renderMasterFreshness(freshness) {
+    // Een berekening van vóór de huidige masterdata: zeggen, tot Calculate.
+    let banner = document.getElementById('masterStaleBanner');
+    const stale = !!(freshness && freshness.stale);
+    if (!stale) { if (banner) banner.style.display = 'none'; return; }
+    if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'masterStaleBanner';
+        banner.setAttribute('role', 'status');
+        banner.style.cssText = 'margin:8px 16px;padding:8px 12px;border-radius:8px;font-size:13px;'
+            + 'background:rgba(251,191,36,0.15);border:1px solid rgba(251,191,36,0.6);color:#fbbf24';
+        const host = document.getElementById('dashboard-tab');
+        if (host && host.parentNode) host.parentNode.insertBefore(banner, host);
+        else document.body.prepend(banner);
+    }
+    banner.textContent = `Deze cijfers zijn berekend met masterdata versie ${freshness.built}; `
+        + `de masterdata is nu versie ${freshness.current}. Klik "Calculate actieve instantie" `
+        + `om ze bij te werken; tot dan horen de cijfers en exports bij de vorige versie.`;
+    banner.style.display = '';
+}
+
 async function loadResults() {
     const res = await fetch('/api/results'); const data = await res.json();
+    _renderMasterFreshness(data.master_freshness);
     state.results = data.results; state.periods = data.periods; state.lineTypes = Object.keys(data.results).sort();
     state.moqRawNeeds = data.moq_raw_needs || {};
     // UoM guard: verdachten horen bij de geladen data; vers ophalen zodat de
@@ -6002,7 +6025,10 @@ function _masterCellValue(cell, kind) {
     if (kind === 'bool') return input.checked;
     const raw = input.value.trim();
     if (kind === 'number') {
-        if (raw === '') return 0;
+        // Leeg is 'niet ingevuld' en wordt geweigerd (null → foutmelding bij
+        // de aanroeper). Leeg stil als 0 opslaan schakelde o.a. de
+        // OEE-correctie uit; wil je echt nul, typ dan 0.
+        if (raw === '') return null;
         const parsed = parseLocaleNumber(raw);
         return Number.isNaN(parsed) ? null : parsed;
     }
@@ -6058,7 +6084,8 @@ function collectMasterDataset(dataset) {
             } else if (field === 'forecast_months' || field === 'forecast_actuals_months') {
                 const n = parseLocaleNumber(raw || '0');
                 if (Number.isNaN(n) || n < 1) return { error: `Ongeldig aantal maanden bij ${field}.` };
-                out[field] = Math.round(n);
+                if (!Number.isInteger(n)) return { error: `Het aantal maanden bij ${field} moet een geheel getal zijn.` };
+                out[field] = n;
             } else if (field === 'initial_date') {
                 if (!/^\d{4}-\d{2}(-\d{2})?/.test(raw)) return { error: 'Startmaand moet JJJJ-MM(-DD) zijn.' };
                 const norm = raw.length === 7 ? raw + '-01' : raw;
@@ -6138,12 +6165,17 @@ function collectMasterDataset(dataset) {
                 return { error: `Ongeldig getal bij ${mat}.` };
             }
             if (lead < 0) return { error: `Lead time bij ${mat} kan niet negatief zijn.` };
+            // Een levertijd is een geheel aantal maanden: '2,5' weigeren in
+            // plaats van stil naar 3 af te ronden (de server weigert het ook).
+            if (!Number.isInteger(lead)) return { error: `Lead time bij ${mat} moet een geheel aantal maanden zijn.` };
+            // Een negatieve MOQ is geen 'geen MOQ': zeggen in plaats van stil leeg.
+            if (moq < 0) return { error: `MOQ bij ${mat} kan niet negatief zijn.` };
             // Lead time 0 is een GELDIGE waarde (direct beschikbaar) en moet
             // bewaard blijven. De loader schrijft 0 ook weg; laten we hem hier
             // vallen, dan valt get_lead_time terug op de VBA-default 1 -- die
             // hoort alleen te gelden voor materialen die NIET in de Purchase
             // sheet staan. Het inkoopplan schoof daardoor stil een maand op.
-            value.lead_times[mat] = Math.round(lead);
+            value.lead_times[mat] = lead;
             if (moq > 0) value.moq[mat] = moq;
         }
         // Membership volgt de MOQ-regel: alleen materialen met een MOQ.
@@ -9475,7 +9507,7 @@ async function undoEdit() {
     try {
         const res = await fetch('/api/undo', { method: 'POST' });
         const data = await res.json();
-        if (data.error) { log('Undo: ' + data.error); return; }
+        if (data.error) { log('Undo: ' + data.error); notify(data.error, 'info', 7000); return; }
         await _applyVolumeChangeResult(data);
         _syncPendingEditsToServer();
         log('Undo applied.');
@@ -9488,7 +9520,7 @@ async function redoEdit() {
     try {
         const res = await fetch('/api/redo', { method: 'POST' });
         const data = await res.json();
-        if (data.error) { log('Redo: ' + data.error); return; }
+        if (data.error) { log('Redo: ' + data.error); notify(data.error, 'info', 7000); return; }
         await _applyVolumeChangeResult(data);
         _syncPendingEditsToServer();
         log('Redo applied.');
@@ -15831,6 +15863,14 @@ function filterConfigSections(query) {
 }
 
 async function loadConfigTab() {
+    // Herladen met Config open roept deze functie al aan terwijl het script nog
+    // wordt ingelezen; de toestand hieronder (let/const verderop) bestaat dan
+    // nog niet ('Cannot access _cfgDirtyInit before initialization'). Wachten
+    // tot het hele script gelezen is.
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => { loadConfigTab(); }, { once: true });
+        return;
+    }
     _cfgInitDirtyTracking();
     if (!_cfgNavBuilt) { _cfgNavBuilt = true; _buildConfigNav(); }
     _cfgNavSticky();

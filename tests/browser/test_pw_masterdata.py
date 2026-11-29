@@ -525,3 +525,73 @@ def test_statuskaart_toont_de_aantallen_van_de_store(browser_page, golden_fixtur
         requests.patch(base_url + "/api/master_data/purchase",
                        json={"value": purchase}, timeout=120)
     assert page.js_errors == []
+
+
+def test_herladen_met_config_open_geeft_geen_fout(browser_page, golden_fixture_path):
+    """Met Config als open tab roept het herladen loadConfigTab aan terwijl het
+    script nog wordt ingelezen; dat gaf 'Cannot access _cfgDirtyInit before
+    initialization'. De tab moet gewoon openen, zonder fout."""
+    page = browser_page
+    _prepare(page, golden_fixture_path)
+    _open_config(page)
+    page.evaluate("() => _saveUiPrefs()")         # de open tab staat in de voorkeuren
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))   # een niet-opgevangen fout
+    page.reload()
+    page.wait_for_function(
+        "() => !document.getElementById('config-tab').classList.contains('hidden')", timeout=30000)
+    page.wait_for_timeout(1500)
+    assert [e for e in errors + page.js_errors if 'before initialization' in e] == [], errors
+
+
+def test_geen_kommagetal_of_negatief_getal_waar_het_niet_kan(browser_page, golden_fixture_path):
+    """Een levertijd en een horizon zijn gehele getallen: '2,5' werd stil 3 en
+    '12,5' stil 13. Een MOQ '-3' werd stil een lege MOQ. Nu een melding, en er
+    vertrekt geen PATCH."""
+    page = browser_page
+    base_url = page.server["base_url"]
+    _prepare(page, golden_fixture_path)
+    version_before = _version(base_url)
+    posted = []
+    page.on("request", lambda req: posted.append(req.url) if req.method == "PATCH" else None)
+
+    purchase = _dataset(base_url, "purchase")
+    target = sorted(purchase.get("lead_times") or {})[0]
+    for column, value, words in (("lead", "2,5", "geheel aantal maanden"),
+                                 ("moq", "-3", "kan niet negatief")):
+        _open_dataset(page, "purchase")
+        _set_cell(page, target, column, value)
+        page.evaluate("() => saveMasterDataset('purchase')")
+        page.wait_for_function(
+            "(w) => (window.__alerts || []).some(a => a.includes(w))", arg=words, timeout=15000)
+
+    _open_dataset(page, "config")
+    page.fill('#masterDatasetBody tr[data-master-field="forecast_months"] .master-edit', "12,5")
+    page.evaluate("() => saveMasterDataset('config')")
+    page.wait_for_function(
+        "() => (window.__alerts || []).some(a => a.includes('geheel getal'))", timeout=15000)
+
+    assert [u for u in posted if "/api/master_data/" in u] == []
+    assert _version(base_url) == version_before
+
+
+def test_een_leeg_getalveld_wordt_niet_stil_nul(browser_page, golden_fixture_path):
+    """Een leeg getalveld werd in het venster stil 0 (OEE, veiligheidsvoorraad,
+    ...). Leeg is 'niet ingevuld': een melding, en er vertrekt geen PATCH."""
+    page = browser_page
+    base_url = page.server["base_url"]
+    _prepare(page, golden_fixture_path)
+    version_before = _version(base_url)
+    machines = _dataset(base_url, "machines")
+    target = str(machines[0]["machine_code"])
+    posted = []
+    page.on("request", lambda req: posted.append(req.url) if req.method == "PATCH" else None)
+    _open_dataset(page, "machines")
+    _set_cell(page, target, "oee", "")
+    page.evaluate("() => saveMasterDataset('machines')")
+    page.wait_for_function(
+        "(key) => (window.__alerts || []).some(a => a.startsWith('Ongeldig') && a.includes(key))",
+        arg=target, timeout=15000)
+    assert [u for u in posted if "/api/master_data/" in u] == []
+    assert _version(base_url) == version_before
+    assert _dataset(base_url, "machines") == machines
