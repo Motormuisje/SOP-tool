@@ -180,5 +180,26 @@ def test_results_say_when_they_predate_the_current_master_data(read_route_app, m
     assert fresh == {"built": 4, "current": 5, "stale": True}
     read_route_app.engine._resolved_master_source = NS(version=5)
     assert read_route_app.client.get("/api/results").get_json()["master_freshness"]["stale"] is False
-    read_route_app.engine._resolved_master_source = None              # werkboek zonder store
+    # Berekend zonder masterdata van de app, terwijl die er nu wel is: verouderd.
+    read_route_app.engine._resolved_master_source = None
+    assert read_route_app.client.get("/api/results").get_json()["master_freshness"]["stale"] is True
+    # Zonder masterdata van de app: niets om bij achter te lopen.
+    monkeypatch.setattr(read_routes.master_store, 'get_current_master_record', lambda: None)
     assert read_route_app.client.get("/api/results").get_json()["master_freshness"]["stale"] is False
+    # Hetzelfde versienummer met andere inhoud (een nieuwe import begint weer bij 1).
+    monkeypatch.setattr(read_routes.master_store, 'get_current_master_record',
+                        lambda: {'version': 5, 'imported_at': 'later', 'master': {'materials': ['ander']}})
+    read_route_app.engine._resolved_master_source = NS(version=5, master_data={'materials': ['oud']})
+    read_route_app.engine._master_content_hash = None
+    assert read_route_app.client.get("/api/master_freshness").get_json()["stale"] is True
+
+
+def test_the_dashboard_trend_rounds_the_total_not_each_addition(read_route_app):
+    """Duizend materialen met elk 0,04 in een maand: het trendtotaal is 40,0.
+    Afronden na elke optelling gaf 0,0."""
+    from types import SimpleNamespace as NS
+    periods = read_route_app.engine.data.periods
+    read_route_app.engine.results[LineType.TOTAL_DEMAND.value] = [
+        NS(material_number=f"M{i}", values={periods[0]: 0.04}) for i in range(1000)]
+    trend = read_route_app.client.get("/api/dashboard").get_json()["demand_trend"]
+    assert trend[periods[0]] == pytest.approx(40.0)

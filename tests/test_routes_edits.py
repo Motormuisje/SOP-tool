@@ -903,4 +903,42 @@ def test_undo_after_a_restart_explains_why_it_cannot(edits_mock_app):
     sess["pending_edits"] = {"01. Demand forecast||M1||||2026-01": {"new_value": 5.0}}
     response = edits_mock_app.client.post("/api/undo")
     assert response.status_code == 400
-    assert "sinds de laatste start" in response.get_json()["error"]
+    assert "geen geschiedenis om ongedaan te maken" in response.get_json()["error"]
+
+
+@pytest.mark.no_fixture
+def test_an_import_with_a_bad_line_changes_nothing(edits_mock_app):
+    """Eerst een geldige regel, dan een die geen getal is: vroeger stond de eerste
+    al toegepast achter een fout 500. Nu wordt alles eerst nagekeken."""
+    edits_mock_app.make_session()
+    body = {"edits": [
+        {"line_type": LineType.DEMAND_FORECAST.value, "material_number": "MAT-1",
+         "period": "2025-12", "new": 200.0},
+        {"line_type": LineType.DEMAND_FORECAST.value, "material_number": "MAT-1",
+         "period": "2026-01", "new": "bad"},
+    ], "value_aux_edits": []}
+    response = edits_mock_app.client.post("/api/edits/import", json=body)
+    assert response.status_code == 400 and "niets geïmporteerd" in response.get_json()["error"]
+    assert edits_mock_app.volume_calls == []
+    assert edits_mock_app.save_calls == []
+
+
+@pytest.mark.no_fixture
+def test_undo_redo_and_the_edits_export_refuse_another_instance(edits_mock_app):
+    """Een venster dat nog een andere instantie toont, mag die van een ander
+    venster niet ongedaan maken of exporteren."""
+    edits_mock_app.make_session()
+    for path in ("/api/undo", "/api/redo"):
+        response = edits_mock_app.client.post(path, json={"session_id": "een-andere"})
+        assert response.status_code == 409 and response.get_json()["session_changed"] is True
+    response = edits_mock_app.client.get("/api/edits/export?session_id=een-andere")
+    assert response.status_code == 409
+
+
+@pytest.mark.no_fixture
+def test_a_value_aux_that_is_not_finite_is_refused(edits_mock_app):
+    edits_mock_app.make_session()
+    for value in ("NaN", "inf", "1e309"):
+        response = edits_mock_app.client.post("/api/update_value_aux", json={
+            "line_type": "x", "material_number": "MAT-1", "new_value": value})
+        assert response.status_code == 400, value
