@@ -1059,3 +1059,21 @@ def test_adding_a_master_material_that_another_added_product_uses(shop):
         'starting_stock': 5.0})
     assert response.status_code == 200, response.get_json()
     assert sorted(p['material_number'] for p in shop.sess['added_products']) == [NEW, '900000002']
+
+
+@pytest.mark.parametrize('number', ['NA', 'N/A', 'null', 'NULL', 'None', 'nan'])
+def test_a_number_excel_reads_as_an_empty_cell_is_refused_when_added_and_never_written(shop, number):
+    """Een nummer als 'NA' leest pandas als lege cel. Een aangekocht product met
+    alleen een forecast kwam zo in het forecastbestand en de masterdata; in het
+    masterwerkboek (exporteren en weer inlezen) raakte het daarna zijn nummer
+    kwijt. Toevoegen weigert zo'n nummer; een overlay die er toch een heeft,
+    schrijft niets."""
+    response = shop.client.post('/api/products/added', json={**PRODUCT, 'material_number': number})
+    assert response.status_code == 400
+    assert 'lege cel' in response.get_json()['error']
+    add(shop)
+    shop.sess['added_products'][0]['material_number'] = number      # van vóór deze regel
+    folders_before, version = folders(shop), master_version()
+    response = write_back(shop)
+    assert response.status_code == 400 and 'niets geschreven' in response.get_json()['error']
+    assert folders(shop) == folders_before and master_version() == version

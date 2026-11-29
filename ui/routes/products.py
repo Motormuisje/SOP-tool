@@ -23,6 +23,7 @@ from flask import Blueprint, current_app, jsonify, request, send_file
 
 from ui.serializers import row_payload
 from modules import product_writeback
+from modules.extract_writer import NA_TEXTS
 from modules.forecast_adjustments import ADJUSTMENTS_KEY
 from modules.product_overlay import normalize_material_number, validate_added_product
 from ui.locks import engine_rebuild_lock
@@ -45,6 +46,14 @@ _OUTCOME_WAIT_SECONDS = 900
 # dat het doorvoeren zelf nooit raakt: blijft staan als het doorvoeren de sessie
 # terugzet.
 _KEPT_ON_ROLLBACK = ('custom_name', 'comments', 'material_groups', 'active_material_group')
+
+
+def _unreadable_number(number: str) -> str:
+    # Een nummer als 'NA' of 'null' leest pandas als lege cel: in het
+    # masterwerkboek (exporteren en weer inlezen) of een bronbestand zou het
+    # product zijn nummer kwijtraken.
+    return (f"Het materiaalnummer '{number}' wordt bij het inlezen van een Excel-bestand als "
+            f"lege cel gelezen; geef het product een ander nummer.")
 
 
 def _current_products(sess, engine) -> list:
@@ -194,6 +203,8 @@ def create_products_blueprint(
             old_products = _current_products(sess, engine)
             old_numbers = {str(p.get('material_number')) for p in old_products}
             mn = normalize_material_number(product.get('material_number'))
+            if mn and mn in NA_TEXTS:
+                return jsonify({'error': _unreadable_number(mn)}), 400
             try:
                 sanitized = validate_added_product(
                     product,
@@ -334,6 +345,9 @@ def create_products_blueprint(
             return {'error': str(exc)}, 400
         if not products:
             return {'error': 'Deze instantie heeft geen toegevoegde producten.'}, 400
+        unreadable = [p['material_number'] for p in products if p['material_number'] in NA_TEXTS]
+        if unreadable:
+            return {'error': _unreadable_number(unreadable[0]) + ' Er is niets geschreven.'}, 400
         files = _files_of(sess)
         if files is None:
             return {'error': 'Deze instantie is uit één werkboek gemaakt. Schrijven naar de '
