@@ -131,9 +131,48 @@ def _known_material_numbers(data) -> Set[str]:
     return known
 
 
+def numbers_in_files(data, overlay_numbers: Iterable[str] = ()) -> Set[str]:
+    """Material numbers the monthly files themselves name: a BOM endpoint, a
+    routing, a stock row or a forecast row. A number that is known only because
+    the master data lists it is not in here.
+
+    ``overlay_numbers`` are the numbers of added products. In the data of a
+    running instance their BOM edges are already in ``data.bom`` (the overlay),
+    but they are not in the files: an edge with one of them at either end is
+    skipped."""
+    skip = set(overlay_numbers)
+    numbers: Set[str] = set()
+    for b in data.bom:
+        if b.parent_material in skip or b.component_material in skip:
+            continue
+        numbers.add(b.parent_material)
+        numbers.add(b.component_material)
+    numbers.update(str(m) for m in (getattr(data, 'routing', None) or {}))
+    numbers.update(str(m) for m in (getattr(data, 'stock_levels', None) or {}))
+    numbers.update(str(m) for m in (getattr(data, 'forecasts', None) or {}))
+    return numbers
+
+
+def _same_name(a, b) -> bool:
+    return ' '.join(str(a or '').split()).casefold() == ' '.join(str(b or '').split()).casefold()
+
+
 def validate_added_product(product: dict, data=None, other_added: Iterable[dict] = (),
-                           allow_numbers: Iterable[str] = ()) -> dict:
+                           allow_numbers: Iterable[str] = (),
+                           master_only_ok: bool = False,
+                           overlay_numbers: Iterable[str] = ()) -> dict:
     """Normalize and validate one AddedProduct dict.
+
+    ``master_only_ok`` is for a rebuild: a product whose number the master data
+    lists under the SAME name, and that the files do not name, is accepted; the
+    product as it was added is what the instance plans with, and the loader
+    says so in a load warning. That is what adding the product to the master
+    data leaves behind (the checkbox in the product dialog, or writing it to
+    the source files from another instance): without this, every later rebuild
+    of the instance failed. A master material under another name is another
+    product and stays refused, with a message that says so. The product routes
+    use the same rule when a product is added, so that the outcome never
+    depends on whether the engine in memory predates the latest master change.
 
     ``data`` is a loaded DataLoader (skipped-checks mode when None, for pure
     shape tests). ``other_added`` are the OTHER overlay products (excluding
@@ -142,6 +181,9 @@ def validate_added_product(product: dict, data=None, other_added: Iterable[dict]
     routes validate against a LIVE engine whose data already contains the
     current overlay, so an edit of an existing added product must not be
     rejected as a collision with itself.
+    ``overlay_numbers`` are, for such a LIVE engine, the added products whose
+    BOM edges are already in ``data.bom``: those edges are not in the files.
+    Leave it empty for freshly loaded data, where every edge is a file row.
     Returns the sanitized dict; raises ValueError (Dutch) on invalid input.
     """
     if not isinstance(product, dict):
@@ -175,7 +217,17 @@ def validate_added_product(product: dict, data=None, other_added: Iterable[dict]
     known: Set[str] = set()
     if data is not None:
         known = _known_material_numbers(data)
-        if mn in known and mn not in set(allow_numbers):
+        collides = mn in known and mn not in set(allow_numbers)
+        if collides and master_only_ok and mn not in numbers_in_files(data, overlay_numbers):
+            registered = (getattr(data, 'materials', None) or {}).get(mn)
+            if registered is not None and _same_name(registered.name, name):
+                collides = False
+            elif registered is not None:
+                raise ValueError(
+                    f'Materiaalnummer {mn} staat in de masterdata als "{registered.name}", een '
+                    f'ander product dan het hier toegevoegde "{name}". Verwijder het toegevoegde '
+                    f'product of geef het een eigen nummer.')
+        if collides:
             raise ValueError(
                 f'Materiaalnummer {mn} bestaat al in het bronbestand. '
                 f'Kies een eigen nummerreeks (bijv. 9xxxxxxxx).')
@@ -365,6 +417,31 @@ def check_overlay_cycles(data, added_products: List[dict]) -> None:
                     stack.append(child)
 
 
+def material_of(p: dict) -> Material:
+    """The Material an added product is planned as. One place, so that a
+    product written to the master data (modules/product_writeback.py) is the
+    same material as the one the overlay injects."""
+    ptype = ProductType.from_string(p['product_type'])
+    return Material(
+        material_number=p['material_number'],
+        name=p['name'],
+        product_type=ptype,
+        product_family=p['product_family'],
+        spc_product='',
+        product_cluster='',
+        product_name=p['name'],
+        # Compound production-line / truck / control-room semantics are
+        # workbook-only; added products never participate.
+        production_line=None,
+        grouped_production_line=None,
+        mill_machine_group=None,
+        packaging_machine_group=None,
+        default_inventory_value=p['default_inventory_value'],
+        is_active=True,
+        product_type_raw=ptype.value,
+    )
+
+
 def apply_product_overlay(data, added_products: List[dict]) -> None:
     """Inject added products into a loaded DataLoader (STEP 1c).
 
@@ -380,8 +457,11 @@ def apply_product_overlay(data, added_products: List[dict]) -> None:
     sanitized: List[dict] = []
     for i, product in enumerate(added_products):
         others = [p for j, p in enumerate(added_products) if j != i]
-        sanitized.append(validate_added_product(product, data, other_added=others))
+        sanitized.append(validate_added_product(product, data, other_added=others,
+                                                 master_only_ok=True))
     check_overlay_cycles(data, sanitized)
+    in_master = sorted(p['material_number'] for p in sanitized
+                       if p['material_number'] in data.materials)
 
     site = str(getattr(getattr(data, 'config', None), 'site', '') or '')
     added_numbers = {p['material_number'] for p in sanitized}
@@ -389,30 +469,30 @@ def apply_product_overlay(data, added_products: List[dict]) -> None:
 
     # -- Pass 1: register every material (so cross-references resolve). ------
     for p in sanitized:
-        mn = p['material_number']
-        ptype = ProductType.from_string(p['product_type'])
-        data.materials[mn] = Material(
-            material_number=mn,
-            name=p['name'],
-            product_type=ptype,
-            product_family=p['product_family'],
-            spc_product='',
-            product_cluster='',
-            product_name=p['name'],
-            # Compound production-line / truck / control-room semantics are
-            # workbook-only; added products never participate.
-            production_line=None,
-            grouped_production_line=None,
-            mill_machine_group=None,
-            packaging_machine_group=None,
-            default_inventory_value=p['default_inventory_value'],
-            is_active=True,
-            product_type_raw=ptype.value,
-        )
+        data.materials[p['material_number']] = material_of(p)
 
     # -- Pass 2: edges, routing, volumes, stock and financials. --------------
+    # Een product dat ook in de masterdata staat (dezelfde naam): wat het
+    # product leeg laat, komt niet uit de masterdata. Anders erft een instantie
+    # stil een levertijd, bestelhoeveelheid, verdeling, prijs of kost die een
+    # andere instantie bij het schrijven naar de bronbestanden in de masterdata
+    # zette. Een verdeling inkoop/productie die de instantie zelf instelde
+    # (sessie-instelling), blijft gelden.
+    session_fractions = 'purchased_and_produced' in (getattr(data, 'config_overrides', None) or {})
     for p in sanitized:
         mn = p['material_number']
+        if mn in in_master:
+            if not p['lead_time']:
+                data.purchase_lead_times.pop(mn, None)
+            if not p['moq'] > 0:
+                data.purchase_moq.pop(mn, None)
+                data.purchase_sheet_materials.discard(mn)
+            if p['pap_fraction'] is None and not session_fractions:
+                data.purchased_and_produced.pop(mn, None)
+            if not p['sales_price'] > 0:
+                data.sales_prices.pop(mn, None)
+            if not p['raw_material_cost'] > 0:
+                data.material_costs.pop(mn, None)
 
         def _material_name(number: str) -> str:
             if number in name_by_number:
@@ -492,6 +572,11 @@ def apply_product_overlay(data, added_products: List[dict]) -> None:
     # -- BOM levels are computed once in load_all(); recompute so the new
     #    materials get a level and the level loop stays topologically correct.
     data._calculate_bom_levels()
+    warn = getattr(data, '_warn_load', None)
+    if in_master and callable(warn):
+        warn('Producten', f"Toegevoegd(e) product(en) {', '.join(in_master)} staan ook in de "
+                          f"masterdata. Deze instantie rekent met de producten zoals ze hier zijn "
+                          f"toegevoegd.", echo=False)
     print(f'  >> Product overlay: {len(sanitized)} toegevoegd(e) product(en) geïnjecteerd')
 
 

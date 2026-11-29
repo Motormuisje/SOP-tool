@@ -21,7 +21,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Dict, Optional
 
-from modules import boat_plan
+from modules import boat_plan, changeover_matrix
 from modules.models import (
     FTE_PARAM_DEFAULTS,
     BenchmarkThroughput,
@@ -285,6 +285,8 @@ def serialize_master(loader) -> dict:
             'actuals': {mat: dict(vals) for mat, vals in (loader.purchase_actuals or {}).items()},
         },
         boat_plan.DATASET: boat_plan.normalise(getattr(loader, 'boat_plan', None)),
+        changeover_matrix.DATASET: changeover_matrix.normalise(
+            getattr(loader, 'changeover_transitions', None)),
         'sales_prices': {mat: asdict(sp) for mat, sp in (loader.sales_prices or {}).items()},
         'material_costs': {mat: asdict(mc) for mat, mc in (loader.material_costs or {}).items()},
         'machine_costs': {mc: asdict(cost) for mc, cost in (loader.machine_costs or {}).items()},
@@ -355,6 +357,8 @@ def hydrate_loader(loader, master: dict) -> None:
         for m, vals in (purchase.get('actuals') or {}).items()
     }
     loader.boat_plan = boat_plan.normalise(master.get(boat_plan.DATASET))
+    loader.changeover_transitions = changeover_matrix.normalise(
+        master.get(changeover_matrix.DATASET))
 
     loader.sales_prices = {
         str(mat): SalesPriceItem(**item)
@@ -488,6 +492,8 @@ def overlay_master_data(loader, master: dict) -> None:
     # De botenplanning bestaat alleen in de app: het werkboek heeft er geen
     # blad voor, dus hier valt niets samen te voegen.
     loader.boat_plan = boat_plan.normalise(master.get(boat_plan.DATASET))
+    loader.changeover_transitions = changeover_matrix.normalise(
+        master.get(changeover_matrix.DATASET))
 
     for mat, item in (master.get('sales_prices') or {}).items():
         loader.sales_prices[str(mat)] = SalesPriceItem(**item)

@@ -599,6 +599,22 @@ def test_load_warns_about_products_added_after_save(scenarios_route_app):
     assert warnings and "niet in het scenario" in warnings[0]
 
 
+def test_load_does_not_call_products_written_to_the_files_missing(scenarios_route_app):
+    """Na 'naar de bronbestanden schrijven' staat het product in de bestanden van
+    de instantie en niet meer in haar lijst: het ontbreekt niet."""
+    scenarios_route_app.scenarios["sc1"] = _scenario(
+        "session-a", "SC1", added_products=[dict(DYN_PRODUCT)])
+    sess = scenarios_route_app.sessions["session-a"]
+    sess["added_products"] = []
+    sess.setdefault("metadata", {})["written_products"] = [
+        {"folder": "upload_x", "products": [dict(DYN_PRODUCT)]}]
+
+    response = scenarios_route_app.client.post(
+        "/api/scenarios/load", json={"scenario_id": "sc1"})
+    assert response.status_code == 200
+    assert "warnings" not in response.get_json()
+
+
 def test_load_is_silent_when_products_match_or_scenario_predates_field(scenarios_route_app):
     scenarios_route_app.scenarios["match"] = _scenario(
         "session-a", "Match", added_products=[dict(DYN_PRODUCT)])

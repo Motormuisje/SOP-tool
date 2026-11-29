@@ -266,4 +266,43 @@ def test_add_rejects_workbook_collision_with_dutch_error(browser_page):
         "flat_volume": 1.0,
     }, timeout=60)
     assert resp.status_code == 400
-    assert "bestaat al in het bronbestand" in resp.json()["error"]
+    # In een bestand van de instantie: 'bestaat al in het bronbestand'. Alleen in
+    # de materiaallijst, onder een andere naam: 'staat in de masterdata als'.
+    error = resp.json()["error"]
+    assert "bestaat al in het bronbestand" in error or "staat in de masterdata als" in error, error
+
+
+def test_write_back_preview_names_the_instance_on_screen(browser_page):
+    """De voorvertoning van het schrijven naar de bronbestanden noemt de instantie
+    die dit venster toont. Antwoordt de server over een andere (een ander
+    venster opende die), dan opent er geen venster om te bevestigen. De server
+    zelf wordt hier niet aangeraakt: fetch is voor deze ene route vervangen."""
+    page = browser_page
+    page.reload(wait_until="networkidle")
+    _open_config(page)
+    out = page.evaluate("""async () => {
+        const realFetch = window.fetch;
+        const savedProducts = _addedProductsData.added_products;
+        const sent = [];
+        window.fetch = async (url, options) => {
+            if (String(url).includes('/api/products/added/write-back')) {
+                sent.push(JSON.parse(options.body));
+                return new Response(JSON.stringify({ success: true, preview: true, digest: 'd',
+                    session_id: 'een-andere-instantie', products: [], files: {}, master: [] }),
+                    { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
+            return realFetch(url, options);
+        };
+        try {
+            _addedProductsData.added_products = [{ material_number: '900000009', name: 'x' }];
+            await openWriteBackDialog();
+            return { sent, shown: state.activeSessionId,
+                     open: document.getElementById('writeBackModal').style.display === 'flex' };
+        } finally {
+            window.fetch = realFetch;
+            _addedProductsData.added_products = savedProducts;
+        }
+    }""")
+    assert out["shown"]
+    assert out["sent"] == [{"session_id": out["shown"]}]
+    assert out["open"] is False

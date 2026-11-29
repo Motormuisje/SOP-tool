@@ -9,8 +9,11 @@ daaraan op en wat kosten die uren.
 De schatting is eerlijk over wat ze weet: het aantal omstellingen is (aantal
 producten met uren) − 1, ondergrens 0. De VOLGORDE is een planningskeuze
 per machine (sessie-wat-als): zonder keuze staan de producten op draaiuren
-over de horizon (grootste run eerst). Volgorde-afhankelijke omsteltijden
-(VAN|NAAR) zijn fase 3 — de volgorde verandert het aantal nu nog niet.
+over de horizon (grootste run eerst). De volgorde verandert het aantal niet,
+maar wel de uren zodra een overgang een eigen tijd heeft
+(``modules/changeover_matrix.py``): elke wissel tussen twee opeenvolgende
+producten rekent met de tijd van die overgang, en anders met de omsteltijd van
+de machine.
 
 Kosten (fase 1b): omsteluren × tarief, gerekend op de ONafgeronde uren en
 pas bij de uitvoer afgerond (0,125 u × € 120 = € 15,00, niet 0,12 u × 120).
@@ -49,6 +52,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from flask import Blueprint, jsonify, request
 
+from modules import changeover_matrix, changeover_order
 from modules.models import LineType
 from modules.placeholder_data import (
     apply_placeholders,
@@ -217,9 +221,58 @@ def _changeover_rates(engine, changeovers: dict,
     return rates
 
 
+def _ideal_sequence(code: str, sequence: List[str], default: List[str], months: dict,
+                    hours_per: Optional[float], transitions: Optional[dict]) -> Optional[dict]:
+    """De volgorde met de minste omsteluren voor één machine, of None wanneer
+    de volgorde er niet toe doet (geen machinetijd, geen eigen tijden, of in
+    geen enkele maand een wissel die meer of minder kost dan een andere).
+
+    De zoektocht vertrekt van de standaardvolgorde en hangt niet af van de
+    volgorde die nu op het bord staat: slepen verandert het ideaal dus niet.
+    """
+    if hours_per is None or not months or not (transitions or {}).get(code):
+        return None
+
+    def hours(source: str, target: str) -> float:
+        own = changeover_matrix.hours_for(transitions, code, source, target)
+        return own if own is not None else hours_per
+
+    weighted = list(months.values())
+    if not changeover_order.order_matters(weighted, hours):
+        return None
+    best, best_hours, proven = changeover_order.best_order(default, weighted, hours)
+    current_hours = changeover_order.order_hours(sequence, weighted, hours)
+    if current_hours < best_hours - changeover_order.EPSILON:
+        # Alleen mogelijk wanneer de zoektocht is afgebroken: dan is de
+        # volgorde op het bord de beste die bekend is.
+        best, best_hours = list(sequence), current_hours
+    extra = max(0.0, current_hours - best_hours)
+    return {
+        'sequence': best,
+        'proven': proven,
+        'is_ideal': extra <= changeover_order.EPSILON,
+        'extra_raw': extra if extra > changeover_order.EPSILON else 0.0,
+        'by_period': {p: changeover_order.order_hours(sequence, [month], hours)
+                         - changeover_order.order_hours(best, [month], hours)
+                      for p, month in months.items()},
+    }
+
+
 def build_machine_inzet(engine, sess: dict, changeovers: dict,
-                        machine_costs_live: Optional[Dict[str, float]] = None) -> dict:
+                        machine_costs_live: Optional[Dict[str, float]] = None,
+                        transitions: Optional[dict] = None) -> dict:
     """Het volledige tabbladpayload: gebruik + volgorde + telling + kosten.
+
+    ``transitions`` zijn de omsteltijden per overgang. Heeft in een maand geen
+    enkele wissel een eigen tijd, dan zijn de uren aantal x machinetijd, zoals
+    altijd. Anders zijn ze de som over de wissels in de volgorde van die maand.
+    Met een handmatig aantal rekent de maand met de gemiddelde tijd van haar
+    wissels: welke wissels erbij komen of wegvallen is dan niet bekend.
+
+    Hangt het totaal van de volgorde af, dan staat per machine onder ``ideal``
+    de volgorde met de minste omsteluren (``modules/changeover_order.py``) en
+    hoeveel de getoonde volgorde daarboven ligt; per maand staat het verschil
+    in ``vs_ideal_hours``.
 
     Alle rekenwerk staat hier (niet in de browser) zodat de getallen die de
     klant ziet in een unittest vast te pinnen zijn. Kosten en venster-aandeel
@@ -234,7 +287,8 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
 
     totals_by_period = {p: {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0}
                         for p in periods}
-    grand = {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0, 'run_hours': 0.0}
+    grand = {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0, 'run_hours': 0.0,
+             'extra_hours': 0.0, 'extra_cost': 0.0}
     machines_out = {}
     for code, info in usage['machines'].items():
         changeover = changeovers.get(code)
@@ -246,13 +300,32 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
         per_period = {}
         machine_total = {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0,
                          'run_hours': 0.0}
+        months = {}      # periode -> (gewicht, producten): wat de volgorde kan veranderen
         for p in periods:
             cel = info['per_period'][p]
             estimate = max(0, len(cel['products']) - 1)
             key = f'{code}|{p}'
             is_override = key in overrides
             count = int(overrides[key]) if is_override else estimate
-            raw_hours = count * hours_per if hours_per is not None else None
+            running = set(cel['products'])
+            ordered = [m for m in sequence if m in running]
+            pairs = []
+            if hours_per is not None:
+                for source, target in zip(ordered, ordered[1:]):
+                    own = changeover_matrix.hours_for(transitions, code, source, target)
+                    pairs.append({'from': source, 'to': target,
+                                  'hours': own if own is not None else hours_per,
+                                  'specific': own is not None})
+            specific = sum(1 for pair in pairs if pair['specific'])
+            if pairs:
+                months[p] = (max(0, count) / len(pairs) if is_override else 1.0, tuple(ordered))
+            if hours_per is None:
+                raw_hours = None
+            elif not specific:
+                raw_hours = count * hours_per
+            else:
+                pair_hours = sum(pair['hours'] for pair in pairs)
+                raw_hours = count * (pair_hours / len(pairs)) if is_override else pair_hours
             raw_cost = raw_hours * rate['rate'] if raw_hours is not None else None
             pct = (round(raw_hours / cel['window'] * 100, 2)
                    if raw_hours is not None and cel['window'] > 0 else None)
@@ -261,6 +334,9 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
                 'estimate': estimate,
                 'changeovers': count,
                 'is_override': is_override,
+                'transitions': pairs,
+                'specific': specific,
+                'vs_ideal_hours': 0.0,
                 'changeover_hours': round(raw_hours, 2) + 0.0 if raw_hours is not None else None,
                 'cost': round(raw_cost, 2) + 0.0 if raw_cost is not None else None,
                 'window_pct': pct,
@@ -274,6 +350,20 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             if raw_cost is not None:
                 machine_total['cost'] += raw_cost
                 totals_by_period[p]['cost'] += raw_cost
+        ideal = _ideal_sequence(code, sequence, _default_sequence(info['product_hours']),
+                                months, hours_per, transitions)
+        if ideal is not None:
+            extra = ideal.pop('extra_raw')
+            for p, delta in ideal.pop('by_period').items():
+                per_period[p]['vs_ideal_hours'] = round(delta, 2) + 0.0
+            ideal.update({
+                'changeover_hours': round(machine_total['changeover_hours'] - extra, 2) + 0.0,
+                'cost': round(machine_total['cost'] - extra * rate['rate'], 2) + 0.0,
+                'extra_hours': round(extra, 2) + 0.0,
+                'extra_cost': round(extra * rate['rate'], 2) + 0.0,
+            })
+            grand['extra_hours'] += extra
+            grand['extra_cost'] += extra * rate['rate']
         grand['changeovers'] += machine_total['changeovers']
         grand['changeover_hours'] += machine_total['changeover_hours']
         grand['cost'] += machine_total['cost']
@@ -289,6 +379,8 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             'rate_source': rate['source'],
             'sequence': sequence,
             'sequence_source': seq_source,
+            'specific_times': changeover_matrix.count({code: (transitions or {}).get(code)}),
+            'ideal': ideal,
             'product_hours': info['product_hours'],
             'product_names': info['product_names'],
             'per_period': per_period,
@@ -299,7 +391,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
     for p in periods:
         for k in ('changeover_hours', 'cost'):
             totals_by_period[p][k] = round(totals_by_period[p][k], 2) + 0.0
-    for k in ('changeover_hours', 'cost', 'run_hours'):
+    for k in ('changeover_hours', 'cost', 'run_hours', 'extra_hours', 'extra_cost'):
         grand[k] = round(grand[k], 2) + 0.0
     return {
         'periods': periods,
@@ -358,6 +450,70 @@ def _changeovers_from_store(engine, master: Optional[dict] = None) -> dict:
             for code, item in (getattr(engine.data, 'changeover_times', None) or {}).items()}
 
 
+def _transitions_from_store(engine, master: Optional[dict] = None) -> dict:
+    """Omsteltijden per overgang, live uit de store zoals de omsteltijden zelf.
+    Een store die met de hand onleesbaar is gemaakt, geeft geen eigen tijden in
+    plaats van een tabblad dat niet laadt."""
+    if master is None:
+        master = _current_master()
+    raw = (master.get(changeover_matrix.DATASET) if master is not None
+           else getattr(getattr(engine, 'data', None), 'changeover_transitions', None))
+    try:
+        return changeover_matrix.normalise(raw)
+    except ValueError:
+        return {}
+
+
+def build_transition_view(master: dict, engine=None) -> dict:
+    """Wat het venster 'Omsteltijden per overgang' toont: per machine haar
+    omsteltijd, de producten die erop kunnen draaien en de eigen tijden.
+
+    De producten komen uit de open instantie (routing en draaiuren) en uit de
+    tabel zelf; zonder instantie blijft over wat al is ingevuld.
+    """
+    matrix = _transitions_from_store(engine, master)
+    changeovers = master.get('changeover_times') or {}
+    names = {str(m.get('material_number')): str(m.get('name') or '')
+             for m in (master.get('materials') or []) if isinstance(m, dict)}
+    machine_names = {str(m.get('machine_code')): str(m.get('name') or '')
+                     for m in (master.get('machines') or [])
+                     if isinstance(m, dict) and m.get('machine_code')}
+
+    routed: Dict[str, set] = {}
+    running: Dict[str, set] = {}
+    if engine is not None and getattr(engine, 'data', None) is not None:
+        for material, items in (getattr(engine.data, 'routing', None) or {}).items():
+            for item in items or []:
+                code = str(getattr(item, 'work_center', '') or '')
+                if code:
+                    routed.setdefault(code, set()).add(str(material))
+        for code, info in _machine_usage(engine)['machines'].items():
+            running[code] = set(info.get('product_hours') or {})
+            for material, name in (info.get('product_names') or {}).items():
+                names.setdefault(material, name)
+        for material, item in (getattr(engine.data, 'materials', None) or {}).items():
+            names.setdefault(str(material), str(getattr(item, 'name', '') or ''))
+
+    machines = {}
+    for code in sorted(set(machine_names) | set(matrix) | set(running)):
+        rows = matrix.get(code) or {}
+        listed = set(rows)
+        for targets in rows.values():
+            listed.update(targets)
+        record = changeovers.get(code) if isinstance(changeovers.get(code), dict) else None
+        hours = _num(record.get('hours_per_changeover')) if record else None
+        products = sorted(listed | routed.get(code, set()) | running.get(code, set()))
+        machines[code] = {
+            'name': machine_names.get(code, ''),
+            'hours_per_changeover': hours if hours is not None and hours >= 0 else None,
+            'products': [{'material': m, 'name': names.get(m, ''),
+                          'runs': m in running.get(code, set())} for m in products],
+            'times': rows,
+        }
+    return {'machines': machines, 'count': changeover_matrix.count(matrix),
+            'planned': engine is not None and getattr(engine, 'data', None) is not None}
+
+
 def _machine_costs_from_store(master: Optional[dict]) -> Optional[Dict[str, float]]:
     """Machinetarieven live uit de store (None = storeless: engine.data)."""
     if master is None:
@@ -395,7 +551,8 @@ def create_machine_inzet_blueprint(
             return err
         master = _current_master()
         payload = build_machine_inzet(engine, sess, _changeovers_from_store(engine, master),
-                                      _machine_costs_from_store(master))
+                                      _machine_costs_from_store(master),
+                                      _transitions_from_store(engine, master))
         return jsonify({'success': True, **payload})
 
     @bp.route('/api/machine_inzet/overrides', methods=['POST'])
@@ -463,6 +620,99 @@ def create_machine_inzet_blueprint(
         sess['changeover_sequences'] = sequences
         save_sessions_to_disk()
         return jsonify({'success': True, 'sequences': sequences, 'warnings': warnings})
+
+    # -- Omsteltijden per overgang (van product naar product) ----------------
+    # Masterdata: geen instantie nodig om ze te bekijken of te bewaren.
+
+    def _transition_context():
+        from ui import master_store
+        record = master_store.get_current_master_record()
+        if record is None:
+            return None, None, (jsonify({'error': 'Geen masterdata in de app. Importeer eerst een masterbestand.'}), 400)
+        _sess, engine = get_active()
+        if engine is not None and getattr(engine, 'data', None) is not None:
+            mismatch = site_mismatch(engine)
+            if mismatch:
+                return None, None, (jsonify({'error': SITE_MISMATCH.format(**mismatch),
+                                             **mismatch}), 409)
+        else:
+            engine = None
+        return record, engine, None
+
+    @bp.route('/api/machine_inzet/transitions', methods=['GET'])
+    def get_transitions():
+        record, engine, err = _transition_context()
+        if err:
+            return err
+        return jsonify({'success': True, 'version': record.get('version'),
+                        **build_transition_view(record.get('master') or {}, engine)})
+
+    @bp.route('/api/machine_inzet/transitions', methods=['POST'])
+    def save_transitions():
+        """Bewaar de tabel van één machine: {machine, times: {van: {naar: uren}}}.
+
+        De tabel vervangt wat er voor die machine stond; een lege tabel haalt
+        haar eigen tijden weg. Altijd tegen de versie die de planner zag.
+        """
+        from ui import master_mirror
+        from ui.routes.master_data import (
+            _VERSION_CONFLICT_ERROR,
+            _save_with_version_check,
+            _validate_dataset_values,
+            _validate_master,
+        )
+
+        record, engine, err = _transition_context()
+        if err:
+            return err
+        body = request.get_json(force=True, silent=True)
+        if not isinstance(body, dict):
+            return jsonify({'error': 'Verwacht een object met machine en times.'}), 400
+        base_version = body.get('base_version')
+        if base_version is None:
+            return jsonify({'error': 'base_version ontbreekt: open het venster opnieuw.'}), 400
+        if base_version != record.get('version'):
+            return jsonify({'error': _VERSION_CONFLICT_ERROR}), 409
+        machine = body.get('machine')
+        if not isinstance(machine, str) or not machine.strip():
+            return jsonify({'error': 'De machinecode ontbreekt.'}), 400
+        machine = machine.strip()
+        times = body.get('times')
+        if not isinstance(times, dict):
+            return jsonify({'error': 'Verwacht "times": per product de overgangen.'}), 400
+
+        master = record.get('master') or {}
+        try:
+            current = changeover_matrix.normalise(master.get(changeover_matrix.DATASET))
+            mine = changeover_matrix.normalise({machine: times})
+        except (ValueError, RecursionError) as exc:
+            return jsonify({'error': str(exc) or 'De tabel is niet leesbaar.'}), 400
+        known = {str(m.get('machine_code')) for m in (master.get('machines') or [])
+                 if isinstance(m, dict)}
+        if mine and machine not in known and machine not in current:
+            return jsonify({'error': f'Machine {machine} staat niet in de masterdata.'}), 400
+        dataset = {code: rows for code, rows in current.items() if code != machine}
+        dataset.update(mine)
+        dataset = dict(sorted(dataset.items()))
+        if dataset == current:
+            return jsonify({'success': True, 'unchanged': True, 'version': record.get('version'),
+                            'warnings': [], **build_transition_view(master, engine)})
+        candidate = dict(master)
+        candidate[changeover_matrix.DATASET] = dataset
+        error, warnings = _validate_dataset_values(changeover_matrix.DATASET, dataset, candidate)
+        if error:
+            return jsonify({'error': error}), 400
+        try:
+            _validate_master(candidate)
+        except Exception as exc:
+            return jsonify({'error': f'Wijziging geweigerd: {exc}'}), 400
+        new_record = _save_with_version_check(record, candidate, edited=True)
+        if new_record is None:
+            return jsonify({'error': _VERSION_CONFLICT_ERROR}), 409
+        master_mirror.refresh_mirror()
+        return jsonify({'success': True, 'unchanged': False,
+                        'version': new_record.get('version'), 'warnings': warnings,
+                        **build_transition_view(new_record.get('master') or {}, engine)})
 
     # -- Assumptions for missing changeover times ----------------------------
     # Only in this edition (the tab exists only here) and only for the sites in

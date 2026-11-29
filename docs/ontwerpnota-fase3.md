@@ -15,6 +15,10 @@ voor overlay-cycli, luide waarschuwing voor werkboek-cycli), R2 afgedekt
 per-materiaal edit-state bij verwijderen), R4 deels (export ✓; MoM tussen
 cycli blijft beperkt door BUGS.md H3).
 
+Sinds 26-11-2026 zijn de toegevoegde producten van een instantie ook naar de
+maandbestanden en de masterdata te schrijven, zonder dat de planning verandert:
+zie [producten-naar-bronbestanden.md](producten-naar-bronbestanden.md).
+
 Deze nota hoort bij [implementatieplan-sibelco.md](implementatieplan-sibelco.md)
 Fase 3 en bij het bugregister [../BUGS.md](../BUGS.md).
 

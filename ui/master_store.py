@@ -112,4 +112,7 @@ def master_counts(master: dict) -> dict:
     }
     counts.update({name: len(master.get(name) or {}) for name in FTE_DATASETS})
     counts['boat_plan'] = sum(len(months or {}) for months in (master.get('boat_plan') or {}).values())
+    counts['changeover_transitions'] = sum(
+        len(targets or {}) for rows in (master.get('changeover_transitions') or {}).values()
+        for targets in (rows or {}).values())
     return counts

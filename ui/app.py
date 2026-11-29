@@ -55,6 +55,7 @@ from ui.routes.scenarios import create_scenarios_blueprint
 from ui.routes.sessions import create_sessions_blueprint
 from ui.routes.workflow import create_workflow_blueprint
 from ui.engine_rebuild import (
+    build_candidate_engine,
     build_clean_engine_for_session,
     get_calculate_config_overrides,
     get_session_config_overrides,
@@ -391,6 +392,11 @@ app.register_blueprint(create_products_blueprint(
     lambda sess, engine: _replay_pending_edits(sess, engine),
     _moq_warnings_payload,
     _value_results_payload,
+    upload_dir=lambda: APP_UPLOADS_DIR,
+    get_session_config_overrides=lambda sess: get_session_config_overrides(sess, _global_config),
+    build_candidate_engine=lambda sess, files, master, overrides: build_candidate_engine(
+        sess, _global_config, files, master, overrides),
+    sessions_lock=_sessions_lock,
 ))
 app.register_blueprint(create_sessions_blueprint(
     sessions,

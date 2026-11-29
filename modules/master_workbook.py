@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from modules import boat_plan
+from modules import boat_plan, changeover_matrix
 from modules.master_data import FTE_DATASETS
 from modules.models import (
     FTE_PARAM_DEFAULTS,
@@ -70,6 +70,12 @@ SHEET_CHANGEOVER = 'Omsteltijden'
 # staan. Een blad met alleen de kopregel betekent: geen boten.
 SHEET_BOATS = 'Botenplanning'
 _BOAT_HEADERS = ['material', 'maand', 'hoeveelheid']
+
+# Omsteltijden per overgang: één regel per overgang met een eigen tijd. Zelfde
+# regels als het blad Botenplanning: optioneel bij import, en alleen de kopregel
+# betekent "geen eigen tijden".
+SHEET_TRANSITIONS = 'Omsteltijden per overgang'
+_TRANSITION_HEADERS = ['machine', 'van', 'naar', 'uren']
 
 FTE_DATASET_SHEETS = {
     'staffing_norms': SHEET_STAFFING,
@@ -314,6 +320,13 @@ def export_master_workbook(master: dict, path, site: str,
         for material, months in boat_plan.normalise(master.get(boat_plan.DATASET)).items()
         for period, quantity in months.items()])
 
+    _write_table(wb, SHEET_TRANSITIONS, _TRANSITION_HEADERS, [
+        {'machine': machine, 'van': source, 'naar': target, 'uren': hours}
+        for machine, rows in changeover_matrix.normalise(
+            master.get(changeover_matrix.DATASET)).items()
+        for source, targets in rows.items()
+        for target, hours in targets.items()])
+
     path = Path(path)
     tmp = path.with_name(path.name + '.tmp')
     wb.save(str(tmp))
@@ -439,6 +452,9 @@ def parse_master_workbook(path) -> Tuple[dict, dict]:
         if SHEET_BOATS in sheets:
             master[boat_plan.DATASET] = guarded(
                 SHEET_BOATS, lambda: _parse_boats(sheets[SHEET_BOATS]))
+        if SHEET_TRANSITIONS in sheets:
+            master[changeover_matrix.DATASET] = guarded(
+                SHEET_TRANSITIONS, lambda: _parse_transitions(sheets[SHEET_TRANSITIONS]))
         return master, meta
     finally:
         wb.close()
@@ -679,6 +695,35 @@ def _parse_boats(ws) -> dict:
             raise ValueError(f'rij {number}: {material} heeft al een boot in {period}.')
         months[period] = quantity
     return boat_plan.normalise(plan)
+
+
+def _cell_code(value) -> str:
+    """Een code uit een cel: Excel maakt van een materiaalnummer graag een getal."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value if value is not None else '').strip()
+
+
+def _parse_transitions(ws) -> dict:
+    matrix: Dict[str, Dict[str, Dict[str, float]]] = {}
+    for number, row in _read_table(ws, with_row_numbers=True):
+        machine = _cell_code(row.get('machine'))
+        source = _cell_code(row.get('van'))
+        target = _cell_code(row.get('naar'))
+        if not machine or not source or not target:
+            raise ValueError(f'rij {number}: machine, van en naar moeten alle drie ingevuld zijn.')
+        hours = row.get('uren')
+        if hours is None or (isinstance(hours, str) and not hours.strip()):
+            # Niet stil overslaan: een leeg veld is geen 0 uur.
+            raise ValueError(f'rij {number}: de omsteltijd ontbreekt. Verwijder de regel '
+                             f'om de machinetijd te laten gelden.')
+        if isinstance(hours, str):
+            hours = float(hours.replace(',', '.'))
+        targets = matrix.setdefault(machine, {}).setdefault(source, {})
+        if target in targets:
+            raise ValueError(f'rij {number}: {machine} heeft al een tijd van {source} naar {target}.')
+        targets[target] = hours
+    return changeover_matrix.normalise(matrix)
 
 
 # ------------------------------------------------------------ equivalents

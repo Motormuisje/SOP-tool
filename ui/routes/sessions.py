@@ -9,6 +9,7 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request
 
+from ui.locks import serialized_with_rebuilds
 from ui.parsers import format_purchased_and_produced
 
 
@@ -106,8 +107,13 @@ def create_sessions_blueprint(
         }
 
     @bp.route('/api/sessions/snapshot', methods=['POST'])
+    @serialized_with_rebuilds
     def snapshot_session():
-        """Duplicate the active session, including all edits, as a named instance."""
+        """Duplicate the active session, including all edits, as a named instance.
+
+        Under the rebuild lock: a rebuild in progress (or a write to the source
+        files, docs/producten-naar-bronbestanden.md) can have the session half
+        switched, and a failed write removes the folder a copy would point at."""
         req = request.get_json() or {}
         name = req.get('name', '').strip()
         if not name:

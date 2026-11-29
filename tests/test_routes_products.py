@@ -157,7 +157,8 @@ def test_post_upsert_replaces_by_number(products_app):
 def test_post_validation_error_is_400_without_rebuild(products_app):
     client = products_app.app.test_client()
     for payload, msg in [
-        (dict(PRODUCT, material_number='M1'), 'bestaat al'),
+        # M1 staat alleen in de masterdata, onder een andere naam: een ander product.
+        (dict(PRODUCT, material_number='M1'), 'staat in de masterdata als "Bestaand"'),
         (dict(PRODUCT, name=''), 'Productnaam'),
         (dict(PRODUCT, routing=[{'work_center': 'NOPE', 'base_quantity': 1,
                                  'standard_time': 1}]), 'bestaat niet'),

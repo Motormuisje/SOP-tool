@@ -23,7 +23,7 @@ _master_mutation_lock = threading.Lock()
 from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
-from modules import boat_plan
+from modules import boat_plan, changeover_matrix
 from modules.master_data import FTE_DATASETS, hydrate_loader, serialize_master
 from ui import master_mirror, master_store
 
@@ -36,6 +36,7 @@ _DATASETS = {
     'safety_stock': dict,
     'purchase': dict,
     boat_plan.DATASET: dict,
+    changeover_matrix.DATASET: dict,
     'sales_prices': dict,
     'material_costs': dict,
     'machine_costs': dict,
@@ -82,6 +83,7 @@ def _workbook_diff(previous: dict, incoming: dict) -> dict:
 
     dataset_changes = {}
     for key in ('config', 'fte', 'machines', 'safety_stock', 'purchase', boat_plan.DATASET,
+                changeover_matrix.DATASET,
                 'sales_prices', 'material_costs', 'machine_costs',
                 'valuation_params', *FTE_DATASETS):
         if (previous.get(key) or None) != (incoming.get(key) or None):
@@ -472,6 +474,11 @@ def _validate_dataset_values(dataset: str, value, candidate: dict):
     if dataset == boat_plan.DATASET:
         return boat_plan.check(
             value, [m.get('material_number') for m in (candidate.get('materials') or [])])
+    if dataset == changeover_matrix.DATASET:
+        return changeover_matrix.check(
+            value,
+            [m.get('machine_code') for m in (candidate.get('machines') or [])],
+            [m.get('material_number') for m in (candidate.get('materials') or [])])
     return None, []
 
 
@@ -485,6 +492,14 @@ def keep_boat_plan(previous: dict, incoming: dict) -> None:
     """
     if boat_plan.DATASET in (previous or {}) and boat_plan.DATASET not in incoming:
         incoming[boat_plan.DATASET] = previous[boat_plan.DATASET]
+
+
+def keep_changeover_transitions(previous: dict, incoming: dict) -> None:
+    """Zelfde regel voor de omsteltijden per overgang: ze bestaan alleen in de
+    app en in het masterwerkboek van de app (blad Omsteltijden per overgang)."""
+    key = changeover_matrix.DATASET
+    if key in (previous or {}) and key not in incoming:
+        incoming[key] = previous[key]
 
 
 def _restore_derived_machine_fields(previous: dict, incoming: dict) -> None:
@@ -664,6 +679,8 @@ def create_master_data_blueprint(
                                          'installeren en is geweigerd.'}), 400
         master.pop(boat_plan.DATASET, None)   # een klantwerkboek kent geen boten
         keep_boat_plan((previous or {}).get('master') or {}, master)
+        master.pop(changeover_matrix.DATASET, None)   # en geen tijden per overgang
+        keep_changeover_transitions((previous or {}).get('master') or {}, master)
         confirm = str(request.form.get('confirm')
                       or (request.get_json(silent=True) or {}).get('confirm')
                       or '').lower() in ('true', '1', 'yes')
@@ -743,6 +760,7 @@ def create_master_data_blueprint(
         incoming['purchase']['actuals'] = dict(
             (previous.get('purchase') or {}).get('actuals') or {})
         keep_boat_plan(previous, incoming)
+        keep_changeover_transitions(previous, incoming)
 
         # Werkboeken die vóór de F2-CF-bladen zijn geëxporteerd missen die
         # bladen. De import is een full-replace, dus zonder deze stap wist een
