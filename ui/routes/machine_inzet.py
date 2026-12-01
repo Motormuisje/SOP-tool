@@ -422,9 +422,11 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
     }
 
 
-# Sites for which the tool may generate changeover assumptions. Machine-inzet
-# was sold to Maastricht only.
-PLACEHOLDER_SITES = {'NLX1'}
+# Sites for which the tool may generate changeover assumptions: the three
+# sites the programme is delivered to. Winterswijk and Ankerkade got the full
+# programme on 2026-12-01; before that Machine-inzet was Maastricht only. A
+# store of an unknown site (or without a site) is still refused.
+PLACEHOLDER_SITES = {'NLX1', 'NLK1', 'NLU1'}
 
 
 def _current_master() -> Optional[dict]:
@@ -708,8 +710,15 @@ def create_machine_inzet_blueprint(
             return jsonify({'error': str(exc) or 'De tabel is niet leesbaar.'}), 400
         known = {str(m.get('machine_code')) for m in (master.get('machines') or [])
                  if isinstance(m, dict)}
-        if mine and machine not in known and machine not in current:
-            return jsonify({'error': f'Machine {machine} staat niet in de masterdata.'}), 400
+        # Het venster biedt ook de werkplekken van de open instantie aan: een
+        # machine die in het plan draait maar niet in de machinetabel staat.
+        # Wat het venster laat invullen, bewaart de route ook (de opslag meldt
+        # dat de code niet in de masterdata staat). Een code die nergens
+        # voorkomt, blijft een tikfout.
+        in_plan = set(_machine_usage(engine)['machines']) if engine is not None else set()
+        if mine and machine not in known and machine not in current and machine not in in_plan:
+            return jsonify({'error': f'Machine {machine} staat niet in de masterdata en draait niet '
+                                     f'in de open instantie.'}), 400
         dataset = {code: rows for code, rows in current.items() if code != machine}
         dataset.update(mine)
         dataset = dict(sorted(dataset.items()))
@@ -734,8 +743,8 @@ def create_machine_inzet_blueprint(
                         **build_transition_view(new_record.get('master') or {}, engine)})
 
     # -- Assumptions for missing changeover times ----------------------------
-    # Only in this edition (the tab exists only here) and only for the sites in
-    # PLACEHOLDER_SITES: the route itself refuses, not just the UI.
+    # Only for the sites in PLACEHOLDER_SITES: the route itself refuses, not
+    # just the UI.
 
     def _placeholder_record():
         from ui import master_store

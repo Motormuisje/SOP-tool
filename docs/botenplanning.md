@@ -87,6 +87,4 @@ Omdat het masterdata is:
 
 ## Niet in deze versie
 
-- De site-uitgaven (Winterswijk, Ankerkade): die zijn verkocht op een eerdere
-  stand en krijgen dit tabblad niet vanzelf.
 - Een markering van bootmaanden in de planningstabel zelf.

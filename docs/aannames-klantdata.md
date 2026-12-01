@@ -1,7 +1,8 @@
 # Aannames voor ontbrekende klantdata
 
-Alleen de Maastricht-uitgave (NLX1). De site-uitgaven hebben geen machine-inzet
-en geen omsteltijden.
+Voor Maastricht (NLX1) en, sinds 1 december 2026, ook voor de site-uitgaven
+Winterswijk (NLK1) en Ankerkade (NLU1): die hebben vanaf die datum hetzelfde
+programma, met machine-inzet en omsteltijden.
 
 ## Waarom
 
@@ -81,7 +82,9 @@ Als de klant de omsteltijden aanlevert: vul ze in (de aanname wordt
 - Generator en toestanden: `modules/placeholder_data.py`.
 - Routes: `GET/POST /api/machine_inzet/placeholders` in
   `ui/routes/machine_inzet.py`; weigeren elke store waarvan de site niet in
-  `PLACEHOLDER_SITES` staat (nu `NLX1`).
+  `PLACEHOLDER_SITES` staat (`NLX1`, en sinds 2026-12-01 ook `NLK1` en `NLU1`;
+  een machinesoort die de regel niet noemt, zoals de drogers `PDP` en zeven
+  `PDS` van die sites, krijgt de terugvalwaarde).
 - Tests: `tests/test_placeholder_data.py`,
   `tests/browser/test_pw_machine_inzet.py::test_aannames_voor_ontbrekende_omsteltijden`.
 - Een regelwijziging krijgt een nieuwe versie (`omstel-v2`); bestaande aannames

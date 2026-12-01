@@ -4,8 +4,9 @@ Een machine heeft één omsteltijd: zoveel uur per wissel, welke producten er oo
 wisselen. Waar dat te grof is, legt de planner per machine een eigen tijd vast
 van het ene product naar het andere.
 
-Gebouwd op 24 november 2026. Alleen in de hoofduitgave (Maastricht); de
-site-uitgaven hebben geen machine-inzet.
+Gebouwd op 24 november 2026 voor de hoofduitgave (Maastricht). Sinds
+1 december 2026 hebben de site-uitgaven (Winterswijk, Ankerkade) hetzelfde
+programma, dus ook machine-inzet en dit venster.
 
 ## Waar het staat
 
@@ -13,6 +14,11 @@ site-uitgaven hebben geen machine-inzet.
   overgang…* boven de tabel.
 - **Machine-inzet**: de knop *per overgang…* naast de naam van de machine op
   het bord. Die opent hetzelfde venster op die machine.
+
+Elke machine is te kiezen: het venster heeft een keuzelijst met alle machines
+uit de masterdata en uit de open instantie, en het bord toont onderaan de
+lijst ook de machines zonder draaiuren en zonder omsteltijd (*Zonder
+draaiuren*), zodat ook hun omsteltijd op het bord in te vullen is.
 
 ## Het venster
 
@@ -109,7 +115,9 @@ Machine, dan het product "van", dan het product "naar", dan de uren (0 tot
   regel zonder uren wordt geweigerd.
 
 Een machine of product dat niet in de masterdata staat, geeft een waarschuwing
-en geen weigering.
+en geen weigering. Dat geldt ook in het venster voor een werkplek die in de
+open instantie draait maar niet in de machinetabel staat. Alleen een
+machinecode die nergens voorkomt, weigert het venster.
 
 ## Code
 

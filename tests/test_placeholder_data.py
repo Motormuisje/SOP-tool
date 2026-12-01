@@ -205,10 +205,29 @@ def test_route_requires_a_base_version_and_a_known_action(ph_app):
                               json={'action': 'wipe', 'base_version': version}).status_code == 400
 
 
-@pytest.mark.parametrize('site', ['NLK1', 'NLU1', ''])
+@pytest.mark.parametrize('site', ['NLK1', 'NLU1'])
+def test_route_works_for_winterswijk_and_ankerkade(ph_app, site):
+    """Sinds 2026-12-01 hebben Winterswijk en Ankerkade het volledige
+    programma: aannames voor ontbrekende omsteltijden werken daar zoals in
+    Maastricht, met dezelfde regel."""
+    ph_app.seed(site=site)
+
+    status = ph_app.client.get('/api/machine_inzet/placeholders')
+    assert status.status_code == 200
+    missing = status.get_json()['would_add']
+    assert missing
+    applied = ph_app.client.post('/api/machine_inzet/placeholders',
+                                 json={'action': 'apply', 'base_version': 1})
+    assert applied.status_code == 200 and applied.get_json()['changed'] == missing
+    record = master_store.get_current_master_record()
+    assert record['version'] == 2 and record['master']['config']['site'] == site
+    assert all(record['master']['changeover_times'][k]['origin'] == 'aanname' for k in missing)
+
+
+@pytest.mark.parametrize('site', ['NLZ9', ''])
 def test_route_refuses_other_sites(ph_app, site):
-    """Machine-inzet is alleen aan Maastricht verkocht: de route weigert zelf,
-    ook als de UI er per ongeluk een knop voor toont."""
+    """Een store van een onbekende site, of zonder site: de route weigert
+    zelf, ook als de UI er per ongeluk een knop voor toont."""
     ph_app.seed(site=site)
 
     assert ph_app.client.get('/api/machine_inzet/placeholders').status_code == 403

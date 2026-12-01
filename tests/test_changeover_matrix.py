@@ -399,6 +399,44 @@ def test_route_refuses_a_stale_version_and_bad_input(matrix_app):
     assert master_store.get_current_master_record()['version'] == matrix_app.version
 
 
+def test_route_saves_a_workplace_of_the_open_instance_that_the_machine_table_lacks(tmp_path):
+    """Het venster biedt elke werkplek van de open instantie aan, ook een die
+    in het plan draait maar niet in de machinetabel van de masterdata staat.
+    Opslaan werd dan geweigerd nadat alles was ingevuld; nu bewaart de route
+    wat het venster aanbiedt en meldt ze dat de code niet in de masterdata staat."""
+    previous = master_store.get_store_path()
+    path = tmp_path / 'master_store.json'
+    master_store.set_store_path(path)
+    try:
+        master = _master()
+        assert 'MA' not in {str(m.get('machine_code')) for m in master['machines']}
+        master_store.save_master_store(path, master, source_filename='seed.xlsm')
+        engine = _three_products()                      # MA draait PA, PB en PC
+        app = Flask(__name__)
+        app.config['TESTING'] = True
+        app.register_blueprint(create_machine_inzet_blueprint(
+            lambda: ({'id': 's1'}, engine), lambda: None))
+        client = app.test_client()
+        view = client.get('/api/machine_inzet/transitions').get_json()
+        assert [p['material'] for p in view['machines']['MA']['products']] == ['PA', 'PB', 'PC']
+
+        saved = client.post('/api/machine_inzet/transitions', json={
+            'base_version': view['version'], 'machine': 'MA', 'times': {'PA': {'PB': 0.5}}})
+
+        assert saved.status_code == 200, saved.get_json()
+        body = saved.get_json()
+        assert body['machines']['MA']['times'] == {'PA': {'PB': 0.5}}
+        assert any('MA' in w for w in body['warnings'])    # gemeld, niet geweigerd
+        assert master_store.get_current_master_record()['master']['changeover_transitions'] == {
+            'MA': {'PA': {'PB': 0.5}}}
+        # Een code die nergens voorkomt, blijft een tikfout.
+        typo = client.post('/api/machine_inzet/transitions', json={
+            'base_version': body['version'], 'machine': 'BESTAAT_NIET', 'times': {'PA': {'PB': 1}}})
+        assert typo.status_code == 400 and 'BESTAAT_NIET' in typo.get_json()['error']
+    finally:
+        master_store.set_store_path(previous) if previous else master_store.set_store_path(path)
+
+
 def test_the_generic_dataset_route_validates_the_table_too(matrix_app):
     bad = matrix_app.client.patch('/api/master_data/changeover_transitions', json={
         'value': {matrix_app.machine: {'P1': {'P1': 1}}}, 'base_version': matrix_app.version})

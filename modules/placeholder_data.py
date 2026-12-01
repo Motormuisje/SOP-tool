@@ -1,4 +1,4 @@
-"""Assumptions for client data that is still missing (Maastricht edition).
+"""Assumptions for client data that is still missing.
 
 The client delivers some inputs later; the information request of
 9 November 2026 says so explicitly for these cases: "a first indication is
@@ -25,9 +25,11 @@ Deliberately NOT generated:
 - throughput overrides and MES/PEER benchmarks: measurements or authoritative
   client figures; an invented measurement misleads.
 
-Only the Maastricht edition has changeover times; the site editions do not
-contain this module. The origin values ('aanname', 'bevestigd') and the
-generated descriptions are Dutch: they are shown in the UI.
+The rule set was drawn up for Maastricht; since 2026-12-01 Winterswijk and
+Ankerkade use it too. A machine kind the rules do not name (their dryers PDP
+and sieves PDS, for instance) gets the fallback. The origin values
+('aanname', 'bevestigd') and the generated descriptions are Dutch: they are
+shown in the UI.
 """
 
 from __future__ import annotations

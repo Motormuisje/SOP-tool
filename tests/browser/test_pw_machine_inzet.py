@@ -970,6 +970,43 @@ def test_reset_ververst_het_bord_via_het_echte_pad(browser_page):
     assert page.js_errors == []
 
 
+def test_machine_zonder_draaiuren_is_te_kiezen_en_in_te_vullen(browser_page):
+    """Een machine zonder draaiuren in de horizon en zonder omsteltijd stond
+    niet op het bord: haar omsteltijd was daar niet in te vullen. Ze staat nu
+    onderaan de lijst, is te kiezen en toont dezelfde invoervelden. In de
+    kengetallen telt ze niet mee. De testmachine bestaat alleen in de pagina:
+    er gaat niets naar de server."""
+    page = browser_page
+    _open_inzet(page)
+    rows_before = page.locator('#inzetRailList [data-inzet-row]').count()
+    kpi_before = page.locator('#inzetKpis').inner_text()
+
+    page.evaluate("""() => {
+        _inzetState.data.machines['PZZ99'] = { name: 'Testmachine zonder uren', machine_group: '',
+            per_period: {}, total: {}, sequence: [], product_names: {}, product_hours: {},
+            product_tonnes: {}, hours_per_changeover: null, hours_origin: '', rate: 0, rate_source: null };
+        renderMachineInzet();
+    }""")
+
+    idle = page.locator('#inzetRailList [data-inzet-idle-row="PZZ99"]')
+    expect(idle).to_be_visible()
+    assert page.locator('#inzetRailList [data-inzet-row]').count() == rows_before
+    assert page.locator('#inzetKpis').inner_text() == kpi_before
+    idle.click()
+    box = page.locator('#inzetBoard input[data-inzet-machine="PZZ99"]')
+    expect(box).to_be_visible()
+    expect(box).to_be_editable()
+    expect(page.locator('#inzetBoard button[data-inzet-matrix="PZZ99"]')).to_be_visible()
+    assert page.evaluate('() => _inzetState.selected') == 'PZZ99'
+    # Zoeken vindt haar ook; een andere zoekterm verbergt haar.
+    page.fill('#inzetSearch', 'PZZ99')
+    expect(page.locator('#inzetRailList [data-inzet-idle-row="PZZ99"]')).to_be_visible()
+    page.fill('#inzetSearch', 'bestaat-zeker-niet')
+    expect(page.locator('#inzetRailList [data-inzet-idle-row]')).to_have_count(0)
+    page.fill('#inzetSearch', '')
+    assert page.js_errors == []
+
+
 def test_aannames_voor_ontbrekende_omsteltijden(browser_page, golden_fixture_path):
     """Ontbrekende omsteltijden zijn met één knop als AANNAME in te vullen:
     ze tellen meteen mee in uren en kosten, staan zichtbaar als 'aanname'

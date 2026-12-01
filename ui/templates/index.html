@@ -16455,6 +16455,13 @@ function _inzetCodes() {
     }).sort();
 }
 
+// De overige machines: geen draaiuren in de horizon en nog geen omsteltijd.
+// Ze staan onderaan de lijst, zodat ook hun omsteltijd op het bord in te
+// vullen is; in de kengetallen tellen ze niet mee.
+function _inzetIdleCodes(codes) {
+    return Object.keys(_inzetState.data.machines).filter(code => !codes.includes(code)).sort();
+}
+
 function _renderInzetKpis(codes) {
     const data = _inzetState.data;
     const horizon = (data.totals || {}).horizon || {};
@@ -16512,13 +16519,14 @@ function renderMachineInzet() {
     if (!data) return;
     const focus = _inzetCaptureFocus();
     const codes = _inzetCodes();
+    const idle = _inzetIdleCodes(codes);
     _renderInzetKpis(codes);
     const zichtbaar = _inzetSortedCodes(codes.filter(_inzetMatches));
-    if (!_inzetState.selected || !codes.includes(_inzetState.selected)) {
-        _inzetState.selected = zichtbaar[0] || codes[0] || null;
+    if (!_inzetState.selected || !(codes.includes(_inzetState.selected) || idle.includes(_inzetState.selected))) {
+        _inzetState.selected = zichtbaar[0] || codes[0] || idle[0] || null;
     }
     _renderInzetTools();
-    _renderInzetRail(zichtbaar, codes.length);
+    _renderInzetRail(zichtbaar, codes.length, idle.filter(_inzetMatches));
     _renderInzetBoard(_inzetState.selected);
     _inzetRestoreFocus(focus);
 }
@@ -16532,7 +16540,7 @@ function _renderInzetTools() {
         <div class="flex flex-wrap gap-1 mb-1">${chip('cost', 'kosten')}${chip('changeovers', 'omstellingen')}${chip('missing', 'zonder tijd eerst')}</div>`;
 }
 
-function _renderInzetRail(codes, totaal) {
+function _renderInzetRail(codes, totaal, idle = []) {
     const data = _inzetState.data;
     const m = data.machines;
     const maxCost = Math.max(1, ...codes.map(c => (m[c].total || {}).cost || 0));
@@ -16573,10 +16581,25 @@ function _renderInzetRail(codes, totaal) {
         return head + items;
     }).join('');
     const horizon = (data.totals || {}).horizon || {};
-    document.getElementById('inzetRailList').innerHTML = rows
-        || (totaal === 0
-            ? '<div class="text-xs text-slate-500 p-2">Geen machines met draaiuren of omsteltijd in deze horizon.</div>'
-            : '<div class="text-xs text-slate-500 p-2">Geen machine voldoet aan het filter.</div>');
+    // Machines zonder draaiuren en zonder omsteltijd: een korte regel elk, om
+    // ze te kunnen kiezen en hun omsteltijd in te vullen.
+    const idleRows = !idle.length ? '' : `<div class="flex justify-between items-baseline text-xs text-slate-500 uppercase tracking-wide px-2 pt-3 pb-1 border-b border-slate-700/60" data-inzet-idle-group
+            title="Geen draaiuren in de open instantie en nog geen omsteltijd. Kies een machine om haar omsteltijd in te vullen.">
+            <span>Zonder draaiuren &middot; ${idle.length}</span><span class="normal-case tracking-normal">nog geen omsteltijd</span></div>`
+        + idle.map(code => {
+            const sel = code === _inzetState.selected;
+            const name = String(m[code].name || '').replace(/^Maastricht /, '');
+            return `<button data-inzet-idle-row="${escapeHtml(code)}" onclick="selectInzetMachine('${_jsArg(code)}')"
+                class="w-full text-left rounded ${sel ? 'bg-blue-600/20 ring-1 ring-blue-400/60' : 'hover:bg-slate-700/60'}"
+                style="padding:4px 8px;display:flex;align-items:baseline;gap:8px;min-width:0;font-size:0.75rem">
+                <span class="font-mono text-slate-300" style="font-size:0.8125rem">${escapeHtml(code)}</span>
+                <span class="text-slate-500" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(name)}">${escapeHtml(name)}</span></button>`;
+        }).join('');
+    document.getElementById('inzetRailList').innerHTML = (rows
+        || (idleRows ? ''
+            : totaal === 0
+                ? '<div class="text-xs text-slate-500 p-2">Geen machines met draaiuren of omsteltijd in deze horizon.</div>'
+                : '<div class="text-xs text-slate-500 p-2">Geen machine voldoet aan het filter.</div>')) + idleRows;
     document.getElementById('inzetRailFoot').innerHTML = `<span>${codes.length}${codes.length !== totaal ? ` van ${totaal}` : ''} machines &middot; horizon</span>
         <span class="font-mono text-slate-200">${_fmtNlNum(horizon.changeovers || 0, 0)}&times; &middot; ${_inzetEur(horizon.cost || 0)}</span>`;
 }
@@ -16864,8 +16887,9 @@ function setInzetQuery(value) {
     // Alleen de lijst herbouwen: het zoekveld zelf blijft staan, met caret en
     // IME-samenstelling intact.
     _inzetState.query = value;
-    const codes = _inzetSortedCodes(_inzetCodes().filter(_inzetMatches));
-    _renderInzetRail(codes, _inzetCodes().length);
+    const all = _inzetCodes();
+    const codes = _inzetSortedCodes(all.filter(_inzetMatches));
+    _renderInzetRail(codes, all.length, _inzetIdleCodes(all).filter(_inzetMatches));
 }
 
 // ── Verschil met de ideale volgorde ────────────────────────────────────
