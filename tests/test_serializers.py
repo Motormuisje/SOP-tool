@@ -137,3 +137,27 @@ def test_row_payload_serializes_aux_as_canonical_string():
     assert payload_for(None)["aux_column"] == ""
     assert payload_for("tekst")["aux_column"] == "tekst"
     assert payload_for(1, aux2=0.4)["aux_2_column"] == "0.4"
+
+
+def test_boat_receipts_payload_lists_only_planned_boat_months():
+    """De oranje cellen in het raster: per materiaal de bootmaanden binnen de
+    horizon waarmee deze berekening rekent, en alleen voor materialen met een
+    inkoopontvangst."""
+    from ui.serializers import boat_receipts_payload
+
+    def receipt(material):
+        return SimpleNamespace(material_number=material)
+
+    engine = SimpleNamespace(
+        data=SimpleNamespace(
+            periods=["2026-08", "2026-09", "2026-10"],
+            boat_plan={
+                "RAW-1": {"2026-09": 4000.0, "2027-02": 4000.0, "2026-10": 0.0},
+                "RAW-ZONDER-REGEL": {"2026-08": 100.0},
+            },
+        ),
+        results={LineType.PURCHASE_RECEIPT.value: [receipt("RAW-1"), receipt("RAW-2")]},
+    )
+
+    assert boat_receipts_payload(engine) == {"boat_receipts": {"RAW-1": {"2026-09": 4000.0}}}
+    assert boat_receipts_payload(SimpleNamespace(data=None, results=None)) == {"boat_receipts": {}}

@@ -9,6 +9,7 @@ from flask import Blueprint, jsonify
 
 from modules.inventory_quality_engine import InventoryQualityEngine
 from ui import master_store, upload_check
+from ui.serializers import boat_receipts_payload
 from modules.models import LineType
 from ui.scoping import (
     group_material_set,
@@ -117,6 +118,8 @@ def create_read_blueprint(
         if baseline_results:
             response['baseline_results'] = baseline_results
         response.update(moq_warnings_payload(current_engine))
+        # Bootmaanden: daar ligt de inkoopontvangst vast (botenplanning).
+        response.update(boat_receipts_payload(current_engine))
         # What the planner saw and approved in the check of the upload is not
         # shown again (ui/upload_check.py, acknowledged_at_upload): after the
         # upload the planner starts from a clean slate. Anything else, such as

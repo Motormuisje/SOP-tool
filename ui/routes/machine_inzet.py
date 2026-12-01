@@ -87,6 +87,11 @@ def _machine_usage(engine) -> dict:
     ``per_period[p].products`` blijft een gesorteerde set (determinisme-
     contract); de draaiuren per product staan apart in ``product_hours`` zodat
     de volgorde daar bovenop gelegd kan worden zonder de telling te raken.
+
+    ``product_tonnes`` is het productieplan (Line 06) van elk product in de
+    maanden waarin het op de machine draait: de draaiuren zijn dat plan gedeeld
+    door de doorzet van de machine, dus dit zijn de tonnen achter de uren.
+    ``per_period[p].tonnes`` telt ze per maand op.
     """
     periods = list(getattr(engine.data, 'periods', []) or [])
     machines = getattr(engine.data, 'machines', None) or {}
@@ -113,6 +118,15 @@ def _machine_usage(engine) -> dict:
             per_mat = product_hours.setdefault(machine_code, {}).setdefault(material, {})
             per_mat[period] = per_mat.get(period, 0.0) + value
 
+    # Productieplan per product (Line 06): de tonnen achter de draaiuren.
+    plan = {}
+    for row in (engine.results or {}).get(LineType.PRODUCTION_PLAN.value, []):
+        plan[str(row.material_number)] = row.values or {}
+
+    def tonnes(material: str, period: str) -> float:
+        value = _num((plan.get(material) or {}).get(period))
+        return value if value is not None and value > 0 else 0.0
+
     # Beschikbaarheidsvenster: Line 11 per groep; machines erven hun groep.
     window_by_group = {}
     for row in (engine.results or {}).get(LineType.SHIFT_AVAILABILITY.value, []):
@@ -131,6 +145,7 @@ def _machine_usage(engine) -> dict:
                 p: {
                     'products': sorted(products.get(code, {}).get(p, set())),
                     'hours': round(hours.get(code, {}).get(p, 0.0), 2),
+                    'tonnes': round(sum(tonnes(m, p) for m in products.get(code, {}).get(p, ())), 2) + 0.0,
                     'window': round(float(window.get(p, 0.0) or 0.0), 2),
                 } for p in periods
             },
@@ -138,6 +153,8 @@ def _machine_usage(engine) -> dict:
             # zodat de blokken op het bord optellen tot de balk.
             'product_hours': {m: {p: round(h, 2) for p, h in mats[m].items()}
                               for m in sorted(mats)},
+            'product_tonnes': {m: {p: round(tonnes(m, p), 2) for p in mats[m]}
+                               for m in sorted(mats)},
             'product_names': {
                 m: str(getattr(materials.get(m), 'name', '') or '') for m in sorted(mats)},
         }
@@ -299,7 +316,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
         sequence, seq_source = _effective_sequence(sequences.get(code), info['product_hours'])
         per_period = {}
         machine_total = {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0,
-                         'run_hours': 0.0}
+                         'run_hours': 0.0, 'tonnes': 0.0}
         months = {}      # periode -> (gewicht, producten): wat de volgorde kan veranderen
         for p in periods:
             cel = info['per_period'][p]
@@ -343,6 +360,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             }
             machine_total['changeovers'] += count
             machine_total['run_hours'] += cel['hours']
+            machine_total['tonnes'] += cel['tonnes']
             totals_by_period[p]['changeovers'] += count
             if raw_hours is not None:
                 machine_total['changeover_hours'] += raw_hours
@@ -368,7 +386,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
         grand['changeover_hours'] += machine_total['changeover_hours']
         grand['cost'] += machine_total['cost']
         grand['run_hours'] += machine_total['run_hours']
-        for k in ('changeover_hours', 'cost', 'run_hours'):
+        for k in ('changeover_hours', 'cost', 'run_hours', 'tonnes'):
             machine_total[k] = round(machine_total[k], 2) + 0.0
         machines_out[code] = {
             'name': info['name'],
@@ -382,6 +400,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             'specific_times': changeover_matrix.count({code: (transitions or {}).get(code)}),
             'ideal': ideal,
             'product_hours': info['product_hours'],
+            'product_tonnes': info['product_tonnes'],
             'product_names': info['product_names'],
             'per_period': per_period,
             'total': machine_total,

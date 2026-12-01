@@ -241,6 +241,57 @@ def _env2(machine_costs=None, changeovers=None, sess_extra=None):
     return engine, sess, (lambda: build_machine_inzet(engine, sess, changeovers or {}))
 
 
+class TestTonnen:
+    """De tonnen op het bord zijn het productieplan (Line 06) van de producten
+    die in die maand op de machine draaien, niet meer en niet minder."""
+
+    @staticmethod
+    def _plan(material, values):
+        from modules.models import PlanningRow
+        return PlanningRow(material_number=material, material_name=material, product_type='',
+                           product_family='', spc_product='', product_cluster='', product_name='',
+                           line_type=LineType.PRODUCTION_PLAN.value, values=dict(values))
+
+    def test_zonder_productieplan_zijn_de_tonnen_nul(self):
+        _, _, build = _env2()
+        ma = build()['machines']['MA']
+        assert ma['product_tonnes'] == {'PA': {p: 0.0 for p in ma['product_hours']['PA']},
+                                        'PB': {p: 0.0 for p in ma['product_hours']['PB']}}
+        assert ma['per_period'][PERIOD]['tonnes'] == 0.0 and ma['total']['tonnes'] == 0.0
+
+    def test_tonnen_per_product_per_maand_en_in_totaal(self):
+        engine, _, build = _env2()
+        periods = list(engine.data.periods)
+        engine.results[LineType.PRODUCTION_PLAN.value] = [
+            self._plan('PA', dict.fromkeys(periods, 10000.0)),
+            self._plan('PB', dict.fromkeys(periods, 5000.5)),
+            # Draait niet op MA: telt nergens mee.
+            self._plan('PC', dict.fromkeys(periods, 777.0)),
+        ]
+        out = build()
+        ma, mb = out['machines']['MA'], out['machines']['MB']
+        assert ma['product_tonnes']['PA'][PERIOD] == pytest.approx(10000.0)
+        assert ma['product_tonnes']['PB'][PERIOD] == pytest.approx(5000.5)
+        assert 'PC' not in ma['product_tonnes']
+        assert ma['per_period'][PERIOD]['tonnes'] == pytest.approx(15000.5)
+        assert ma['total']['tonnes'] == pytest.approx(15000.5 * len(periods))
+        # Dezelfde maanden als de draaiuren: het bord toont ze bij hetzelfde blok.
+        assert {m: set(v) for m, v in ma['product_tonnes'].items()}             == {m: set(v) for m, v in ma['product_hours'].items()}
+        assert mb['product_tonnes'] == {} and mb['total']['tonnes'] == 0.0
+
+    def test_onleesbare_of_negatieve_planwaarde_telt_als_nul(self):
+        engine, _, build = _env2()
+        periods = list(engine.data.periods)
+        engine.results[LineType.PRODUCTION_PLAN.value] = [
+            self._plan('PA', {**dict.fromkeys(periods, 100.0), PERIOD: float('nan')}),
+            self._plan('PB', {**dict.fromkeys(periods, 50.0), PERIOD: -3.0}),
+        ]
+        ma = build()['machines']['MA']
+        assert ma['product_tonnes']['PA'][PERIOD] == 0.0
+        assert ma['product_tonnes']['PB'][PERIOD] == 0.0
+        assert ma['per_period'][PERIOD]['tonnes'] == 0.0
+
+
 class TestVolgorde:
     def test_standaardvolgorde_is_grootste_run_eerst(self):
         _, _, build = _env2()
@@ -387,7 +438,7 @@ class TestKosten:
         n = len(out['periods'])
         assert ma['total'] == {'changeovers': n, 'changeover_hours': pytest.approx(1.5 * n),
                                'cost': pytest.approx(180.0 * n),
-                               'run_hours': pytest.approx(150.0 * n)}
+                               'run_hours': pytest.approx(150.0 * n), 'tonnes': 0.0}
         assert out['totals']['by_period'][PERIOD] == {
             'changeovers': 1, 'changeover_hours': pytest.approx(1.5), 'cost': pytest.approx(180.0)}
         assert out['totals']['horizon']['cost'] == pytest.approx(180.0 * n)
@@ -480,7 +531,8 @@ class TestKosten:
         assert ma['hours_per_changeover'] == 0.0
         assert ma['per_period'][PERIOD]['changeover_hours'] == 0.0 and ma['per_period'][PERIOD]['cost'] == 0.0
         assert mb['hours_per_changeover'] == 1.0 and mb['sequence'] == []
-        assert mb['total'] == {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0, 'run_hours': 0.0}
+        assert mb['total'] == {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0, 'run_hours': 0.0,
+                               'tonnes': 0.0}
         assert out['totals']['horizon']['cost'] == 0.0
 
     def test_negatieve_waarden_rekenen_nooit_positief_door(self):

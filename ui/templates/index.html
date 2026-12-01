@@ -33,7 +33,7 @@
             color: #dbeafe;
             box-shadow: inset 0 -1px 0 rgba(147,197,253,0.28), 0 2px 8px rgba(2,6,23,0.32);
         }
-        .data-table td, .data-table th { border: 1px solid rgba(255,255,255,0.1); padding: 6px 8px; font-size: 12px; }
+        .data-table td, .data-table th { border: 1px solid rgba(255,255,255,0.1); padding: 6px 8px; font-size: 0.75rem; }
         /* Pinned (sticky) columns — click a column header to pin/unpin */
         .col-pinned {
             position: sticky;
@@ -67,7 +67,7 @@
         .data-table thead th:not(.col-pinned-header):hover { background: #223569; }
         .th-sortable .sort-caret {
             display: inline-block; margin-left: 4px; cursor: pointer;
-            color: #64748b; font-size: 10px; line-height: 1; vertical-align: middle;
+            color: #64748b; font-size: 0.625rem; line-height: 1; vertical-align: middle;
         }
         .th-sortable .sort-caret::after { content: '\25BE'; }   /* ▾ neutral */
         .th-sortable .sort-caret:hover { color: #cbd5e1; }
@@ -77,7 +77,7 @@
         .heatmap-green { background: rgba(34, 197, 94, 0.3); }
         .heatmap-yellow { background: rgba(234, 179, 8, 0.3); }
         .heatmap-red { background: rgba(239, 68, 68, 0.3); }
-        #log { font-family: monospace; font-size: 11px; white-space: pre-wrap; }
+        #log { font-family: monospace; font-size: 0.6875rem; white-space: pre-wrap; }
         .consol-row { transition: background 0.15s; }
         .consol-row:hover { background: rgba(255,255,255,0.05); }
         .consol-turnover { border-left: 3px solid #22c55e; }
@@ -88,8 +88,8 @@
         .consol-roce { border-left: 3px solid #ec4899; }
         .consol-separator { border-top: 2px solid rgba(255,255,255,0.2); }
         /* ===== INVENTORY HEATMAP ===== */
-        .hm-table { font-size: 11px; border-collapse: collapse; }
-        .hm-table th { background: #19345f; position: sticky; top: 0; z-index: 5; padding: 4px 7px; font-size: 10px; color: #dbeafe; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(147,197,253,0.24), 0 2px 6px rgba(2,6,23,0.28); }
+        .hm-table { font-size: 0.6875rem; border-collapse: collapse; }
+        .hm-table th { background: #19345f; position: sticky; top: 0; z-index: 5; padding: 4px 7px; font-size: 0.625rem; color: #dbeafe; white-space: nowrap; box-shadow: inset 0 -1px 0 rgba(147,197,253,0.24), 0 2px 6px rgba(2,6,23,0.28); }
         .hm-table td { padding: 3px 6px; border: 1px solid rgba(255,255,255,0.06); white-space: nowrap; }
         .hm-mat { position: sticky; left: 0; z-index: 4; background: #0f172a; min-width: 110px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; color: #cbd5e1; }
         .hm-under    { background: rgba(255,205,210,0.55); color: #b91c1c; font-weight: 600; }
@@ -142,7 +142,7 @@
         .editable-cell { position: relative; }
         .editable-cell::after {
             content: '✎'; position: absolute; top: 1px; right: 2px;
-            font-size: 8px; color: rgba(96,165,250,0.5);
+            font-size: 0.5rem; color: rgba(96,165,250,0.5);
             pointer-events: none; opacity: 0; transition: opacity 0.15s;
         }
         body.edit-mode #planBody td.editable-cell:hover::after,
@@ -195,7 +195,7 @@
         .cell-casc-delta { display: block; font-size: 0.72em; font-weight: 600; line-height: 1.2; pointer-events: none; }
         .cell-casc-delta.pos { color: #4ade80; }
         .cell-casc-delta.neg { color: #f87171; }
-        .cell-indicator { pointer-events: none; font-size: 9px; margin-left: 2px; vertical-align: middle; }
+        .cell-indicator { pointer-events: none; font-size: 0.5625rem; margin-left: 2px; vertical-align: middle; }
         .cell-orig-val { display: block; font-size: 0.68em; opacity: 0.42; font-style: italic; line-height: 1.1; margin-top: 1px; pointer-events: none; }
         /* ===== LONG-PRESS PASTE ===== */
         @keyframes _lpProgress { from { box-shadow: inset 0 0 0 0 rgba(99,102,241,0.55); } to { box-shadow: inset 0 0 0 3px rgba(99,102,241,0.55); } }
@@ -207,18 +207,18 @@
         td.mach-edit[contenteditable="true"] { outline: 2px solid #3b82f6 !important; background: rgba(59,130,246,0.12) !important; cursor: text !important; }
         /* ===== TURNOVER DELTA BADGE ===== */
         .turnover-delta {
-            display: inline-block; font-size: 9px; font-weight: 600;
+            display: inline-block; font-size: 0.5625rem; font-weight: 600;
             padding: 1px 4px; border-radius: 3px; margin-left: 3px;
             vertical-align: middle; pointer-events: none;
             opacity: 0.92;
         }
         .turnover-delta.positive { background: rgba(34,197,94,0.20); color: #4ade80; }
         .turnover-delta.negative { background: rgba(239,68,68,0.20); color: #f87171; }
-        .vp-row-delta { margin-left: 4px; font-size: 10px; color: #94a3b8; }
+        .vp-row-delta { margin-left: 4px; font-size: 0.625rem; color: #94a3b8; }
         .aux-edit-delta {
             display: inline-block;
             margin-left: 5px;
-            font-size: 10px;
+            font-size: 0.625rem;
             font-weight: 600;
             color: #fde68a;
             background: rgba(202,138,4,0.16);
@@ -236,7 +236,7 @@
             border-radius: 999px;
             background: #ca8a04;
             color: #fff;
-            font-size: 10px;
+            font-size: 0.625rem;
             line-height: 16px;
             text-align: center;
             margin-left: 6px;
@@ -246,7 +246,7 @@
         #planTooltip {
             position: fixed; z-index: 9999;
             background: #1e293b; border: 1px solid rgba(255,255,255,0.15);
-            color: #e2e8f0; font-size: 11px; padding: 5px 9px;
+            color: #e2e8f0; font-size: 0.6875rem; padding: 5px 9px;
             border-radius: 6px; pointer-events: none;
             white-space: nowrap; display: none;
             box-shadow: 0 4px 16px rgba(0,0,0,0.5);
@@ -254,14 +254,14 @@
         #valueTooltip {
             position: fixed; z-index: 10000;
             background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(99,102,241,0.45);
-            color: #e2e8f0; font-size: 11px; font-weight: 700;
+            color: #e2e8f0; font-size: 0.6875rem; font-weight: 700;
             padding: 4px 8px; border-radius: 6px; pointer-events: none;
             white-space: nowrap; display: none;
             box-shadow: 0 6px 24px rgba(0,0,0,0.45);
             backdrop-filter: blur(6px);
         }
         #valueTooltip .value-tip-main { color:#e0f2fe; }
-        #valueTooltip .value-tip-sub { color:#94a3b8; font-size:10px; font-weight:500; margin-top:2px; }
+        #valueTooltip .value-tip-sub { color:#94a3b8; font-size:0.625rem; font-weight:500; margin-top:2px; }
         #valueTooltip .value-tip-sub strong { color:#fde68a; font-weight:700; }
         #valueTooltip.is-stacked { text-align:left; }
         #valueTooltip.is-stacked::after,
@@ -323,16 +323,16 @@
         #ltInfoTooltip {
             position:fixed; z-index:9999; display:none;
             background:#0f172a; border:1px solid rgba(99,102,241,0.45);
-            color:#e2e8f0; font-size:11px; padding:10px 13px;
+            color:#e2e8f0; font-size:0.6875rem; padding:10px 13px;
             border-radius:8px; pointer-events:none;
             max-width:320px; line-height:1.55;
             box-shadow:0 6px 24px rgba(0,0,0,0.6);
         }
-        #ltInfoTooltip .tt-title { font-weight:700; color:#a5b4fc; font-size:12px; margin-bottom:5px; }
-        #ltInfoTooltip .tt-formula { font-family:monospace; font-size:10px; color:#7dd3fc;
+        #ltInfoTooltip .tt-title { font-weight:700; color:#a5b4fc; font-size:0.75rem; margin-bottom:5px; }
+        #ltInfoTooltip .tt-formula { font-family:monospace; font-size:0.625rem; color:#7dd3fc;
             background:rgba(7,89,133,0.25); padding:3px 6px; border-radius:4px; margin:4px 0; display:block; }
-        #ltInfoTooltip .tt-calc { color:#fde68a; font-size:11px; margin-top:5px; }
-        #ltInfoTooltip .tt-aux { color:#94a3b8; font-size:10px; margin-top:4px; }
+        #ltInfoTooltip .tt-calc { color:#fde68a; font-size:0.6875rem; margin-top:5px; }
+        #ltInfoTooltip .tt-aux { color:#94a3b8; font-size:0.625rem; margin-top:4px; }
         #copyToast {
             position: fixed;
             z-index: 10020;
@@ -341,7 +341,7 @@
             color: #cbd5e1;
             padding: 6px 10px;
             border-radius: 999px;
-            font-size: 11px;
+            font-size: 0.6875rem;
             letter-spacing: 0.01em;
             box-shadow: 0 6px 18px rgba(0,0,0,0.22);
             opacity: 0;
@@ -383,7 +383,7 @@
             display: flex;
             align-items: center;
             gap: 10px;
-            font-size: 12px;
+            font-size: 0.75rem;
         }
         .busy-spinner {
             width: 14px;
@@ -410,7 +410,7 @@
             border: 1px solid rgba(100, 116, 139, 0.45);
             border-radius: 10px;
             padding: 9px 11px;
-            font-size: 12px;
+            font-size: 0.75rem;
             box-shadow: 0 10px 26px rgba(0,0,0,0.42);
             opacity: 0;
             transform: translateY(8px);
@@ -440,25 +440,25 @@
         /* ===== UPLOAD CHECK (pop-up before an upload becomes an instance) ===== */
         .uc-section { border-top: 1px solid rgba(148, 163, 184, 0.18); padding: 10px 0; }
         .uc-section:first-child { border-top: none; padding-top: 0; }
-        .uc-title { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        .uc-title { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
             color: #94a3b8; margin-bottom: 4px; }
-        .uc-lead { font-size: 16px; font-weight: 600; color: #e2e8f0; }
-        .uc-note { font-size: 12px; color: #94a3b8; }
+        .uc-lead { font-size: 1rem; font-weight: 600; color: #e2e8f0; }
+        .uc-note { font-size: 0.75rem; color: #94a3b8; }
         .uc-refusal { border: 1px solid rgba(239, 68, 68, 0.52); background: rgba(239, 68, 68, 0.10);
-            color: #fecaca; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-bottom: 8px; }
+            color: #fecaca; border-radius: 8px; padding: 8px 10px; font-size: 0.8125rem; margin-bottom: 8px; }
         .uc-warning { border: 1px solid rgba(234, 179, 8, 0.45); background: rgba(234, 179, 8, 0.08);
-            color: #fde68a; border-radius: 8px; padding: 6px 10px; font-size: 12px; margin-top: 6px; }
-        .uc-table { border-collapse: collapse; font-size: 12px; }
+            color: #fde68a; border-radius: 8px; padding: 6px 10px; font-size: 0.75rem; margin-top: 6px; }
+        .uc-table { border-collapse: collapse; font-size: 0.75rem; }
         .uc-table th, .uc-table td { padding: 3px 12px 3px 0; text-align: right; white-space: nowrap; }
         .uc-table th:first-child, .uc-table td:first-child { text-align: left; color: #94a3b8; }
         .uc-table th { color: #94a3b8; font-weight: 600; border-bottom: 1px solid rgba(148, 163, 184, 0.25); }
         .uc-missing { color: #fca5a5; }
         .uc-input { background: #1e293b; border: 1px solid #475569; border-radius: 6px; color: #e2e8f0;
-            padding: 3px 8px; font-size: 13px; }
+            padding: 3px 8px; font-size: 0.8125rem; }
         /* The forecast sheet as in Excel, with the reading over it. Sticky cells
            need an opaque background, or what scrolls under them shows through. */
         .uc-legend { margin-top: 6px; }
-        .uc-chip { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px; margin: 2px 6px 2px 0;
+        .uc-chip { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 0.6875rem; margin: 2px 6px 2px 0;
             color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.25); }
         .uc-k-planned { background: rgba(34, 197, 94, 0.28); }
         .uc-k-unknown { background: rgba(239, 68, 68, 0.22); }
@@ -469,14 +469,14 @@
         .uc-k-bad { box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.85); }
         .uc-sheet-wrap { overflow: auto; max-height: 48vh; margin-top: 6px; border: 1px solid rgba(148, 163, 184, 0.25);
             border-radius: 6px 6px 0 0; background: #0f172a; }
-        .uc-grid { border-collapse: separate; border-spacing: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+        .uc-grid { border-collapse: separate; border-spacing: 0; font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
         .uc-grid th, .uc-grid td { padding: 1px 6px; border-right: 1px solid rgba(148, 163, 184, 0.12);
             border-bottom: 1px solid rgba(148, 163, 184, 0.12); white-space: nowrap; max-width: 280px;
             overflow: hidden; text-overflow: ellipsis; text-align: right; color: #cbd5e1; }
         .uc-grid td.uc-txt { text-align: left; }
         .uc-grid thead th { position: sticky; top: 0; z-index: 2; background: #1e293b !important; color: #94a3b8;
             font-weight: 600; text-align: center; height: 20px; box-sizing: border-box; }
-        .uc-grid thead tr.uc-g-meaning th { top: 20px; font-weight: 500; font-size: 10px; }
+        .uc-grid thead tr.uc-g-meaning th { top: 20px; font-weight: 500; font-size: 0.625rem; }
         .uc-grid thead th.uc-c-plan { color: #bbf7d0; }
         .uc-grid thead th.uc-c-unread { color: #475569; }
         .uc-grid tfoot td { position: sticky; bottom: 0; z-index: 2; background: #1e293b !important; color: #bbf7d0;
@@ -485,7 +485,7 @@
             text-align: right; min-width: 46px; max-width: 46px; box-sizing: border-box;
             text-decoration: none !important; }
         .uc-grid .uc-g-role { position: sticky; left: 46px; z-index: 1; background: #0f172a !important; color: #94a3b8;
-            text-align: left; font-size: 10px; min-width: 112px; max-width: 112px; box-sizing: border-box;
+            text-align: left; font-size: 0.625rem; min-width: 112px; max-width: 112px; box-sizing: border-box;
             text-decoration: none !important; }
         .uc-grid thead .uc-g-rownum, .uc-grid thead .uc-g-role,
         .uc-grid tfoot .uc-g-rownum, .uc-grid tfoot .uc-g-role { z-index: 3; }
@@ -509,22 +509,22 @@
         .uc-grid tbody tr:hover td { filter: brightness(1.3); }
         .uc-cell-info { min-height: 18px; margin-top: 4px; color: #cbd5e1; }
         .uc-tabs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
-        .uc-tab { font-size: 11px; padding: 2px 10px; border: 1px solid rgba(148, 163, 184, 0.3); border-top: none;
+        .uc-tab { font-size: 0.6875rem; padding: 2px 10px; border: 1px solid rgba(148, 163, 184, 0.3); border-top: none;
             border-radius: 0 0 6px 6px; background: #1e293b; color: #94a3b8; cursor: pointer; }
         .uc-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
-        .uc-tab-read { margin-left: 10px; font-size: 11px; padding: 2px 10px; border-radius: 6px;
+        .uc-tab-read { margin-left: 10px; font-size: 0.6875rem; padding: 2px 10px; border-radius: 6px;
             border: 1px solid rgba(148, 163, 184, 0.45); background: #334155; color: #e2e8f0; cursor: pointer; }
         .uc-tab-read:disabled { opacity: 0.5; cursor: default; }
         .uc-file-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
-        .uc-file-tab { font-size: 12px; padding: 3px 12px; border: 1px solid rgba(148, 163, 184, 0.3); border-bottom: none;
+        .uc-file-tab { font-size: 0.75rem; padding: 3px 12px; border: 1px solid rgba(148, 163, 184, 0.3); border-bottom: none;
             border-radius: 6px 6px 0 0; background: #1e293b; color: #94a3b8; cursor: pointer; }
         .uc-file-tab.uc-tab-on { background: #0f172a; color: #e2e8f0; font-weight: 600; }
-        .uc-badge { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 10px;
+        .uc-badge { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 8px; font-size: 0.625rem;
             text-align: center; background: rgba(234, 179, 8, 0.25); color: #fde68a; }
         .uc-k-stock { background: rgba(148, 163, 184, 0.16); }
         .uc-grid tr.uc-r-stock td { background: rgba(148, 163, 184, 0.06); color: #94a3b8; }
         .uc-grid thead th.uc-c-used { color: #cbd5e1; }
-        .uc-decision { margin-top: 6px; font-size: 13px; color: #e2e8f0; }
+        .uc-decision { margin-top: 6px; font-size: 0.8125rem; color: #e2e8f0; }
         .uc-add { display: inline-block; margin: 2px 12px 2px 0; }
         /* Adjusting the reading in the check (docs/wizard-aanpassingen.md). */
         .uc-adjust { margin-top: 6px; }
@@ -534,23 +534,23 @@
         .uc-grid.uc-editable td, .uc-grid.uc-editable th { cursor: pointer; }
         .uc-k-adjusted { box-shadow: inset 0 0 0 2px rgba(168, 85, 247, 0.9); }
         .uc-menu { position: fixed; z-index: 9300; background: #0f172a; border: 1px solid rgba(168, 85, 247, 0.55);
-            border-radius: 8px; padding: 8px 10px; min-width: 260px; max-width: 420px; font-size: 12px; color: #e2e8f0;
+            border-radius: 8px; padding: 8px 10px; min-width: 260px; max-width: 420px; font-size: 0.75rem; color: #e2e8f0;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
         .uc-menu-title { font-weight: 700; color: #e9d5ff; margin-bottom: 4px; }
         .uc-menu-item { display: block; width: 100%; text-align: left; padding: 3px 6px; border-radius: 5px;
-            background: transparent; border: none; color: #e2e8f0; cursor: pointer; font-size: 12px; }
+            background: transparent; border: none; color: #e2e8f0; cursor: pointer; font-size: 0.75rem; }
         .uc-menu-item:hover { background: #334155; }
         .uc-menu-form { margin: 5px 0; }
         .uc-menu-form label { color: #94a3b8; }
         /* ===== CONFIG INFO TOOLTIP ===== */
         .cfg-info { display:inline-flex; align-items:center; justify-content:center;
             width:14px; height:14px; border-radius:50%; background:rgba(99,102,241,0.25);
-            color:#a5b4fc; font-size:9px; font-weight:700; cursor:default;
+            color:#a5b4fc; font-size:0.5625rem; font-weight:700; cursor:default;
             margin-left:5px; vertical-align:middle; position:relative; flex-shrink:0; }
         .cfg-info:hover .cfg-tooltip { display:block; }
         .cfg-tooltip { display:none; position:absolute; left:20px; top:-4px; z-index:9999;
             background:#1e293b; border:1px solid rgba(99,102,241,0.4);
-            color:#cbd5e1; font-size:11px; font-weight:400; padding:6px 10px;
+            color:#cbd5e1; font-size:0.6875rem; font-weight:400; padding:6px 10px;
             border-radius:7px; white-space:normal; min-width:220px; max-width:420px;
             box-shadow:0 4px 16px rgba(0,0,0,0.5); line-height:1.5; pointer-events:none; }
         .data-table th:has(.cfg-info:hover) { z-index:10050; }
@@ -559,23 +559,23 @@
             left:50%; top:20px; transform:translateX(-50%);
             min-width:180px; max-width:280px; text-align:left;
         }
-        .cfg-from-file { font-size:10px; color:#64748b; margin-top:2px; }
+        .cfg-from-file { font-size:0.625rem; color:#64748b; margin-top:2px; }
         /* ===== EULA MODAL ===== */
         #eulaOverlay { position:fixed; inset:0; z-index:99999; background:rgba(0,0,0,0.88); display:flex; align-items:center; justify-content:center; }
         #eulaBox { background:#0f172a; border:1px solid rgba(99,102,241,0.4); border-radius:14px; width:min(680px,96vw); max-height:90vh; display:flex; flex-direction:column; box-shadow:0 24px 64px rgba(0,0,0,0.8); }
         #eulaHeader { padding:24px 28px 16px; border-bottom:1px solid rgba(255,255,255,0.08); flex-shrink:0; }
-        #eulaBody { padding:20px 28px; overflow-y:auto; flex:1; font-size:13px; color:#cbd5e1; line-height:1.7; }
-        #eulaBody h2 { font-size:11px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.08em; margin:18px 0 6px; }
+        #eulaBody { padding:20px 28px; overflow-y:auto; flex:1; font-size:0.8125rem; color:#cbd5e1; line-height:1.7; }
+        #eulaBody h2 { font-size:0.6875rem; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.08em; margin:18px 0 6px; }
         #eulaBody p { margin-bottom:10px; }
         #eulaFooter { padding:16px 28px 20px; border-top:1px solid rgba(255,255,255,0.08); flex-shrink:0; display:flex; align-items:center; gap:14px; }
-        #eulaScrollHint { font-size:11px; color:#64748b; flex:1; }
-        #eulaAcceptBtn { padding:10px 28px; border-radius:8px; font-size:14px; font-weight:700; border:none; cursor:pointer; background:linear-gradient(135deg,#3b82f6,#2563eb); color:white; transition:opacity 0.2s; }
+        #eulaScrollHint { font-size:0.6875rem; color:#64748b; flex:1; }
+        #eulaAcceptBtn { padding:10px 28px; border-radius:8px; font-size:0.875rem; font-weight:700; border:none; cursor:pointer; background:linear-gradient(135deg,#3b82f6,#2563eb); color:white; transition:opacity 0.2s; }
         #eulaAcceptBtn:disabled { opacity:0.35; cursor:not-allowed; }
         /* ===== EDIT SUMMARY BAR ===== */
         #editSummaryBar {
             display: none; align-items: center; gap: 8px;
             background: rgba(255,235,59,0.12); border: 1px solid rgba(255,235,59,0.3);
-            border-radius: 7px; padding: 4px 10px; font-size: 12px; color: #fde68a;
+            border-radius: 7px; padding: 4px 10px; font-size: 0.75rem; color: #fde68a;
         }
         .edit-filter-toggle {
             cursor: pointer;
@@ -625,7 +625,7 @@
             position: absolute; right: -14px; top: 14px; z-index: 41;
             background: #1e3a5f; border: 1px solid rgba(255,255,255,0.2);
             color: #94a3b8; width: 28px; height: 28px; border-radius: 50%;
-            cursor: pointer; font-size: 11px; display: flex;
+            cursor: pointer; font-size: 0.6875rem; display: flex;
             align-items: center; justify-content: center; padding: 0;
             transition: background 0.15s;
         }
@@ -636,17 +636,17 @@
         .drop-zone {
             border: 2px dashed rgba(59,130,246,0.4); border-radius: 8px;
             padding: 14px 10px; text-align: center; cursor: pointer;
-            color: #64748b; font-size: 12px; transition: all 0.18s; margin: 10px;
+            color: #64748b; font-size: 0.75rem; transition: all 0.18s; margin: 10px;
         }
         .drop-zone.dragover { border-color: #3b82f6; background: rgba(59,130,246,0.09); color: #93c5fd; }
         .drop-zone.compact { padding: 8px 10px; text-align: left; }
         .drop-zone.compact .multi-drop-main { display: none; }
         .drop-zone.compact .multi-drop-compact { display: flex; }
         .multi-drop-compact { display: none; align-items: center; justify-content: space-between; gap: 8px; }
-        .multi-drop-status { min-width: 0; color: #cbd5e1; font-size: 11px; line-height: 1.35; }
+        .multi-drop-status { min-width: 0; color: #cbd5e1; font-size: 0.6875rem; line-height: 1.35; }
         .multi-drop-status strong { color: #93c5fd; }
         .session-group-header {
-            padding: 8px 12px 3px; font-size: 10px; font-weight: 700;
+            padding: 8px 12px 3px; font-size: 0.625rem; font-weight: 700;
             color: #475569; text-transform: uppercase; letter-spacing: 0.07em;
             border-top: 1px solid rgba(255,255,255,0.06); margin-top: 6px;
         }
@@ -658,10 +658,10 @@
         }
         .session-item:hover { background: rgba(59,130,246,0.1); }
         .session-item.active { background: rgba(59,130,246,0.18); border-color: rgba(59,130,246,0.35); }
-        .session-badge { font-size: 9px; padding: 1px 6px; border-radius: 9999px; flex-shrink: 0; font-weight: 600; }
+        .session-badge { font-size: 0.5625rem; padding: 1px 6px; border-radius: 9999px; flex-shrink: 0; font-weight: 600; }
         .session-badge.calculated { background: rgba(34,197,94,0.18); color: #86efac; }
         .session-badge.pending { background: rgba(100,116,139,0.18); color: #94a3b8; }
-        .session-delete { margin-left: auto; color: #374151; font-size: 13px; flex-shrink: 0;
+        .session-delete { margin-left: auto; color: #374151; font-size: 0.8125rem; flex-shrink: 0;
             line-height: 1; padding: 1px 4px; border-radius: 3px; background: none; border: none; cursor: pointer; }
         .session-delete:hover { color: #f87171; background: rgba(239,68,68,0.12); }
         .session-name-edit { cursor: text; border-radius: 3px; transition: background 0.12s; }
@@ -695,27 +695,27 @@
         }
         .walkthrough-kicker {
             color: #7dd3fc;
-            font-size: 11px;
+            font-size: 0.6875rem;
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
             margin-bottom: 6px;
         }
         .walkthrough-title {
-            font-size: 16px;
+            font-size: 1rem;
             font-weight: 800;
             color: #f8fafc;
             margin-bottom: 7px;
         }
         .walkthrough-body {
             color: #cbd5e1;
-            font-size: 13px;
+            font-size: 0.8125rem;
             line-height: 1.5;
         }
         .walkthrough-business {
             margin-top: 9px;
             color: #fde68a;
-            font-size: 12px;
+            font-size: 0.75rem;
             line-height: 1.45;
             border-left: 2px solid rgba(250, 204, 21, 0.55);
             padding-left: 9px;
@@ -732,7 +732,7 @@
             color: #cbd5e1;
             border-radius: 7px;
             padding: 6px 10px;
-            font-size: 12px;
+            font-size: 0.75rem;
             cursor: pointer;
         }
         .walkthrough-actions .primary {
@@ -775,14 +775,14 @@
             #sidebar-inner { width: 280px; }
             #sidebarToggle { position: fixed; top: 50px; left: 4px; z-index: 101; }
             #main-content { width: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-            .data-table td, .data-table th { font-size: 11px; padding: 4px 5px; }
-            .hm-table td, .hm-table th { font-size: 9px; padding: 2px 4px; }
+            .data-table td, .data-table th { font-size: 0.6875rem; padding: 4px 5px; }
+            .hm-table td, .hm-table th { font-size: 0.5625rem; padding: 2px 4px; }
         }
         @media (max-width: 480px) {
             header .flex-wrap { gap: 4px; }
             header label.text-slate-400 { display: none; }
             header input[type=number] { width: 40px; }
-            .data-table td, .data-table th { font-size: 10px; padding: 3px 4px; }
+            .data-table td, .data-table th { font-size: 0.625rem; padding: 3px 4px; }
         }
     
 
@@ -795,7 +795,7 @@
         .fte-dock.open { display: flex; }
         .fte-dock-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px 10px; border-bottom: 1px solid #334155; }
         .fte-dock-body { flex: 1 1 auto; overflow-y: auto; padding: 14px 18px; }
-        .fte-dock-foot { padding: 10px 18px; border-top: 1px solid #334155; font-size: 11px; color: #64748b; }
+        .fte-dock-foot { padding: 10px 18px; border-top: 1px solid #334155; font-size: 0.6875rem; color: #64748b; }
         .fte-dock-whatif { background: rgba(245,158,11,0.08); border: 1px solid rgba(245,158,11,0.35); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
         .fte-dock #masterDatasetTitle { display: none; }
         .fte-dock #masterDatasetBody { max-height: none; overflow: visible; }
@@ -812,7 +812,7 @@
         .fte-row-pick { cursor: pointer; }
         .fte-row-pick:hover > td { background: rgba(59,130,246,0.10); }
         .fte-row-pick.fte-row-active > td { background: rgba(245,158,11,0.10); box-shadow: inset 3px 0 0 #f59e0b; }
-        .fte-pick-hint { float: right; margin-left: 8px; font-size: 10px; color: #475569; }
+        .fte-pick-hint { float: right; margin-left: 8px; font-size: 0.625rem; color: #475569; }
         .fte-row-pick:hover .fte-pick-hint { color: #93c5fd; }
         .fte-in { background: #334155; border-radius: 4px; padding: 2px 6px; text-align: right; color: #e2e8f0; }
         .fte-in:focus { outline: 1px solid #3b82f6; }
@@ -820,13 +820,13 @@
         .fte-in.fte-warn { box-shadow: 0 0 0 1px #f59e0b; background: rgba(245,158,11,0.14); }
         .fte-in:disabled { opacity: .5; }
         .fte-ins { margin-bottom: 20px; }
-        .fte-ins h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin-bottom: 4px; }
-        .fte-ins-note { font-size: 11px; color: #64748b; margin: 2px 0 8px; }
+        .fte-ins h4 { font-size: 0.6875rem; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; margin-bottom: 4px; }
+        .fte-ins-note { font-size: 0.6875rem; color: #64748b; margin: 2px 0 8px; }
         .fte-ins-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-        .fte-ins-row label { font-size: 12px; color: #cbd5e1; }
-        .fte-btn { font-size: 12px; background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 3px 10px; color: #e2e8f0; }
+        .fte-ins-row label { font-size: 0.75rem; color: #cbd5e1; }
+        .fte-btn { font-size: 0.75rem; background: #1e293b; border: 1px solid #475569; border-radius: 6px; padding: 3px 10px; color: #e2e8f0; }
         .fte-btn:hover { background: #334155; }
-        .fte-btn-primary { font-size: 12px; background: #2563eb; border-radius: 6px; padding: 4px 12px; color: #fff; }
+        .fte-btn-primary { font-size: 0.75rem; background: #2563eb; border-radius: 6px; padding: 4px 12px; color: #fff; }
         .fte-btn-primary:hover { background: #3b82f6; }
         .fte-btn-primary:disabled { opacity: .45; cursor: default; }
         .fte-kpi-note { color: #fbbf24; }
@@ -834,10 +834,21 @@
         .fte-kpi-link { color: #60a5fa; }
         .fte-kpi-link:hover { color: #bfdbfe; text-decoration: underline; }
         .fte-row-sel > td { background: rgba(245,158,11,0.10); }
-        .fte-chip { display: inline-flex; align-items: center; gap: 4px; background: #1e293b; border: 1px solid #475569; border-radius: 999px; padding: 2px 8px; font-size: 11px; margin: 2px 4px 2px 0; }
+        .fte-chip { display: inline-flex; align-items: center; gap: 4px; background: #1e293b; border: 1px solid #475569; border-radius: 999px; padding: 2px 8px; font-size: 0.6875rem; margin: 2px 4px 2px 0; }
         #fteCombineBtn.on { background: #f59e0b; color: #0f172a; border-color: #f59e0b; font-weight: 600; }
-        .fte-link { color: #60a5fa; font-size: 11px; }
+        .fte-link { color: #60a5fa; font-size: 0.6875rem; }
         .fte-link:hover { color: #bfdbfe; }
+        /* ===== LEESBAARHEID: volle breedte, grotere tekst ===== */
+        /* De tekst groeit mee met de schermbreedte: gewoon tot ongeveer 1700 px,
+           een achtste groter op 1920 px, hoogstens een kwart groter. */
+        html { font-size: clamp(100%, 0.9375vw, 125%); }
+        .max-w-7xl { max-width: none; }
+        main.max-w-7xl { padding-left: 1rem; padding-right: 1rem; }
+        /* Een cel met een opmerking is geel, zoals een gemarkeerde cel in Excel. */
+        #planBody td.has-comment { background: #facc15 !important; color: #1e293b; font-weight: 600; }
+        #planBody td.has-comment .cell-orig-val, #planBody td.has-comment .cell-casc-was { color: #334155; }
+        /* Een inkoopontvangst die uit de botenplanning komt, is oranje. */
+        #planBody td.cell-boat { background: #f97316 !important; color: #0f172a; font-weight: 600; }
     </style>
 </head>
 <body class="text-gray-100">
@@ -869,90 +880,90 @@
       <div id="sidebar-wrapper">
         <div id="sidebar">
           <div id="sidebar-inner">
-            <div style="padding:10px 12px 8px;font-size:13px;font-weight:600;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:8px">&#128193; Files</div>
+            <div style="padding:10px 12px 8px;font-size:0.8125rem;font-weight:600;color:#94a3b8;border-bottom:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:8px">&#128193; Files</div>
             <!-- Upload mode toggle -->
             <div style="display:flex;border-bottom:1px solid rgba(255,255,255,0.08)">
-              <button id="singleModeBtn" onclick="setUploadMode('single')" style="flex:1;padding:6px 0;font-size:11px;cursor:pointer;border:none;background:rgba(59,130,246,0.2);color:#93c5fd;font-weight:600">Single File</button>
-              <button id="multiModeBtn" onclick="setUploadMode('multi')" style="flex:1;padding:6px 0;font-size:11px;cursor:pointer;border:none;background:transparent;color:#64748b">Multi-File</button>
+              <button id="singleModeBtn" onclick="setUploadMode('single')" style="flex:1;padding:6px 0;font-size:0.6875rem;cursor:pointer;border:none;background:rgba(59,130,246,0.2);color:#93c5fd;font-weight:600">Single File</button>
+              <button id="multiModeBtn" onclick="setUploadMode('multi')" style="flex:1;padding:6px 0;font-size:0.6875rem;cursor:pointer;border:none;background:transparent;color:#64748b">Multi-File</button>
             </div>
             <div id="uploadCollapsedBar" class="hidden" style="padding:8px 12px;border-bottom:1px solid rgba(255,255,255,0.08);background:#0b1629">
-              <button type="button" onclick="setUploadPanelCollapsed(false)" style="width:100%;border:1px solid rgba(59,130,246,0.35);background:rgba(59,130,246,0.10);color:#93c5fd;border-radius:7px;padding:6px;font-size:11px;cursor:pointer">Nieuwe upload / parameters openen</button>
+              <button type="button" onclick="setUploadPanelCollapsed(false)" style="width:100%;border:1px solid rgba(59,130,246,0.35);background:rgba(59,130,246,0.10);color:#93c5fd;border-radius:7px;padding:6px;font-size:0.6875rem;cursor:pointer">Nieuwe upload / parameters openen</button>
             </div>
             <div id="sessionSetupPanel" style="padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.08);background:rgba(15,23,42,0.40)">
               <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px">
-                <div style="font-size:11px;font-weight:700;color:#cbd5e1">Nieuwe instantie</div>
-                <button type="button" onclick="setUploadPanelCollapsed(true)" style="border:none;background:transparent;color:#64748b;font-size:11px;cursor:pointer">Dichtklappen</button>
+                <div style="font-size:0.6875rem;font-weight:700;color:#cbd5e1">Nieuwe instantie</div>
+                <button type="button" onclick="setUploadPanelCollapsed(true)" style="border:none;background:transparent;color:#64748b;font-size:0.6875rem;cursor:pointer">Dichtklappen</button>
               </div>
-              <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px">Naam</label>
+              <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px">Naam</label>
               <input id="uploadSessionName" type="text" placeholder="Bijv. Apr 2026 SOP" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 focus:border-blue-500 focus:outline-none" style="width:100%;margin-bottom:7px" oninput="this.dataset.autosuggested='0'">
-              <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px">Planning maand</label>
+              <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px">Planning maand</label>
               <input type="month" id="planningMonth" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 focus:border-blue-500 focus:outline-none" style="width:100%;margin-bottom:7px" oninput="updateHorizonDisplay(); _syncUploadSessionNameSuggestion(false); if(state.top10Overstocks.length) renderTop10Overstocks(state.top10Overstocks);">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px">
                 <div>
-                  <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px">Actuals</label>
+                  <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px">Actuals</label>
                   <input type="number" id="monthsActuals" value="3" min="0" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center focus:border-blue-500 focus:outline-none" style="width:100%" oninput="updateHorizonDisplay()">
                 </div>
                 <div>
-                  <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px">Forecast</label>
+                  <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px">Forecast</label>
                   <input type="number" id="monthsForecast" value="12" min="1" class="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200 text-center focus:border-blue-500 focus:outline-none" style="width:100%" oninput="updateHorizonDisplay(); if(state.top10Overstocks.length) renderTop10Overstocks(state.top10Overstocks);">
                 </div>
               </div>
-              <button onclick="runCalc()" id="calcBtn" disabled class="btn-success text-white disabled:opacity-50" style="width:100%;padding:7px;border-radius:7px;font-size:12px;font-weight:700">Calculate actieve instantie</button>
+              <button onclick="runCalc()" id="calcBtn" disabled class="btn-success text-white disabled:opacity-50" style="width:100%;padding:7px;border-radius:7px;font-size:0.75rem;font-weight:700">Calculate actieve instantie</button>
             </div>
             <!-- Single-file drop zone (default) -->
             <div id="singleUploadZone">
             <div id="sidebarDropZone" class="drop-zone"
                  ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event)">
-              <div style="font-size:20px;margin-bottom:5px">&#128193;</div>
+              <div style="font-size:1.25rem;margin-bottom:5px">&#128193;</div>
               Drag &amp; drop .xlsm / .xlsx here
-              <label style="display:block;cursor:pointer;color:#3b82f6;font-size:11px;text-decoration:underline;margin-top:5px">or browse
+              <label style="display:block;cursor:pointer;color:#3b82f6;font-size:0.6875rem;text-decoration:underline;margin-top:5px">or browse
                 <input type="file" accept=".xlsx,.xlsm" class="hidden" id="sidebarFileInput" onchange="uploadFileFromSidebar(event)">
               </label>
             </div>
             </div>
             <!-- Multi-file inputs (hidden by default) -->
             <div id="multiUploadZone" style="display:none;padding:10px 12px">
-              <div id="multiMasterBadge" style="margin-bottom:8px;padding:5px 8px;border-radius:6px;font-size:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);color:#86efac">&#10003; Master data geladen uit Config</div>
+              <div id="multiMasterBadge" style="margin-bottom:8px;padding:5px 8px;border-radius:6px;font-size:0.625rem;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);color:#86efac">&#10003; Master data geladen uit Config</div>
               <div id="multiDropZone" class="drop-zone" style="margin-bottom:10px"
                    ondragover="handleMultiDragOver(event)" ondragleave="handleMultiDragLeave(event)" ondrop="handleMultiDrop(event)">
                 <div class="multi-drop-main">
-                  <div style="font-size:18px;margin-bottom:5px">&#128450;</div>
+                  <div style="font-size:1.125rem;margin-bottom:5px">&#128450;</div>
                   Sleep BOM, Routing, Stock en Forecast bestanden hier samen naartoe
-                  <label style="display:block;cursor:pointer;color:#3b82f6;font-size:11px;text-decoration:underline;margin-top:5px">of kies meerdere bestanden
+                  <label style="display:block;cursor:pointer;color:#3b82f6;font-size:0.6875rem;text-decoration:underline;margin-top:5px">of kies meerdere bestanden
                     <input type="file" accept=".xlsx,.xlsm" class="hidden" id="multiAutoFileInput" multiple onchange="handleMultiBrowse(event)">
                   </label>
-                  <div id="multiDropFeedback" style="margin-top:6px;font-size:10px;color:#94a3b8">Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.</div>
+                  <div id="multiDropFeedback" style="margin-top:6px;font-size:0.625rem;color:#94a3b8">Bestandsnamen worden automatisch gekoppeld. Je kan ze hieronder nog aanpassen.</div>
                 </div>
                 <div class="multi-drop-compact">
                   <div class="multi-drop-status">
                     <strong>Bestanden gekoppeld</strong>
-                    <div id="multiDropCompactText" style="color:#94a3b8;font-size:10px;margin-top:2px">Controleer hieronder of alles goed staat.</div>
+                    <div id="multiDropCompactText" style="color:#94a3b8;font-size:0.625rem;margin-top:2px">Controleer hieronder of alles goed staat.</div>
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
                     <span class="cfg-info">i<span class="cfg-tooltip">De bestandsnamen zijn automatisch gekoppeld aan BOM, Routing, Stock en Forecast. Controleer de vier velden hieronder en pas ze aan als een bestand verkeerd is herkend.</span></span>
-                    <button type="button" onclick="setMultiDropCompact(false)" style="background:#334155;border:none;color:#cbd5e1;padding:4px 8px;border-radius:6px;font-size:10px;cursor:pointer">Open</button>
+                    <button type="button" onclick="setMultiDropCompact(false)" style="background:#334155;border:none;color:#cbd5e1;padding:4px 8px;border-radius:6px;font-size:0.625rem;cursor:pointer">Open</button>
                   </div>
                 </div>
               </div>
               <div style="margin-bottom:8px">
-                <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px;font-weight:600">BOM Extract</label>
-                <input type="file" accept=".xlsx,.xlsm" id="multiBomFile" style="font-size:10px;color:#cbd5e1;width:100%">
+                <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px;font-weight:600">BOM Extract</label>
+                <input type="file" accept=".xlsx,.xlsm" id="multiBomFile" style="font-size:0.625rem;color:#cbd5e1;width:100%">
               </div>
               <div style="margin-bottom:8px">
-                <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px;font-weight:600">Routing Extract</label>
-                <input type="file" accept=".xlsx,.xlsm" id="multiRoutingFile" style="font-size:10px;color:#cbd5e1;width:100%">
+                <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px;font-weight:600">Routing Extract</label>
+                <input type="file" accept=".xlsx,.xlsm" id="multiRoutingFile" style="font-size:0.625rem;color:#cbd5e1;width:100%">
               </div>
               <div style="margin-bottom:8px">
-                <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px;font-weight:600">Stock Extract</label>
-                <input type="file" accept=".xlsx,.xlsm" id="multiStockFile" style="font-size:10px;color:#cbd5e1;width:100%">
+                <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px;font-weight:600">Stock Extract</label>
+                <input type="file" accept=".xlsx,.xlsm" id="multiStockFile" style="font-size:0.625rem;color:#cbd5e1;width:100%">
               </div>
               <div style="margin-bottom:8px">
-                <label style="display:block;font-size:10px;color:#94a3b8;margin-bottom:3px;font-weight:600">Forecast Extract</label>
-                <input type="file" accept=".xlsx,.xlsm" id="multiForecastFile" style="font-size:10px;color:#cbd5e1;width:100%">
+                <label style="display:block;font-size:0.625rem;color:#94a3b8;margin-bottom:3px;font-weight:600">Forecast Extract</label>
+                <input type="file" accept=".xlsx,.xlsm" id="multiForecastFile" style="font-size:0.625rem;color:#cbd5e1;width:100%">
               </div>
-              <button onclick="uploadMultiFiles()" style="width:100%;padding:6px;font-size:11px;cursor:pointer;border:none;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#2563eb);color:white;font-weight:600;margin-top:4px">Upload All</button>
+              <button onclick="uploadMultiFiles()" style="width:100%;padding:6px;font-size:0.6875rem;cursor:pointer;border:none;border-radius:6px;background:linear-gradient(135deg,#3b82f6,#2563eb);color:white;font-weight:600;margin-top:4px">Upload All</button>
             </div>
-            <div id="sessionList"><p style="padding:16px;color:#475569;font-size:12px;text-align:center">No files loaded yet</p></div>
+            <div id="sessionList"><p style="padding:16px;color:#475569;font-size:0.75rem;text-align:center">No files loaded yet</p></div>
           </div>
         </div>
         <button id="sidebarToggle" onclick="toggleSidebar()" title="Toggle sidebar">&#9668;</button>
@@ -2244,7 +2255,7 @@
     </div>
 <script src="{{ url_for('static', filename='sop_planning.js') }}?v=20260711b"></script>
 <script>
-let state = { periods: [], results: null, lineTypes: [], valueResults: null, valueLineTypes: [], consolidation: [], cellEdits: {}, valueAuxEdits: {}, valueRowDeltas: {}, demandTurnoverDeltas: {}, top10Overstocks: [], activeSessionId: null, dashboardDirty: false, moqRawNeeds: {}, machineDeltaSummary: null, machineDeltaSummaries: {}, comments: {}, materialGroups: [], activeMaterialGroup: null };
+let state = { periods: [], results: null, lineTypes: [], valueResults: null, valueLineTypes: [], consolidation: [], cellEdits: {}, valueAuxEdits: {}, valueRowDeltas: {}, demandTurnoverDeltas: {}, top10Overstocks: [], activeSessionId: null, dashboardDirty: false, moqRawNeeds: {}, boatReceipts: {}, machineDeltaSummary: null, machineDeltaSummaries: {}, comments: {}, materialGroups: [], activeMaterialGroup: null };
 // Resize all Chart.js charts when window is restored from minimized state
 let _resizeTimer = null;
 window.addEventListener('resize', () => {
@@ -3359,6 +3370,7 @@ function _renderMasterConsistencyBanner() {
     }
     banner.innerHTML = html;
     banner.style.display = '';
+    _makeBannerDismissible(banner);
 }
 
 // Forecast summary: what the forecast reader took in (materials, months,
@@ -3410,6 +3422,7 @@ function _renderLoadWarningsBanner() {
         : '';
     banner.innerHTML = `&#9888; <b>Bij het inlezen:</b><div class="mt-1 text-xs">${shown}</div>${rest}`;
     banner.style.display = '';
+    _makeBannerDismissible(banner);
 }
 
 async function addMissingToMaster(material) {
@@ -3444,6 +3457,7 @@ function _renderUomPlanBanner(uomSuspects) {
         + `<button onclick="openInstanceCheck()" class="ml-2 px-2 py-0.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-200" title="Eenheden beslis je in de controle van de instantie">Controle openen</button>`
         + `<button onclick="openUomGuardModalFromServer()" class="ml-2 px-2 py-0.5 rounded text-xs bg-slate-700 hover:bg-slate-600 text-slate-200">Overzicht &amp; beheer</button>`;
     banner.style.display = '';
+    _makeBannerDismissible(banner);
 }
 
 // Voor/na-previewrij direct onder '03. Total demand' van een verdachte
@@ -3650,6 +3664,33 @@ async function _renderDashboardOrDefer() {
     else { state.dashboardDirty = true; }
 }
 
+// Een waarschuwingsbalk wegklikken. De keuze geldt voor deze instantie en deze
+// tekst, in dit browsertabblad: verandert de melding of open je een andere
+// instantie, dan staat ze er weer.
+const _dismissedBanners = {};
+function _makeBannerDismissible(banner) {
+    if (!banner) return;
+    const key = 'sop_banner_weg|' + banner.id + '|' + ((typeof state !== 'undefined' && state.activeSessionId) || '');
+    const text = banner.textContent;
+    let hidden = _dismissedBanners[key];
+    try { hidden = hidden || sessionStorage.getItem(key); } catch (e) { /* geen opslag in deze browser */ }
+    if (hidden === text) { banner.style.display = 'none'; return; }
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.setAttribute('data-banner-close', banner.id);
+    close.setAttribute('aria-label', 'Melding sluiten');
+    close.title = 'Melding sluiten (ze komt terug als ze verandert)';
+    close.innerHTML = '&times;';
+    close.style.cssText = 'float:right;margin-left:12px;padding:0 4px;font-size:1.25rem;line-height:1;'
+        + 'background:transparent;border:none;color:inherit;cursor:pointer;opacity:0.85';
+    close.onclick = () => {
+        _dismissedBanners[key] = text;
+        try { sessionStorage.setItem(key, text); } catch (e) { /* geen opslag in deze browser */ }
+        banner.style.display = 'none';
+    };
+    banner.insertBefore(close, banner.firstChild);
+}
+
 function _renderMasterFreshness(freshness) {
     // Een berekening van vóór de huidige masterdata: zeggen, tot Calculate.
     let banner = document.getElementById('masterStaleBanner');
@@ -3659,16 +3700,22 @@ function _renderMasterFreshness(freshness) {
         banner = document.createElement('div');
         banner.id = 'masterStaleBanner';
         banner.setAttribute('role', 'status');
-        banner.style.cssText = 'margin:8px 16px;padding:8px 12px;border-radius:8px;font-size:13px;'
+        banner.style.cssText = 'margin:8px 16px;padding:8px 12px;border-radius:8px;font-size:0.8125rem;'
             + 'background:rgba(251,191,36,0.15);border:1px solid rgba(251,191,36,0.6);color:#fbbf24';
         const host = document.getElementById('dashboard-tab');
         if (host && host.parentNode) host.parentNode.insertBefore(banner, host);
         else document.body.prepend(banner);
     }
-    banner.textContent = `Deze cijfers zijn berekend met masterdata versie ${freshness.built}; `
-        + `de masterdata is nu versie ${freshness.current}. Klik "Calculate actieve instantie" `
-        + `om ze bij te werken; tot dan horen de cijfers en exports bij de vorige versie.`;
+    // Zonder versie is de berekening gemaakt zonder de masterdata van het programma.
+    const zonder = freshness.built === null || freshness.built === undefined;
+    banner.textContent = zonder
+        ? `Deze cijfers zijn berekend zonder de masterdata van het programma (nu versie ${freshness.current}). `
+            + `Klik "Calculate actieve instantie" om ze bij te werken; tot dan rekenen de cijfers en exports niet met die masterdata.`
+        : `Deze cijfers zijn berekend met masterdata versie ${freshness.built}; `
+            + `de masterdata is nu versie ${freshness.current}. Klik "Calculate actieve instantie" `
+            + `om ze bij te werken; tot dan horen de cijfers en exports bij de vorige versie.`;
     banner.style.display = '';
+    _makeBannerDismissible(banner);
 }
 
 // Een ander venster kan intussen de masterdata wijzigen: bij terugkeer naar
@@ -3685,6 +3732,7 @@ async function loadResults() {
     _renderMasterFreshness(data.master_freshness);
     state.results = data.results; state.periods = data.periods; state.lineTypes = Object.keys(data.results).sort();
     state.moqRawNeeds = data.moq_raw_needs || {};
+    state.boatReceipts = data.boat_receipts || {};
     // UoM guard: verdachten horen bij de geladen data; vers ophalen zodat de
     // planningstabel markeringen en voor/na-previews kan tekenen (ook na
     // sessieherstel of instance-switch).
@@ -7406,7 +7454,7 @@ function _renderCommentMarkers() {
     const tbody = document.getElementById('planBody');
     if (!tbody) return;
     tbody.querySelectorAll('td.has-comment').forEach(td => {
-        td.classList.remove('has-comment'); td.removeAttribute('data-comment-title');
+        td.classList.remove('has-comment'); td.removeAttribute('data-comment-title'); td.removeAttribute('data-comment');
     });
     const comments = state.comments || {};
     tbody.querySelectorAll('tr[data-linetype][data-material]').forEach(tr => {
@@ -7416,6 +7464,7 @@ function _renderCommentMarkers() {
             const c = comments[key];
             if (c) {
                 td.classList.add('has-comment');
+                td.dataset.comment = `${c.user}: ${c.text}`;
                 td.title = `💬 ${c.user}: ${c.text}`;
             }
         });
@@ -8031,9 +8080,9 @@ function renderKPIOverviewTable(financials, periods) {
     let html = '<table style="width:100%;border-collapse:collapse;">';
     // Header
     html += '<thead><tr>';
-    html += '<th style="padding:3px 6px;text-align:left;color:#475569;font-weight:500;font-size:10px;"></th>';
+    html += '<th style="padding:3px 6px;text-align:left;color:#475569;font-weight:500;font-size:0.625rem;"></th>';
     for (const n of cols) {
-        html += `<th style="padding:3px 6px;text-align:right;color:#60a5fa;font-weight:600;font-size:10px;${colBorder}">${n}M</th>`;
+        html += `<th style="padding:3px 6px;text-align:right;color:#60a5fa;font-weight:600;font-size:0.625rem;${colBorder}">${n}M</th>`;
     }
     html += '</tr></thead><tbody>';
     for (const row of ROWS) {
@@ -8900,16 +8949,16 @@ function openMachineDeltaSummaryModal() {
     const financialTitle = s.isReset ? 'Actieve financiele impact na reset' : 'Financiele gevolgen';
     const resetCascadeHtml = s.isReset ? `
           <div>
-            <h3 style="font-size:12px;color:#cbd5e1;margin:0 0 7px">Teruggedraaide capacity/FTE impact door reset</h3>
-            <div style="overflow:auto;max-height:220px"><table style="width:100%;border-collapse:collapse;font-size:12px">
+            <h3 style="font-size:0.75rem;color:#cbd5e1;margin:0 0 7px">Teruggedraaide capacity/FTE impact door reset</h3>
+            <div style="overflow:auto;max-height:220px"><table style="width:100%;border-collapse:collapse;font-size:0.75rem">
               <thead><tr style="background:#14532d;color:#dcfce7"><th style="padding:6px 8px;text-align:left">Line</th><th style="padding:6px 8px;text-align:left">Material #</th><th style="padding:6px 8px;text-align:left">Naam</th><th style="padding:6px 8px;text-align:left">Type</th><th style="padding:6px 8px;text-align:left">Aux</th><th style="padding:6px 8px;text-align:left">Aux2</th><th style="padding:6px 8px;text-align:right">Reset delta</th><th style="padding:6px 8px;text-align:left">Periode deltas</th></tr></thead>
               <tbody>${rowHtml(s.resetCascadeRows) || '<tr><td colspan="8" style="padding:8px;color:#64748b">Geen capacity/FTE impact teruggedraaid.</td></tr>'}</tbody>
             </table></div>
           </div>` : '';
     const resetFinancialHtml = s.isReset ? `
           <div>
-            <h3 style="font-size:12px;color:#cbd5e1;margin:0 0 7px">Teruggedraaide financiele impact door reset</h3>
-            <div style="overflow:auto;max-height:220px"><table style="width:100%;border-collapse:collapse;font-size:12px">
+            <h3 style="font-size:0.75rem;color:#cbd5e1;margin:0 0 7px">Teruggedraaide financiele impact door reset</h3>
+            <div style="overflow:auto;max-height:220px"><table style="width:100%;border-collapse:collapse;font-size:0.75rem">
               <thead><tr style="background:#14532d;color:#dcfce7"><th style="padding:6px 8px;text-align:left">Line</th><th style="padding:6px 8px;text-align:left">Material #</th><th style="padding:6px 8px;text-align:left">Naam</th><th style="padding:6px 8px;text-align:left">Type</th><th style="padding:6px 8px;text-align:left">Aux</th><th style="padding:6px 8px;text-align:left">Aux2</th><th style="padding:6px 8px;text-align:right">Reset delta</th><th style="padding:6px 8px;text-align:left">Periode deltas</th></tr></thead>
               <tbody>${rowHtml(s.resetFinancialRows) || '<tr><td colspan="8" style="padding:8px;color:#64748b">Geen financiele impact teruggedraaid.</td></tr>'}</tbody>
             </table></div>
@@ -8921,25 +8970,25 @@ function openMachineDeltaSummaryModal() {
       <div style="background:#1e293b;border:1px solid rgba(255,255,255,0.16);border-radius:12px;max-width:1100px;width:100%;padding:20px;box-shadow:0 25px 70px rgba(0,0,0,0.65)">
         <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-bottom:14px">
           <div>
-            <h2 style="font-size:16px;font-weight:800;color:#e2e8f0;margin:0">&#8710; Machine delta samenvatting</h2>
-            <p style="font-size:12px;color:#94a3b8;margin:4px 0 0">Directe machinewijziging, capacity/FTE cascade en financiele gevolgen.</p>
+            <h2 style="font-size:1rem;font-weight:800;color:#e2e8f0;margin:0">&#8710; Machine delta samenvatting</h2>
+            <p style="font-size:0.75rem;color:#94a3b8;margin:4px 0 0">Directe machinewijziging, capacity/FTE cascade en financiele gevolgen.</p>
           </div>
           <button onclick="document.getElementById('machineDeltaSummaryModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:5px 13px;border-radius:6px;cursor:pointer">Sluiten</button>
         </div>
         ${resetNotice}
-        <h3 style="font-size:12px;color:#cbd5e1;margin:12px 0 7px">Gewijzigde cellen</h3>
+        <h3 style="font-size:0.75rem;color:#cbd5e1;margin:12px 0 7px">Gewijzigde cellen</h3>
         ${directHtml || '<p style="color:#64748b">Geen directe machinecel gevonden.</p>'}
         <div style="display:grid;grid-template-columns:1fr;gap:16px;margin-top:14px">
           <div>
-            <h3 style="font-size:12px;color:#cbd5e1;margin:0 0 7px">${cascadeTitle}</h3>
-            <div style="overflow:auto;max-height:320px"><table style="width:100%;border-collapse:collapse;font-size:12px">
+            <h3 style="font-size:0.75rem;color:#cbd5e1;margin:0 0 7px">${cascadeTitle}</h3>
+            <div style="overflow:auto;max-height:320px"><table style="width:100%;border-collapse:collapse;font-size:0.75rem">
               <thead><tr style="background:#19345f;color:#dbeafe"><th style="padding:6px 8px;text-align:left">Line</th><th style="padding:6px 8px;text-align:left">Material #</th><th style="padding:6px 8px;text-align:left">Naam</th><th style="padding:6px 8px;text-align:left">Type</th><th style="padding:6px 8px;text-align:left">Aux</th><th style="padding:6px 8px;text-align:left">Aux2</th><th style="padding:6px 8px;text-align:right">Gem./mnd</th><th style="padding:6px 8px;text-align:left">Periode deltas</th></tr></thead>
               <tbody>${rowHtml(s.cascadeRows) || '<tr><td colspan="8" style="padding:8px;color:#64748b">Geen capacity/FTE cascade.</td></tr>'}</tbody>
             </table></div>
           </div>
           <div>
-            <h3 style="font-size:12px;color:#cbd5e1;margin:0 0 7px">${financialTitle}</h3>
-            <div style="overflow:auto;max-height:260px"><table style="width:100%;border-collapse:collapse;font-size:12px">
+            <h3 style="font-size:0.75rem;color:#cbd5e1;margin:0 0 7px">${financialTitle}</h3>
+            <div style="overflow:auto;max-height:260px"><table style="width:100%;border-collapse:collapse;font-size:0.75rem">
               <thead><tr style="background:#19345f;color:#dbeafe"><th style="padding:6px 8px;text-align:left">Line</th><th style="padding:6px 8px;text-align:left">Material #</th><th style="padding:6px 8px;text-align:left">Metric</th><th style="padding:6px 8px;text-align:left">Type</th><th style="padding:6px 8px;text-align:left">Aux</th><th style="padding:6px 8px;text-align:left">Aux2</th><th style="padding:6px 8px;text-align:right">Gem./mnd</th><th style="padding:6px 8px;text-align:left">Periode deltas</th></tr></thead>
               <tbody>${rowHtml(s.financialRows) || '<tr><td colspan="8" style="padding:8px;color:#64748b">Geen financiele impact.</td></tr>'}</tbody>
             </table></div>
@@ -9500,6 +9549,16 @@ function _setupFullHoverTitles() {
                 + `</div>`;
             valueTip.classList.add('is-stacked');
         }
+        if (cell.dataset.boat && cell.classList.contains('cell-boat')) {
+            tipHtml += `<div class="value-tip-sub" style="margin-top:4px"><span style="color:#fdba74;font-weight:700">Botenplanning</span><br>`
+                + `Vaste ontvangst van deze maand: <strong>${escTip(cell.dataset.boat)}</strong></div>`;
+            valueTip.classList.add('is-stacked');
+        }
+        if (cell.dataset.comment && cell.classList.contains('has-comment')) {
+            tipHtml += `<div class="value-tip-sub" style="margin-top:4px;white-space:normal;max-width:320px"><span style="color:#fde047;font-weight:700">Opmerking</span><br>`
+                + `${escTip(cell.dataset.comment)}</div>`;
+            valueTip.classList.add('is-stacked');
+        }
         valueTip.innerHTML = tipHtml;
         valueTip.style.display = 'block';
         if (planTip) planTip.style.display = 'none';
@@ -9528,6 +9587,13 @@ function _setupFullHoverTitles() {
     });
     document.addEventListener('scroll', hideValueTip, true);
     _fullHoverTitleSetup = true;
+}
+
+// Komt de inkoopontvangst van deze cel uit de botenplanning? De server geeft
+// per materiaal de bootmaanden waarmee de open berekening heeft gerekend.
+function _isBoatCell(lineType, material, period, manualEdit) {
+    if (lineType !== '06. Purchase receipt' || manualEdit) return false;
+    return ((state.boatReceipts || {})[material] || {})[period] > 0;
 }
 
 function renderPlanningTable(results, periods) {
@@ -9664,6 +9730,12 @@ function renderPlanningTable(results, periods) {
                         moqWarnAttr = ` data-moq-warn="1" data-moq-receipt="${esc(fmt(val))}" data-moq-need="${esc(fmt(rawNeed))}"`;
                     }
                 }
+            }
+            // Botenplanning: in een bootmaand ligt de ontvangst vast. Een
+            // handmatige bewerking van die cel gaat voor en houdt haar eigen kleur.
+            if (_isBoatCell(item.line_type, item.material_number, p, manualEdit)) {
+                cls += ' cell-boat';
+                moqWarnAttr += ` data-boat="${esc(fmt(state.boatReceipts[item.material_number][p]))}"`;
             }
             if (isEdit)
                 return `<td class="${cls} editable-cell" data-tt="val" data-lt="${esc(item.line_type)}" data-mat="${esc(item.material_number)}" data-aux="${auxAttr}" data-key="${esc(key)}" data-matnum="${esc(item.material_number)}" data-period="${esc(p)}" data-raw="${esc(raw)}"${ttAttrs}${moqWarnAttr}>${disp}${indicator}</td>`;
@@ -10143,6 +10215,9 @@ function updateTableFromResults(results, valueResults) {
         // Remove old indicators, badges and cascade annotations
         cell.querySelectorAll('.cell-indicator, .turnover-delta, .cell-orig-val, .cell-casc-was, .cell-casc-delta').forEach(s => s.remove());
         const manualEdit = row.manual_edits && row.manual_edits[p];
+        const boatCell = _isBoatCell(lt, mat, p, manualEdit);
+        cell.classList.toggle('cell-boat', boatCell);
+        if (boatCell) cell.dataset.boat = fmt(state.boatReceipts[mat][p]); else delete cell.dataset.boat;
         if (manualEdit) {
             const orig = manualEdit.original;
             const nv   = manualEdit.new !== undefined ? manualEdit.new : newV;
@@ -10734,9 +10809,9 @@ function openDeltaSummaryModal() {
         const isDirectEdit = directEditedMats.has(mat);
         const isVpEdit = vpAuxEditedMats.has(mat);
         const isCascade = cascadeMats.has(mat) && !isDirectEdit && !isVpEdit;
-        const tag = isDirectEdit ? '<span style="color:#fde68a;font-size:9px">&#9998; edit</span>'
-                  : isVpEdit    ? '<span style="color:#60a5fa;font-size:9px">&#9998; VP</span>'
-                  :               '<span style="color:#94a3b8;font-size:9px">&#8594; cascade</span>';
+        const tag = isDirectEdit ? '<span style="color:#fde68a;font-size:0.5625rem">&#9998; edit</span>'
+                  : isVpEdit    ? '<span style="color:#60a5fa;font-size:0.5625rem">&#9998; VP</span>'
+                  :               '<span style="color:#94a3b8;font-size:0.5625rem">&#8594; cascade</span>';
 
         // Find material name from any row
         let matName = '';
@@ -10768,14 +10843,14 @@ function openDeltaSummaryModal() {
                     const disp = fmt2(cur);
                     const wasVal = manEd ? manEd.original : (hasDelta && base !== undefined ? base : undefined);
                     const title = wasVal !== undefined ? ` title="was ${fmt2(wasVal)}"` : '';
-                    return `<td class="text-right" style="font-size:11px;padding:3px 5px;${style}"${title}>${disp}</td>`;
+                    return `<td class="text-right" style="font-size:0.6875rem;padding:3px 5px;${style}"${title}>${disp}</td>`;
                 }).join('');
                 const ltShort = lt.replace(/^\d+\.\s*/, '');
                 tableRows += `<tr>
-                    <td style="font-size:11px;padding:3px 5px;color:#94a3b8;white-space:nowrap">${esc(mat)}</td>
-                    <td style="font-size:11px;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(matName)}">${esc(matName.substring(0,18))}</td>
-                    <td style="font-size:10px;padding:3px 5px;color:#cbd5e1;white-space:nowrap">${esc(ltShort)}</td>
-                    <td style="font-size:10px;padding:3px 5px">${tag}</td>
+                    <td style="font-size:0.6875rem;padding:3px 5px;color:#94a3b8;white-space:nowrap">${esc(mat)}</td>
+                    <td style="font-size:0.6875rem;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(matName)}">${esc(matName.substring(0,18))}</td>
+                    <td style="font-size:0.625rem;padding:3px 5px;color:#cbd5e1;white-space:nowrap">${esc(ltShort)}</td>
+                    <td style="font-size:0.625rem;padding:3px 5px">${tag}</td>
                     ${cells}
                 </tr>`;
             }
@@ -10803,15 +10878,15 @@ function openDeltaSummaryModal() {
                     else if (hasDelta) style = 'background:rgba(99,102,241,0.15);color:#a5b4fc';
                     const disp = fmt2(cur);
                     const title = hasDelta && base !== undefined ? ` title="was ${fmt2(base)}"` : '';
-                    return `<td class="text-right" style="font-size:11px;padding:3px 5px;${style}"${title}>${disp}</td>`;
+                    return `<td class="text-right" style="font-size:0.6875rem;padding:3px 5px;${style}"${title}>${disp}</td>`;
                 }).join('');
                 const ltShort = lt.replace(/^\d+\.\s*/, '');
-                const auxInfo = auxEdit ? ` <span style="color:#60a5fa;font-size:9px">${fmt2(auxEdit.original)}&rarr;${fmt2(auxEdit.new)}</span>` : '';
+                const auxInfo = auxEdit ? ` <span style="color:#60a5fa;font-size:0.5625rem">${fmt2(auxEdit.original)}&rarr;${fmt2(auxEdit.new)}</span>` : '';
                 tableRows += `<tr>
-                    <td style="font-size:11px;padding:3px 5px;color:#94a3b8;white-space:nowrap">${esc(mat)}</td>
-                    <td style="font-size:11px;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(matName.substring(0,18))}</td>
-                    <td style="font-size:10px;padding:3px 5px;color:#818cf8;white-space:nowrap">${esc(ltShort)}${auxInfo}</td>
-                    <td style="font-size:10px;padding:3px 5px">VP</td>
+                    <td style="font-size:0.6875rem;padding:3px 5px;color:#94a3b8;white-space:nowrap">${esc(mat)}</td>
+                    <td style="font-size:0.6875rem;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(matName.substring(0,18))}</td>
+                    <td style="font-size:0.625rem;padding:3px 5px;color:#818cf8;white-space:nowrap">${esc(ltShort)}${auxInfo}</td>
+                    <td style="font-size:0.625rem;padding:3px 5px">VP</td>
                     ${cells}
                 </tr>`;
             }
@@ -10826,31 +10901,31 @@ function openDeltaSummaryModal() {
                 const d = deltaByPeriod[p];
                 const style = d ? 'background:rgba(253,224,71,0.20);color:#fde68a' : '';
                 const title = d ? ` title="was ${fmt2(d.old)} | nieuw ${fmt2(d.new)} | delta ${d.delta >= 0 ? '+' : ''}${fmt2(d.delta)}"` : '';
-                return `<td class="text-right" style="font-size:11px;padding:3px 5px;${style}"${title}>${d ? ((d.delta >= 0 ? '+' : '') + fmt2(d.delta)) : '-'}</td>`;
+                return `<td class="text-right" style="font-size:0.6875rem;padding:3px 5px;${style}"${title}>${d ? ((d.delta >= 0 ? '+' : '') + fmt2(d.delta)) : '-'}</td>`;
             }).join('');
             tableRows += `<tr>
-                <td style="font-size:11px;padding:3px 5px;color:#c7d2fe;white-space:nowrap">FIN</td>
-                <td style="font-size:11px;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(row.material_name || row.material_number)}">${esc(String(row.material_name || row.material_number || '').substring(0,18))}</td>
-                <td style="font-size:10px;padding:3px 5px;color:#fcd34d;white-space:nowrap">Financial Consolidation</td>
-                <td style="font-size:10px;padding:3px 5px"><span style="color:#fde68a">&#8710; financieel</span></td>
+                <td style="font-size:0.6875rem;padding:3px 5px;color:#c7d2fe;white-space:nowrap">FIN</td>
+                <td style="font-size:0.6875rem;padding:3px 5px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(row.material_name || row.material_number)}">${esc(String(row.material_name || row.material_number || '').substring(0,18))}</td>
+                <td style="font-size:0.625rem;padding:3px 5px;color:#fcd34d;white-space:nowrap">Financial Consolidation</td>
+                <td style="font-size:0.625rem;padding:3px 5px"><span style="color:#fde68a">&#8710; financieel</span></td>
                 ${cells}
             </tr>`;
         });
     }
 
     const periodHeaders = shownPeriods.map(p =>
-        `<th style="text-align:right;padding:4px 5px;font-size:10px;white-space:nowrap">${p}</th>`
+        `<th style="text-align:right;padding:4px 5px;font-size:0.625rem;white-space:nowrap">${p}</th>`
     ).join('');
     const machineSummaryHtml = machineSummary ? `
         <div style="border:1px solid rgba(99,102,241,0.35);background:rgba(15,23,42,0.55);border-radius:9px;padding:10px 12px;margin-bottom:12px">
           <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
             <div>
-              <div style="font-size:12px;font-weight:700;color:#c7d2fe">Machine / config deltas</div>
-              <div style="font-size:11px;color:#94a3b8">${(machineSummary.directChanges || []).map(c => `${esc(c.machine)} ${esc(c.field_label || c.field)} ${esc(c.old_display)} &rarr; ${esc(c.new_display)}`).join(' | ')}</div>
+              <div style="font-size:0.75rem;font-weight:700;color:#c7d2fe">Machine / config deltas</div>
+              <div style="font-size:0.6875rem;color:#94a3b8">${(machineSummary.directChanges || []).map(c => `${esc(c.machine)} ${esc(c.field_label || c.field)} ${esc(c.old_display)} &rarr; ${esc(c.new_display)}`).join(' | ')}</div>
             </div>
-            <button onclick="document.getElementById('deltaSummaryModal').remove();openMachineDeltaSummaryModal()" style="background:#3730a3;color:#e0e7ff;border:none;border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer">Machine details</button>
+            <button onclick="document.getElementById('deltaSummaryModal').remove();openMachineDeltaSummaryModal()" style="background:#3730a3;color:#e0e7ff;border:none;border-radius:6px;padding:4px 10px;font-size:0.6875rem;cursor:pointer">Machine details</button>
           </div>
-          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:7px;font-size:11px;color:#cbd5e1">
+          <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:7px;font-size:0.6875rem;color:#cbd5e1">
             <span>Capacity/FTE rijen: <strong>${(machineSummary.cascadeRows || []).length}</strong></span>
             <span>Financiele metrics: <strong>${(machineSummary.financialRows || []).length}</strong></span>
             <span>Grootste impact: <strong>${machineSummary.biggestFinancial ? `${esc(machineSummary.biggestFinancial.material_name || machineSummary.biggestFinancial.material_number)} ${machineSummary.biggestFinancial.total_delta >= 0 ? '+' : ''}${fmtVal(machineSummary.biggestFinancial.total_delta)}` : 'geen'}</strong></span>
@@ -10863,10 +10938,10 @@ function openDeltaSummaryModal() {
     modal.innerHTML = `
       <div style="background:#1e293b;border-radius:12px;padding:22px;width:100%;max-width:1400px;color:#e2e8f0;box-shadow:0 25px 60px rgba(0,0,0,0.6)">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
-          <h2 style="font-size:16px;font-weight:700;margin:0">&#8710; Samenvatting deltas — gewijzigde & geraakte producten</h2>
-          <button onclick="document.getElementById('deltaSummaryModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:13px">&#10005; Sluiten</button>
+          <h2 style="font-size:1rem;font-weight:700;margin:0">&#8710; Samenvatting deltas — gewijzigde & geraakte producten</h2>
+          <button onclick="document.getElementById('deltaSummaryModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:4px 12px;border-radius:6px;cursor:pointer;font-size:0.8125rem">&#10005; Sluiten</button>
         </div>
-        <div style="font-size:11px;color:#94a3b8;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap">
+        <div style="font-size:0.6875rem;color:#94a3b8;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap">
           <span><span style="color:#fde68a">&#9998; edit</span> = direct bewerkt</span>
           <span><span style="color:#60a5fa">&#9998; VP</span> = VP aux gewijzigd</span>
           <span><span style="color:#94a3b8">&#8594; cascade</span> = meeveranderd</span>
@@ -10875,7 +10950,7 @@ function openDeltaSummaryModal() {
         </div>
         ${machineSummaryHtml}
         <div style="overflow:auto;max-height:70vh">
-          <table style="border-collapse:collapse;width:100%;font-size:11px">
+          <table style="border-collapse:collapse;width:100%;font-size:0.6875rem">
             <thead>
               <tr style="background:#19345f;position:sticky;top:0">
                 <th style="padding:4px 5px;text-align:left;white-space:nowrap">Materiaal</th>
@@ -10890,7 +10965,7 @@ function openDeltaSummaryModal() {
             </tbody>
           </table>
         </div>
-        <p style="font-size:10px;color:#475569;margin-top:8px">Hover over een cel voor de originele waarde. Alleen perioden met wijzigingen worden getoond (± 1 periode context).</p>
+        <p style="font-size:0.625rem;color:#475569;margin-top:8px">Hover over een cel voor de originele waarde. Alleen perioden met wijzigingen worden getoond (± 1 periode context).</p>
       </div>`;
     document.body.appendChild(modal);
 }
@@ -10924,33 +10999,33 @@ async function openCompareModal() {
     modal.innerHTML = `
       <div style="background:#1e293b;border-radius:12px;padding:24px;width:100%;max-width:1200px;color:#e2e8f0">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-          <h2 style="font-size:18px;font-weight:700">&#9654;&#9654; Scenario's vergelijken</h2>
-          <button onclick="document.getElementById('compareModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:14px">&#10005; Close</button>
+          <h2 style="font-size:1.125rem;font-weight:700">&#9654;&#9654; Scenario's vergelijken</h2>
+          <button onclick="document.getElementById('compareModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:0.875rem">&#10005; Close</button>
         </div>
         <div id="kpiCompareSection" style="margin-bottom:22px">
-          <h3 style="font-size:14px;font-weight:600;margin-bottom:6px">Kerncijfers naast elkaar</h3>
-          <p style="font-size:12px;color:#94a3b8;margin-bottom:8px">Kies tot ${KPI_MAX_COLUMNS} kolommen. De eerste gekozen kolom is de basis; de andere tonen het verschil daarmee.
+          <h3 style="font-size:0.875rem;font-weight:600;margin-bottom:6px">Kerncijfers naast elkaar</h3>
+          <p style="font-size:0.75rem;color:#94a3b8;margin-bottom:8px">Kies tot ${KPI_MAX_COLUMNS} kolommen. De eerste gekozen kolom is de basis; de andere tonen het verschil daarmee.
             De financiële cijfers zijn de horizongetallen die de berekening zelf in de consolidatie zet (zoals in Excel). Volumes, uitzonderingen en FTE zijn sommen en tellingen over de rijen van datzelfde scenario. Er wordt niets opnieuw berekend.</p>
-          <div id="kpiPick" style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:8px">${_kpiPickHtml(scenarioList)}</div>
+          <div id="kpiPick" style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.8125rem;margin-bottom:8px">${_kpiPickHtml(scenarioList)}</div>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
-            <label style="font-size:13px">Basis:
+            <label style="font-size:0.8125rem">Basis:
               <select id="kpiBase" style="margin-left:6px;background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px"></select>
             </label>
-            <button id="kpiRunBtn" onclick="runKpiCompare()" style="background:#0d9488;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:13px">Vergelijk kerncijfers</button>
+            <button id="kpiRunBtn" onclick="runKpiCompare()" style="background:#0d9488;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:0.8125rem">Vergelijk kerncijfers</button>
           </div>
           <div id="kpiResult"></div>
         </div>
         <div id="cellCompareSection" style="${scenarioList.length >= 2 ? '' : 'display:none'}">
-        <h3 style="font-size:14px;font-weight:600;margin-bottom:6px">Celverschillen tussen twee opgeslagen scenario's</h3>
+        <h3 style="font-size:0.875rem;font-weight:600;margin-bottom:6px">Celverschillen tussen twee opgeslagen scenario's</h3>
         <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
-          <label style="font-size:13px">Scenario A (baseline):
+          <label style="font-size:0.8125rem">Scenario A (baseline):
             <select id="cmpSelA" style="margin-left:6px;background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px">${opts}</select>
           </label>
-          <label style="font-size:13px">Scenario B (compare to):
+          <label style="font-size:0.8125rem">Scenario B (compare to):
             <select id="cmpSelB" style="margin-left:6px;background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:6px;padding:4px 8px">${opts}</select>
           </label>
-          <button onclick="runCompare()" style="background:#0d9488;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:13px">Run Compare</button>
-          <button onclick="exportComparison()" style="background:#475569;color:#e2e8f0;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:13px" title="Export diff to Excel">&#8659; Export Excel</button>
+          <button onclick="runCompare()" style="background:#0d9488;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:0.8125rem">Run Compare</button>
+          <button onclick="exportComparison()" style="background:#475569;color:#e2e8f0;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:0.8125rem" title="Export diff to Excel">&#8659; Export Excel</button>
         </div>
         <div id="cmpSummary" style="margin-bottom:12px"></div>
         <div id="cmpTableWrap" style="overflow-x:auto"></div>
@@ -10991,16 +11066,16 @@ function openScenarioBuilder() {
     modal.innerHTML = `
       <div style="background:#1e293b;border-radius:12px;padding:24px;width:100%;max-width:720px;color:#e2e8f0">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <h2 style="font-size:18px;font-weight:700">&#10010; Wat-als bouwen</h2>
+          <h2 style="font-size:1.125rem;font-weight:700">&#10010; Wat-als bouwen</h2>
           <button onclick="document.getElementById('scenarioBuilderModal').remove()" style="background:#475569;border:none;color:#e2e8f0;padding:4px 10px;border-radius:6px;cursor:pointer">&#10005; Sluiten</button>
         </div>
-        <p style="font-size:12px;color:#94a3b8;margin-bottom:12px">De aanpassing wordt één bewerking op de huidige stand: met Ctrl+Z of Undo in één keer terug te draaien.
+        <p style="font-size:0.75rem;color:#94a3b8;margin-bottom:12px">De aanpassing wordt één bewerking op de huidige stand: met Ctrl+Z of Undo in één keer terug te draaien.
           Sla daarna op als scenario en vergelijk met <b>Vergelijk</b>.</p>
-        <div style="display:flex;gap:16px;margin-bottom:12px;font-size:13px">
+        <div style="display:flex;gap:16px;margin-bottom:12px;font-size:0.8125rem">
           <label><input type="radio" name="sbType" value="demand" checked onchange="_sbRender()"> Vraag aanpassen</label>
           <label><input type="radio" name="sbType" value="machine" onchange="_sbRender()"> Machinebeschikbaarheid</label>
         </div>
-        <div id="sbDemand" style="display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:13px">
+        <div id="sbDemand" style="display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:0.8125rem">
           <span>Welke producten</span>
           <select id="sbScope" style="${field}" onchange="_sbRender()">
             <option value="family">Productfamilie</option><option value="material">Eén materiaal</option><option value="all">Alle producten</option>
@@ -11011,22 +11086,22 @@ function openScenarioBuilder() {
           <span id="sbMaterialWrap"><input id="sbMaterial" list="sbMaterialList" placeholder="materiaalnummer" style="${field};width:220px" oninput="_sbRender()">
             <datalist id="sbMaterialList">${demandRows.map(r => opt(r.material_number, `${r.material_number} ${r.material_name || ''}`)).join('')}</datalist></span>
           <span>Verhogen / verlagen</span>
-          <span><input id="sbPct" type="text" value="10" style="${field};width:90px;text-align:right" oninput="_sbRender()"> % &nbsp;<span style="color:#94a3b8;font-size:12px">10 = 10 % meer vraag, −10 = 10 % minder, −100 = geen vraag</span></span>
+          <span><input id="sbPct" type="text" value="10" style="${field};width:90px;text-align:right" oninput="_sbRender()"> % &nbsp;<span style="color:#94a3b8;font-size:0.75rem">10 = 10 % meer vraag, −10 = 10 % minder, −100 = geen vraag</span></span>
         </div>
-        <div id="sbMachine" style="display:none;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:13px">
+        <div id="sbMachine" style="display:none;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:0.8125rem">
           <span>Machine</span>
           <select id="sbMachineSel" style="${field}" onchange="_sbRender()">${machines.map(m => opt(m.id, `${m.code} — ${m.name}`)).join('')}</select>
           <span>Beschikbaarheid</span>
           <span><input id="sbAvail" type="text" value="0" style="${field};width:90px;text-align:right" oninput="_sbRender()"> % (0 = stilstand, 100 = volledig)</span>
         </div>
-        <div style="display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:13px;margin-top:8px">
+        <div style="display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;font-size:0.8125rem;margin-top:8px">
           <span>Periode</span>
           <span><select id="sbFrom" style="${field}" onchange="_sbRender()">${periodOpts}</select> t/m
                 <select id="sbTo" style="${field}" onchange="_sbRender()">${periodOpts}</select></span>
         </div>
-        <div id="sbPreview" style="margin-top:14px;font-size:13px;padding:10px;border-radius:8px;background:rgba(15,23,42,0.6)"></div>
+        <div id="sbPreview" style="margin-top:14px;font-size:0.8125rem;padding:10px;border-radius:8px;background:rgba(15,23,42,0.6)"></div>
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
-          <button id="sbApply" onclick="applyScenarioBuilder()" style="background:#0284c7;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:13px">Toepassen op de huidige stand</button>
+          <button id="sbApply" onclick="applyScenarioBuilder()" style="background:#0284c7;color:#fff;border:none;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:0.8125rem">Toepassen op de huidige stand</button>
         </div>
       </div>`;
     document.body.appendChild(modal);
@@ -11121,9 +11196,9 @@ function _sbRender() {
         ? `<div><b>${plan.rows}</b> product(en), ${months}: <b>${plan.cells.length}</b> cel(len) veranderen.</div>
            <div>Vraag in die periode: ${_fmtNlNum(plan.before, 0)} t &rarr; <b>${_fmtNlNum(plan.after, 0)} t</b>
              (${plan.after >= plan.before ? '+' : '−'}${_fmtNlNum(Math.abs(plan.after - plan.before), 0)} t)</div>
-           <div style="color:#94a3b8;font-size:12px">Producten met vraag 0 in een maand blijven 0. Afhankelijke vraag, voorraad, capaciteit en financiën rekenen mee door.</div>${size}`
+           <div style="color:#94a3b8;font-size:0.75rem">Producten met vraag 0 in een maand blijven 0. Afhankelijke vraag, voorraad, capaciteit en financiën rekenen mee door.</div>${size}`
         : `<div>Machine <b>${escapeHtml(plan.machine)}</b>, ${months}: beschikbaarheid <b>${_fmtNlNum(plan.avail, 0)}%</b> in <b>${plan.cells.length}</b> maand(en).</div>
-           <div style="color:#94a3b8;font-size:12px">Dit verlaagt de capaciteit; de geplande productie blijft staan en wordt niet verplaatst. Lagere beschikbaarheid toont zich als hogere benutting.
+           <div style="color:#94a3b8;font-size:0.75rem">Dit verlaagt de capaciteit; de geplande productie blijft staan en wordt niet verplaatst. Lagere beschikbaarheid toont zich als hogere benutting.
              ${plan.avail === 0 ? '<b style="color:#fbbf24">Bij 0 % zet de berekening de benutting op 0 (geen deling door nul): de machine lijkt dan rustig. De vergelijking toont die maanden als &lsquo;Geplande uren zonder capaciteit&rsquo;.</b>' : ''}
              Een bedrag voor de gemiste productie berekent de tool niet.</div>${size}`;
 }
@@ -11208,7 +11283,7 @@ async function runKpiCompare() {
     const base = document.getElementById('kpiBase').value || chosen[0];
     const ordered = [base, ...chosen.filter(id => id !== base)];
     const host = document.getElementById('kpiResult');
-    host.innerHTML = '<span style="color:#94a3b8;font-size:13px">Bezig…</span>';
+    host.innerHTML = '<span style="color:#94a3b8;font-size:0.8125rem">Bezig…</span>';
     try {
         const res = await fetch('/api/scenarios/kpis', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -11235,12 +11310,12 @@ function _kpiFmt(value, unit) {
     if (unit === 'EUR') return '€ ' + _fmtNlNum(value, 0);
     if (unit === 't') return _fmtNlNum(value, 0) + ' t';
     if (unit === 'FTE') return _fmtNlNum(value, 1);
-    return _fmtNlNum(value, 0) + (unit ? ` <span style="font-size:11px;color:#64748b">${escapeHtml(unit)}</span>` : '');
+    return _fmtNlNum(value, 0) + (unit ? ` <span style="font-size:0.6875rem;color:#64748b">${escapeHtml(unit)}</span>` : '');
 }
 
 function _kpiDeltaHtml(delta, meta) {
     if (delta === null || delta === undefined) return '';
-    if (Math.abs(delta) < 1e-9) return '<div style="font-size:11px;color:#64748b">gelijk</div>';
+    if (Math.abs(delta) < 1e-9) return '<div style="font-size:0.6875rem;color:#64748b">gelijk</div>';
     const sign = delta > 0 ? '+' : '−';
     const abs = Math.abs(delta);
     const txt = meta.unit === 'ratio' ? `${sign}${_fmtNlNum(abs * 100, 1)} pp`
@@ -11251,7 +11326,7 @@ function _kpiDeltaHtml(delta, meta) {
     // Kleur alleen waar beter/slechter eenduidig is (meta.direction ≠ 0).
     const better = meta.direction === 0 ? null : (delta > 0) === (meta.direction > 0);
     const color = better === null ? '#94a3b8' : better ? '#4ade80' : '#f87171';
-    return `<div style="font-size:11px;color:${color}">${txt}</div>`;
+    return `<div style="font-size:0.6875rem;color:${color}">${txt}</div>`;
 }
 
 const _KPI_DRILL = { below_target: 'below_target', stock_negative: 'stock_negative', overloaded_machine_months: 'overloaded',
@@ -11271,25 +11346,25 @@ function _renderKpiCompare() {
     const anyWorkbench = cols.some(c => c.workbench === 'vastgelegd');
     const th = cols.map((c, i) => {
         const note = c.compatibility !== 'gelijk' && i > 0
-            ? `<div style="font-size:11px;color:#fbbf24" title="Een horizongetal (ROCE, een som) is alleen te vergelijken over dezelfde periodes">andere horizon: geen verschillen</div>` : '';
+            ? `<div style="font-size:0.6875rem;color:#fbbf24" title="Een horizongetal (ROCE, een som) is alleen te vergelijken over dezelfde periodes">andere horizon: geen verschillen</div>` : '';
         const unknown = c.master_version_differs
-            ? `<div style="font-size:11px;color:#fbbf24" title="Berekend op een andere versie van de masterdata dan de basis: verschillen kunnen ook uit de masterdata komen">masterdata v${escapeHtml(c.master_version)} (basis anders)</div>`
+            ? `<div style="font-size:0.6875rem;color:#fbbf24" title="Berekend op een andere versie van de masterdata dan de basis: verschillen kunnen ook uit de masterdata komen">masterdata v${escapeHtml(c.master_version)} (basis anders)</div>`
             : (!c.master_version_known
-                ? `<div style="font-size:11px;color:#94a3b8" title="Opgeslagen voordat de masterdataversie werd vastgelegd, of berekend zonder app-masterdata">masterdataversie onbekend</div>` : '');
+                ? `<div style="font-size:0.6875rem;color:#94a3b8" title="Opgeslagen voordat de masterdataversie werd vastgelegd, of berekend zonder app-masterdata">masterdataversie onbekend</div>` : '');
         const changes = (c.input_changes || []).length
-            ? `<div style="font-size:11px;color:#94a3b8">anders: ${escapeHtml(c.input_changes.join(', '))}</div>` : '';
+            ? `<div style="font-size:0.6875rem;color:#94a3b8">anders: ${escapeHtml(c.input_changes.join(', '))}</div>` : '';
         const wbNotes = [];
         if (anyWorkbench && c.workbench === 'niet vastgelegd') wbNotes.push(['#94a3b8', 'werkbank niet vastgelegd', 'Opgeslagen voordat de werkbankcijfers in een scenario werden bewaard. Laad het scenario en sla het opnieuw op om ze vast te leggen.']);
         if (anyWorkbench && c.workbench === 'niet beschikbaar') wbNotes.push(['#94a3b8', 'werkbank niet beschikbaar', 'De werkbank kon voor deze berekening niet draaien (masterdata van een andere site).']);
         if (c.workbench_cost_incomplete) wbNotes.push(['#fbbf24', 'loontarief ontbreekt: loonkosten onbekend', 'Een deel van de FTE heeft geen loontarief. De loonkosten en de marge daarop zijn daarom niet als getal getoond.']);
         if (c.workbench_master_differs) wbNotes.push(['#fbbf24', `werkbank-masterdata v${escapeHtml(c.workbench_master_version)} (basis anders)`, 'Bemensingsnormen of loontarieven kunnen sinds de basis zijn gewijzigd: verschillen in de werkbankcijfers komen dan niet alleen uit het scenario.']);
         const workbench = wbNotes.map(([color, text, title]) =>
-            `<div style="font-size:11px;color:${color}" title="${escapeHtml(title)}">${text}</div>`).join('');
+            `<div style="font-size:0.6875rem;color:${color}" title="${escapeHtml(title)}">${text}</div>`).join('');
         const when = (c.is_current ? 'vastgelegd ' : '') + escapeHtml(String(c.timestamp || '').slice(0, 16).replace('T', ' '));
         const horizon = (c.periods || []).length ? `${escapeHtml(c.periods[0])} – ${escapeHtml(c.periods[c.periods.length - 1])}` : '';
         return `<th style="text-align:right;padding:6px 10px;vertical-align:bottom;min-width:150px">
             <div>${i === 0 ? '<span style="color:#5eead4">basis</span> · ' : ''}${escapeHtml(c.name || '')}</div>
-            <div style="font-size:11px;color:#64748b;font-weight:400">${when} · ${horizon}</div>${note}${unknown}${changes}${workbench}</th>`;
+            <div style="font-size:0.6875rem;color:#64748b;font-weight:400">${when} · ${horizon}</div>${note}${unknown}${changes}${workbench}</th>`;
     }).join('');
     const rows = keys.map(key => {
         const m = meta[key] || { label: key, unit: '', direction: 0 };
@@ -11299,18 +11374,18 @@ function _renderKpiCompare() {
                 ? ` style="cursor:pointer;text-decoration:underline dotted" onclick="_kpiShowDrill(${i}, '${key}')" title="Toon de regels achter dit getal"` : '';
             // Bij de hoogste benutting hoort de machine en de maand.
             const top = key === 'peak_utilization' ? ((c.exceptions || {}).top_machines || [])[0] : null;
-            const where = top ? `<div style="font-size:11px;color:#94a3b8">${escapeHtml(top.machine)} · ${escapeHtml(top.period)}</div>` : '';
+            const where = top ? `<div style="font-size:0.6875rem;color:#94a3b8">${escapeHtml(top.machine)} · ${escapeHtml(top.period)}</div>` : '';
             return `<td style="text-align:right;padding:6px 10px;border-top:1px solid #334155"><span${drill}>${_kpiFmt(v, m.unit)}</span>${where}${i > 0 ? _kpiDeltaHtml((c.deltas || {})[key], m) : ''}</td>`;
         }).join('');
         return `<tr data-kpi-row="${escapeHtml(key)}"><td style="padding:6px 10px;border-top:1px solid #334155;white-space:nowrap">${escapeHtml(m.label)}</td>${cells}</tr>`;
     }).join('');
     host.innerHTML = `
-        <div style="overflow-x:auto"><table style="width:100%;font-size:13px;border-collapse:collapse">
+        <div style="overflow-x:auto"><table style="width:100%;font-size:0.8125rem;border-collapse:collapse">
           <thead><tr><th style="text-align:left;padding:6px 10px">Kerncijfer</th>${th}</tr></thead>
           <tbody>${rows}</tbody></table></div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
-          <button onclick="_kpiToggleAll()" style="background:#334155;color:#e2e8f0;border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px">${showAll ? 'Minder cijfers' : 'Meer cijfers'}</button>
-          <span style="font-size:11px;color:#64748b">Financiële stromen: totaal over de horizon. Voorraadwaarde en werkkapitaal: gemiddelde. Werkbankcijfers: zoals vastgelegd bij het opslaan, met de normen en tarieven van dat moment. Groen/rood alleen waar hoger eenduidig beter of slechter is.</span>
+          <button onclick="_kpiToggleAll()" style="background:#334155;color:#e2e8f0;border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:0.75rem">${showAll ? 'Minder cijfers' : 'Meer cijfers'}</button>
+          <span style="font-size:0.6875rem;color:#64748b">Financiële stromen: totaal over de horizon. Voorraadwaarde en werkkapitaal: gemiddelde. Werkbankcijfers: zoals vastgelegd bij het opslaan, met de normen en tarieven van dat moment. Groen/rood alleen waar hoger eenduidig beter of slechter is.</span>
         </div>
         <div id="kpiDrill" style="margin-top:10px"></div>
         <div style="height:220px;margin-top:12px"><canvas id="kpiChart"></canvas></div>`;
@@ -11334,8 +11409,8 @@ function _kpiShowDrill(index, key) {
         : key === 'overloaded_machine_months'
         ? `<tr><td>${escapeHtml(item.machine)}</td><td>${escapeHtml(item.group || '')}</td><td>${escapeHtml(item.period)}</td><td style="text-align:right">${_fmtNlNum(item.utilization * 100, 0)}%</td></tr>`
         : `<tr><td>${escapeHtml(item.material)}</td><td>${escapeHtml(item.name || '')}</td><td>${escapeHtml(item.period)}</td><td style="text-align:right">${_fmtNlNum(item.stock, 1)} t${item.target !== undefined ? ` (doel ${_fmtNlNum(item.target, 1)})` : ''}</td></tr>`;
-    host.innerHTML = `<div style="font-size:12px;color:#cbd5e1;margin-bottom:4px"><b>${escapeHtml(label)}</b> — ${escapeHtml(col.name || '')}${list.length >= 50 ? ' (eerste 50)' : ''}</div>
-        <table style="font-size:12px;border-collapse:collapse;width:100%">${list.map(row).join('')}</table>`;
+    host.innerHTML = `<div style="font-size:0.75rem;color:#cbd5e1;margin-bottom:4px"><b>${escapeHtml(label)}</b> — ${escapeHtml(col.name || '')}${list.length >= 50 ? ' (eerste 50)' : ''}</div>
+        <table style="font-size:0.75rem;border-collapse:collapse;width:100%">${list.map(row).join('')}</table>`;
 }
 
 function _renderKpiChart(cols) {
@@ -11372,7 +11447,7 @@ async function runCompare() {
     if (id_a === id_b) { alert('Please select two different scenarios.'); return; }
     const summaryEl = document.getElementById('cmpSummary');
     const tableEl   = document.getElementById('cmpTableWrap');
-    summaryEl.innerHTML = '<span style="color:#94a3b8;font-size:13px">Loading...</span>';
+    summaryEl.innerHTML = '<span style="color:#94a3b8;font-size:0.8125rem">Loading...</span>';
     tableEl.innerHTML   = '';
     try {
         const res  = await fetch('/api/scenarios/compare', {
@@ -11391,7 +11466,7 @@ async function runCompare() {
         const demColor  = totalDemDiff > 0 ? '#4ade80' : totalDemDiff < 0 ? '#f87171' : '#94a3b8';
         const invColor  = totalInvDiff > 0 ? '#4ade80' : totalInvDiff < 0 ? '#f87171' : '#94a3b8';
         summaryEl.innerHTML = `
-          <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px">
+          <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:0.8125rem">
             <span style="color:#94a3b8"><b style="color:#e2e8f0">${escapeHtml(s.scenario_a_name)}</b> vs <b style="color:#e2e8f0">${escapeHtml(s.scenario_b_name)}</b></span>
             <span>Changed rows: <b style="color:#fbbf24">${s.changed_rows}</b></span>
             <span>Total demand Î”: <b style="color:${demColor}">${totalDemDiff >= 0?'+':''}${totalDemDiff.toLocaleString()}</b></span>
@@ -11399,7 +11474,7 @@ async function runCompare() {
           </div>`;
 
         if (!data.rows || data.rows.length === 0) {
-            tableEl.innerHTML = '<p style="color:#94a3b8;font-size:13px;padding:12px">No differences found between the two scenarios.</p>';
+            tableEl.innerHTML = '<p style="color:#94a3b8;font-size:0.8125rem;padding:12px">No differences found between the two scenarios.</p>';
             return;
         }
 
@@ -11421,14 +11496,14 @@ async function runCompare() {
             const bg = i % 2 === 0 ? '#1e293b' : '#243044';
             const totalDiff = periods.reduce((a, p) => a + (row.diff[p] || 0), 0);
             tb += `<tr style="background:${bg}">`
-                + `<td style="position:sticky;left:0;z-index:1;background:${bg};padding:5px 10px;font-size:12px;white-space:nowrap">${escapeHtml(row.material_number)}</td>`
-                + `<td style="padding:5px 10px;font-size:12px;white-space:nowrap;color:#94a3b8">${escapeHtml(row.line_type)}</td>`;
-            periods.forEach(p => { tb += `<td style="padding:5px 10px;text-align:right;font-size:12px">${fmt(row.diff[p] ?? 0)}</td>`; });
-            tb += `<td style="padding:5px 10px;text-align:right;font-size:12px;font-weight:700">${fmt(Math.round(totalDiff))}</td></tr>`;
+                + `<td style="position:sticky;left:0;z-index:1;background:${bg};padding:5px 10px;font-size:0.75rem;white-space:nowrap">${escapeHtml(row.material_number)}</td>`
+                + `<td style="padding:5px 10px;font-size:0.75rem;white-space:nowrap;color:#94a3b8">${escapeHtml(row.line_type)}</td>`;
+            periods.forEach(p => { tb += `<td style="padding:5px 10px;text-align:right;font-size:0.75rem">${fmt(row.diff[p] ?? 0)}</td>`; });
+            tb += `<td style="padding:5px 10px;text-align:right;font-size:0.75rem;font-weight:700">${fmt(Math.round(totalDiff))}</td></tr>`;
         });
 
-        tableEl.innerHTML = `<table style="border-collapse:collapse;width:100%;font-size:12px">
-          <thead style="background:#0f172a;color:#94a3b8;font-size:11px;text-transform:uppercase">${th}</thead>
+        tableEl.innerHTML = `<table style="border-collapse:collapse;width:100%;font-size:0.75rem">
+          <thead style="background:#0f172a;color:#94a3b8;font-size:0.6875rem;text-transform:uppercase">${th}</thead>
           <tbody>${tb}</tbody></table>`;
     } catch (err) { summaryEl.innerHTML = `<span style="color:#f87171">Compare error: ${err}</span>`; }
 }
@@ -16491,9 +16566,9 @@ function _renderInzetRail(codes, totaal) {
                     : `<span class="font-mono text-amber-300">${_fmtNlNum(t.changeovers || 0, 0)}&times; &middot; geen tarief</span>`);
             return `<button data-inzet-row="${escapeHtml(code)}" onclick="selectInzetMachine('${_jsArg(code)}')"
                 class="w-full text-left rounded ${sel ? 'bg-blue-600/20 ring-1 ring-blue-400/60' : 'hover:bg-slate-700/60'}" style="padding:6px 8px">
-                <div style="display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px"><span class="font-mono font-semibold" style="font-size:13px">${escapeHtml(code)}</span>${originChip}
+                <div style="display:flex;align-items:baseline;gap:8px;min-width:0;font-size:0.75rem"><span class="font-mono font-semibold" style="font-size:0.8125rem">${escapeHtml(code)}</span>${originChip}
                     <span class="text-slate-400" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(machine.name || '')}">${escapeHtml(String(machine.name || '').replace(/^Maastricht /, ''))}</span></div>
-                <div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div style="flex:1 1 auto;min-width:0">${bar}</div><div class="text-xs" style="flex:0 0 118px;white-space:nowrap;text-align:right">${right}</div></div></button>`;
+                <div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div style="flex:1 1 auto;min-width:0">${bar}</div><div class="text-xs" style="flex:0 0 8rem;white-space:nowrap;text-align:right">${right}</div></div></button>`;
         }).join('');
         return head + items;
     }).join('');
@@ -16594,6 +16669,7 @@ function _renderInzetBoard(code) {
     const seq = machine.sequence || [];
     const names = machine.product_names || {};
     const hours = machine.product_hours || {};
+    const tonnes = machine.product_tonnes || {};
     const hoursPer = machine.hours_per_changeover;
     const total = machine.total || {};
     const axis = _inzetAxisMax(machine, periods);
@@ -16633,6 +16709,7 @@ function _renderInzetBoard(code) {
                         title="Eigen omsteltijden van product naar product op deze machine">per overgang${machine.specific_times ? ` (${machine.specific_times})` : ''}&hellip;</button>
                 </div>
                 <div class="text-xs text-slate-400 mt-0.5">${seq.length} product(en) &middot; horizon
+                    <span class="font-mono text-slate-100" data-inzet-total-ton title="Geplande productie op deze machine over de horizon (productieplan, lijn 06)">${_fmtNlNum(total.tonnes || 0, 0)} t</span> &middot;
                     <span class="font-mono text-slate-100">${_fmtNlNum(total.changeovers || 0, 0)}&times;</span>
                     ${hoursPer !== null ? `&middot; <span class="font-mono text-slate-100">${_fmtNlNum(total.changeover_hours || 0, 1)} u</span> &middot; <span class="font-mono text-slate-100 font-semibold">${_inzetEur(total.cost || 0)}</span>${pct}` : '&middot; <span class="text-amber-300">geen omsteltijd ingevuld</span>'}
                 </div>
@@ -16653,12 +16730,12 @@ function _renderInzetBoard(code) {
         </div>`;
 
     // Met een ideale volgorde staat per maand ook het verschil ermee: bredere kolom.
-    const sideW = machine.ideal ? 235 : 170;
+    const sideW = machine.ideal ? '19.5rem' : '15.5rem';
     const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => `<span>${_fmtNlNum(axis * f, 0)}${f === 1 ? ' u' : ''}</span>`).join('');
-    const axisRow = `<div class="flex gap-2 items-end text-[10px] text-slate-500">
-        <div style="flex:0 0 60px"></div>
+    const axisRow = `<div class="flex gap-2 items-end text-xs text-slate-500">
+        <div style="flex:0 0 4rem"></div>
         <div class="flex-1 flex justify-between border-b border-slate-700 pb-0.5">${ticks}</div>
-        <div style="flex:0 0 ${sideW}px" class="text-right whitespace-nowrap">wissels &middot; uren &middot; kosten${machine.ideal ? ' &middot; t.o.v. ideaal' : ''}</div></div>`;
+        <div style="flex:0 0 ${sideW}" class="text-right whitespace-nowrap">ton &middot; wissels &middot; uren &middot; kosten${machine.ideal ? ' &middot; t.o.v. ideaal' : ''}</div></div>`;
 
     const rows = periods.map(p => {
         const { est, count, isOverride, info } = _inzetCount(code, p);
@@ -16687,12 +16764,13 @@ function _renderInzetBoard(code) {
             const h = hours[mat][p];
             const w = h / axis * 100;
             const label = escapeHtml(shortName(mat));
-            const block = `<div class="inzet-block" draggable="true" data-label-full="${label}" data-label-short="${escapeHtml(shortCode(mat))}" data-label-index="${seq.indexOf(mat) + 1}"
-                style="flex:0 1 ${w.toFixed(2)}%;min-width:20px;box-sizing:border-box;background:${colorOf[mat]};overflow:hidden;white-space:nowrap;font-size:11px;line-height:36px;padding:0 3px;text-align:center;cursor:grab;border-right:1px solid rgba(15,23,42,0.45)"
+            const ton = (tonnes[mat] || {})[p] || 0;
+            const block = `<div class="inzet-block" draggable="true" data-label-full="${label}" data-label-short="${escapeHtml(shortCode(mat))}" data-label-index="${seq.indexOf(mat) + 1}" data-inzet-ton="${ton}"
+                style="flex:0 1 ${w.toFixed(2)}%;min-width:20px;box-sizing:border-box;background:${colorOf[mat]};overflow:hidden;white-space:nowrap;font-size:0.6875rem;line-height:1.25;padding:0 3px;text-align:center;cursor:grab;border-right:1px solid rgba(15,23,42,0.45);display:flex;flex-direction:column;justify-content:center"
                 data-inzet-mat="${escapeHtml(mat)}"
                 ondragstart="_inzetDragStart(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragover="_inzetDragOver(event)"
                 ondragleave="_inzetDragLeave(event)" ondrop="_inzetDrop(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragend="_inzetDragEnd(event)"
-                title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')} — ${_fmtNlNum(h, 1)} u — sleep om de volgorde te wijzigen">${label}</div>`;
+                title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')} — ${_fmtNlNum(ton, 1)} t — ${_fmtNlNum(h, 1)} u — sleep om de volgorde te wijzigen"><span class="inzet-name">${label}</span><span class="inzet-ton font-mono" style="opacity:0.9">${_fmtNlNum(ton, 0)} t</span></div>`;
             const gap = i < getekend && pairW(i) > 0
                 ? `<div class="inzet-gap" data-inzet-pair="${pairs[i] && pairs[i].specific ? 'eigen' : 'machine'}" style="flex:0 0 ${pairW(i).toFixed(2)}%;min-width:5px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px);${pairs[i] && pairs[i].specific ? 'box-shadow:inset 0 0 0 1px #fde68a;' : ''}" title="${escapeHtml(pairTitle(i))}"></div>` : '';
             return block + gap;
@@ -16704,7 +16782,7 @@ function _renderInzetBoard(code) {
             : `<span class="${isOverride ? 'text-amber-300' : 'text-slate-400'}">${count} omst.</span>`;
         const dIdeal = machine.ideal ? (info.vs_ideal_hours || 0) : 0;
         const vsIdeal = !machine.ideal ? ''
-            : `<span class="font-mono text-xs inline-block text-right" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:58px;color:${dIdeal > 0.004 ? '#fbbf24' : dIdeal < -0.004 ? '#6ee7b7' : '#475569'}"
+            : `<span class="font-mono text-xs inline-block text-right" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:4.2rem;color:${dIdeal > 0.004 ? '#fbbf24' : dIdeal < -0.004 ? '#6ee7b7' : '#475569'}"
                 title="${dIdeal > 0.004 ? 'Deze maand kost in deze volgorde meer omsteltijd dan in de ' + _inzetIdealName(machine.ideal)
                     : dIdeal < -0.004 ? 'Deze maand kost in deze volgorde minder dan in de ' + _inzetIdealName(machine.ideal) + '; over de hele horizon is die toch goedkoper'
                     : 'Deze maand kost evenveel als in de ' + _inzetIdealName(machine.ideal)}">${Math.abs(dIdeal) > 0.004 ? _inzetSigned(dIdeal) + ' u' : '='}</span>`;
@@ -16714,14 +16792,15 @@ function _renderInzetBoard(code) {
             + (info.window_pct !== null && info.window_pct !== undefined ? ` · ${_fmtNlNum(info.window_pct, 1)}% van het groepsvenster (Line 11)` : '')
             + ' · klik om het aantal te overschrijven';
         return `<div class="flex gap-2 items-center" data-inzet-month="${escapeHtml(p)}">
-            <div class="text-xs text-slate-300" style="flex:0 0 60px">${escapeHtml(p)}</div>
-            <div class="flex-1 flex rounded overflow-hidden min-w-0" style="height:36px;background:rgba(51,65,85,0.45)">${segs}</div>
-            <div style="flex:0 0 ${sideW}px" class="text-right whitespace-nowrap"><button class="font-mono text-xs hover:underline decoration-dotted" data-inzet-cell="${escapeHtml(p)}"
+            <div class="text-xs text-slate-300" style="flex:0 0 4rem">${escapeHtml(p)}</div>
+            <div class="flex-1 flex rounded overflow-hidden min-w-0" style="height:2.6rem;background:rgba(51,65,85,0.45)">${segs}</div>
+            <div style="flex:0 0 ${sideW}" class="text-right whitespace-nowrap"><span class="font-mono text-xs text-slate-200" data-inzet-month-ton="${escapeHtml(p)}"
+                title="Geplande productie op deze machine in ${escapeHtml(p)} (productieplan, lijn 06)">${_fmtNlNum(info.tonnes || 0, 0)} t</span> <span class="text-slate-600">&middot;</span> <button class="font-mono text-xs hover:underline decoration-dotted" data-inzet-cell="${escapeHtml(p)}"
                 title="${escapeHtml(title)}" onclick="editInzetCell('${_jsArg(code)}','${_jsArg(p)}', this)">${label}</button>${vsIdeal}</div>
         </div>`;
     }).join('');
 
-    const legenda = seq.map((mat, i) => `<span class="whitespace-nowrap" title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')}"><span class="inline-block rounded-sm font-mono text-center" style="width:18px;background:${colorOf[mat]};color:#fff;font-size:10px;line-height:15px;margin-right:3px">${i + 1}</span>${escapeHtml(shortName(mat))}</span>`).join('');
+    const legenda = seq.map((mat, i) => `<span class="whitespace-nowrap" title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')}"><span class="inline-block rounded-sm font-mono text-center" style="width:18px;background:${colorOf[mat]};color:#fff;font-size:0.625rem;line-height:15px;margin-right:3px">${i + 1}</span>${escapeHtml(shortName(mat))}</span>`).join('');
     const footer = `<div class="text-[11px] text-slate-400 mt-2" style="display:flex;flex-wrap:wrap;gap:4px 12px" data-inzet-legend="${escapeHtml(code)}">${legenda}</div>
         <div class="text-[11px] text-slate-500 border-t border-slate-700 pt-2 mt-2">
         <b class="text-slate-300">Volgorde wijzigen:</b> sleep een blok op het bord naar links of rechts van een ander product (in welke maand dan ook &mdash; de volgorde geldt voor de hele horizon).
@@ -16730,7 +16809,7 @@ function _renderInzetBoard(code) {
         het bord toont dan hoeveel de volgorde boven de ideale ligt, in totaal en per maand.</div>`;
     const legend = `<div class="text-[11px] text-slate-500 flex flex-wrap gap-4 mt-2">
         <span><span class="inline-block align-middle mr-1" style="width:14px;height:10px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px)"></span>omstelling${hoursPer !== null ? ` (${_fmtNlNum(hoursPer, 1)} u)` : ''}</span>
-        <span><span class="inline-block align-middle mr-1 bg-blue-600" style="width:10px;height:10px"></span>product (breedte &asymp; draaiuren; elk blok houdt een handvat &mdash; exacte uren in de tooltip)</span>
+        <span><span class="inline-block align-middle mr-1 bg-blue-600" style="width:10px;height:10px"></span>product (breedte &asymp; draaiuren, met de geplande tonnen eronder; elk blok houdt een handvat &mdash; exacte tonnen en uren in de tooltip)</span>
         ${hoursPer === null ? '<span class="text-amber-300">Vul een omsteltijd in om wissels, uren en kosten te zien.</span>' : ''}</div>`;
 
     // Chromium vuurt 'change' op een gefocust, bewerkt input dat door de
@@ -16759,9 +16838,15 @@ function _renderInzetBoard(code) {
         }
     });
     host.querySelectorAll('.inzet-block').forEach(el => {
-        if (el.scrollWidth > el.clientWidth + 1) el.textContent = el.dataset.labelShort || '';
-        if (el.scrollWidth > el.clientWidth + 1) el.textContent = el.dataset.labelIndex || '';
-        if (el.scrollWidth > el.clientWidth + 1) el.textContent = '';
+        const name = el.querySelector('.inzet-name');
+        const ton = el.querySelector('.inzet-ton');
+        if (!name || !ton) return;
+        const past = () => el.scrollWidth <= el.clientWidth + 1;
+        if (!past()) name.textContent = el.dataset.labelShort || '';
+        if (!past()) name.textContent = el.dataset.labelIndex || '';
+        if (!past()) ton.textContent = _fmtNlNum(Number(el.dataset.inzetTon) || 0, 0);
+        if (!past()) ton.textContent = '';
+        if (!past()) name.textContent = '';
     });
 }
 
@@ -20613,7 +20698,7 @@ function renderSessionList(groups, activeId) {
         return a.localeCompare(b); // tie-break by site name
     });
     if (keys.length === 0) {
-        container.innerHTML = '<p style="padding:16px;color:#475569;font-size:12px;text-align:center">No files loaded yet</p>';
+        container.innerHTML = '<p style="padding:16px;color:#475569;font-size:0.75rem;text-align:center">No files loaded yet</p>';
         return;
     }
     const escA = s => String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -20660,12 +20745,12 @@ function renderSessionList(groups, activeId) {
                   + ` onclick="event.stopPropagation()"`
                   + ` onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}if(event.key==='Escape'){this.textContent=this.dataset.original;this.blur()}"`
                   + ` onblur="_commitRename(this)"`
-                  + ` style="display:block;font-size:12px;color:${nameColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding:1px 3px">`
+                  + ` style="display:block;font-size:0.75rem;color:${nameColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;padding:1px 3px">`
                   + `${escA(displayName)}</span>`
-                  + `<div style="font-size:10px;color:#64748b;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escA(meta2)}</div>`
+                  + `<div style="font-size:0.625rem;color:#64748b;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escA(meta2)}</div>`
                   + `</div>`
                   + `<span class="session-badge ${badgeCls}">${badgeTxt}</span>`
-                  + `<button onclick="event.stopPropagation();renameSession('${escA(sess.id)}',this.closest('.session-item').querySelector('.session-name-edit').dataset.original)" title="Rename" style="background:none;border:none;cursor:pointer;padding:0 2px;color:#64748b;font-size:11px;flex-shrink:0">&#9998;</button>`
+                  + `<button onclick="event.stopPropagation();renameSession('${escA(sess.id)}',this.closest('.session-item').querySelector('.session-name-edit').dataset.original)" title="Rename" style="background:none;border:none;cursor:pointer;padding:0 2px;color:#64748b;font-size:0.6875rem;flex-shrink:0">&#9998;</button>`
                   + `<button class="session-delete" onclick="event.stopPropagation();deleteSession('${sess.id}')" title="Remove">&#10005;</button>`
                   + `</div>`;
         }
@@ -20870,17 +20955,17 @@ function openSaveInstanceModal() {
     modal.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center';
     modal.innerHTML = `
       <div style="background:#1e293b;border:1px solid rgba(255,255,255,0.15);border-radius:12px;padding:28px 28px 22px;min-width:360px;max-width:480px;width:100%;box-shadow:0 25px 60px rgba(0,0,0,0.6)">
-        <h2 style="font-size:16px;font-weight:700;color:#e2e8f0;margin:0 0 6px">Opslaan als instantie</h2>
-        <p style="font-size:12px;color:#94a3b8;margin:0 0 18px">De huidige staat (inclusief alle edits) wordt opgeslagen als een nieuwe instantie in de sidebar. De huidige sessie blijft ongewijzigd.</p>
-        <label style="font-size:12px;color:#94a3b8;display:block;margin-bottom:5px">Naam van de instantie</label>
+        <h2 style="font-size:1rem;font-weight:700;color:#e2e8f0;margin:0 0 6px">Opslaan als instantie</h2>
+        <p style="font-size:0.75rem;color:#94a3b8;margin:0 0 18px">De huidige staat (inclusief alle edits) wordt opgeslagen als een nieuwe instantie in de sidebar. De huidige sessie blijft ongewijzigd.</p>
+        <label style="font-size:0.75rem;color:#94a3b8;display:block;margin-bottom:5px">Naam van de instantie</label>
         <input id="saveInstanceName" type="text" placeholder="bv. dec 2025 + 30t ATH"
-          style="width:100%;box-sizing:border-box;background:#0f172a;border:1px solid rgba(255,255,255,0.15);border-radius:7px;padding:8px 12px;font-size:13px;color:#e2e8f0;outline:none;margin-bottom:18px"
+          style="width:100%;box-sizing:border-box;background:#0f172a;border:1px solid rgba(255,255,255,0.15);border-radius:7px;padding:8px 12px;font-size:0.8125rem;color:#e2e8f0;outline:none;margin-bottom:18px"
           onkeydown="if(event.key==='Enter')_confirmSaveInstance();if(event.key==='Escape')document.getElementById('saveInstanceModal').remove()">
         <div style="display:flex;gap:10px;justify-content:flex-end">
           <button onclick="document.getElementById('saveInstanceModal').remove()"
-            style="background:#334155;border:none;color:#e2e8f0;padding:7px 18px;border-radius:7px;cursor:pointer;font-size:13px">Annuleren</button>
+            style="background:#334155;border:none;color:#e2e8f0;padding:7px 18px;border-radius:7px;cursor:pointer;font-size:0.8125rem">Annuleren</button>
           <button onclick="_confirmSaveInstance()"
-            style="background:linear-gradient(135deg,#10b981,#059669);border:none;color:#fff;padding:7px 20px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600">&#128190; Opslaan</button>
+            style="background:linear-gradient(135deg,#10b981,#059669);border:none;color:#fff;padding:7px 20px;border-radius:7px;cursor:pointer;font-size:0.8125rem;font-weight:600">&#128190; Opslaan</button>
         </div>
       </div>`;
     document.body.appendChild(modal);
@@ -21333,7 +21418,7 @@ function _renderConfigStatus(cfg) {
     if (!el) return;
     if (cfg.master_file_exists) {
         const d = cfg.master_uploaded_at ? new Date(cfg.master_uploaded_at).toLocaleString() : '';
-        el.innerHTML = `<span style="color:#86efac">&#10003; <strong>${escapeHtml(cfg.master_filename)}</strong></span><span style="color:#64748b;margin-left:8px;font-size:11px">${d}</span>`;
+        el.innerHTML = `<span style="color:#86efac">&#10003; <strong>${escapeHtml(cfg.master_filename)}</strong></span><span style="color:#64748b;margin-left:8px;font-size:0.6875rem">${d}</span>`;
     } else {
         el.innerHTML = '<span style="color:#fca5a5">&#9888; Nog geen master data bestand geconfigureerd</span>';
     }

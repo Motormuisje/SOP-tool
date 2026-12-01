@@ -3,6 +3,7 @@
 from datetime import datetime
 from enum import Enum
 
+from modules import boat_plan
 from modules.models import LineType
 from ui.pending_edits import aux_str
 
@@ -10,6 +11,25 @@ from ui.pending_edits import aux_str
 def moq_warnings_payload(engine) -> dict:
     """Build moq_raw_needs dict for frontend MOQ warning rendering."""
     return {'moq_raw_needs': getattr(engine, 'all_purch_raw_needs', {}) or {}}
+
+
+def boat_receipts_payload(engine) -> dict:
+    """De cellen waarvan de inkoopontvangst uit de botenplanning komt.
+
+    Per materiaal de maanden met een boot waarmee deze berekening heeft
+    gerekend (``engine.data``, niet de masterdata van nu), met de hoeveelheid.
+    Het planningsraster kleurt die cellen, zodat zichtbaar is dat de ontvangst
+    daar vastligt en niet uit de voorraadberekening komt.
+    """
+    data = getattr(engine, 'data', None)
+    periods = list(getattr(data, 'periods', None) or [])
+    out = {}
+    for row in (getattr(engine, 'results', None) or {}).get(LineType.PURCHASE_RECEIPT.value, []):
+        material = str(row.material_number)
+        boats = boat_plan.receipts_for(data, material, periods)
+        if boats:
+            out[material] = boats
+    return {'boat_receipts': out}
 
 
 def uom_suspects_payload(engine) -> dict:
