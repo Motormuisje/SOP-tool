@@ -948,6 +948,10 @@
         #planBody td.cell-boat { background: #f97316 !important; color: #0f172a; font-weight: 600; }
         /* Een maand waarvan de order in de botenplanning is ingetrokken: oranje rand, geen vulling. */
         #planBody td.cell-boat-out { outline: 2px solid #f97316; outline-offset: -2px; }
+        /* MoM-grafiek: een punt is een knop naar Planning. */
+        #momScatterWrap circle[data-mom-material] { cursor: pointer; }
+        #momScatterWrap circle[data-mom-material]:hover,
+        #momScatterWrap circle[data-mom-material]:focus { stroke: #f8fafc; stroke-width: 2; outline: none; }
     </style>
 </head>
 <body class="text-gray-100">
@@ -1817,7 +1821,8 @@
             <div id="momCharts" class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4 hidden">
                 <div class="card rounded-xl p-4">
                     <h3 class="font-semibold text-sm mb-1 text-slate-300">Inventory: Start vs End of period</h3>
-                    <p class="text-slate-500 text-xs mb-3" id="momScatterSubtitle"></p>
+                    <p class="text-slate-500 text-xs mb-1" id="momScatterSubtitle"></p>
+                    <p class="text-slate-500 text-xs mb-3" id="momScatterNote"></p>
                     <div id="momScatterWrap" style="width:100%;min-height:320px"></div>
                 </div>
                 <div class="card rounded-xl p-4">
@@ -3735,7 +3740,7 @@ function _wtTours() {
                 {
                     target: () => _wtAny('#momCharts h3', '#momCharts'),
                     title: 'Grafiek en Top Movers',
-                    body: 'De puntenwolk zet de voorraad van het begin tegen die van het einde: een punt ver van de diagonaal is een grote verandering. Top Movers somt de grootste verschuivingen op.',
+                    body: 'De grafiek zet voor de tien materialen met de grootste verschuiving de voorraad van het begin tegen die van het einde. Op de diagonaal is niets veranderd; erboven is de voorraad gestegen, eronder gedaald, en hoe verder van de diagonaal, hoe groter. Klik een punt om dat materiaal in Planning te openen. Top Movers somt de grootste verschuivingen op.',
                     business: 'De discussie gaat over de tien materialen die ertoe doen.',
                 },
                 {
@@ -19206,7 +19211,8 @@ async function loadMoMTab() {
         // ---- Scatter ----
         const sub = document.getElementById('momScatterSubtitle');
         if (sub) sub.textContent = fromP + ' vs ' + toP;
-        renderMoMScatter(data.scatter, fromP, toP);
+        const names = Object.fromEntries(summary.map(s => [String(s.material_number), s.material_name || '']));
+        renderMoMScatter(data.scatter, fromP, toP, names);
         charts.classList.remove('hidden');
 
         // ---- Top movers ----
@@ -19254,17 +19260,37 @@ async function loadMoMTab() {
     }
 }
 
-function renderMoMScatter(scatter, fromPeriod, toPeriod) {
+// Zoveel materialen toont de grafiek: met alle materialen werd ze een kluwen
+// rond nul waarin geen label meer te lezen was.
+const MOM_SCATTER_TOP = 10;
+
+function renderMoMScatter(scatter, fromPeriod, toPeriod, names = {}) {
     const wrap = document.getElementById('momScatterWrap');
+    const note = document.getElementById('momScatterNote');
+    if (note) note.textContent = '';
     if (!scatter || !scatter.materials || !scatter.materials.length) {
         wrap.innerHTML = '<p class="text-slate-500 text-sm text-center mt-10">No scatter data available</p>';
         return;
     }
+    // De grootste verschuivingen, in absolute aantallen (zoals Top Movers).
+    const all = scatter.materials.map((m, i) => ({
+        m: String(m), s: Number(scatter.start[i]), e: Number(scatter.end[i]), c: (scatter.colors || [])[i],
+    })).filter(pt => Number.isFinite(pt.s) && Number.isFinite(pt.e));
+    if (!all.length) {
+        wrap.innerHTML = '<p class="text-slate-500 text-sm text-center mt-10">No scatter data available</p>';
+        return;
+    }
+    const pts = [...all].sort((a, b) => Math.abs(b.e - b.s) - Math.abs(a.e - a.s)).slice(0, MOM_SCATTER_TOP);
+    if (note) {
+        note.textContent = (all.length > pts.length
+            ? `De ${pts.length} materialen met de grootste verschuiving, van ${all.length}. `
+            : '') + 'Klik een punt om het materiaal in Planning te openen.';
+    }
+
     const W = 480, H = 340, ML = 64, MR = 20, MT = 16, MB = 50;
     const PW = W - ML - MR, PH = H - MT - MB;
-    const starts = scatter.start, ends = scatter.end, mats = scatter.materials, cols = scatter.colors;
 
-    const allV = [...starts, ...ends].filter(isFinite);
+    const allV = pts.flatMap(pt => [pt.s, pt.e]);
     let minV = Math.min(...allV), maxV = Math.max(...allV);
     const pad = (maxV - minV) * 0.12 || 1;
     minV -= pad; maxV += pad;
@@ -19282,8 +19308,16 @@ function renderMoMScatter(scatter, fromPeriod, toPeriod) {
         const zy = ys(0);
         svg += `<line x1="${ML}" y1="${zy}" x2="${ML+PW}" y2="${zy}" stroke="rgba(255,255,255,0.15)" stroke-width="1" stroke-dasharray="4"/>`;
     }
-    // Diagonal (no-change reference)
-    svg += `<line x1="${xs(minV)}" y1="${ys(minV)}" x2="${xs(maxV)}" y2="${ys(maxV)}" stroke="rgba(255,255,255,0.12)" stroke-width="1" stroke-dasharray="6,4"/>`;
+    // De diagonaal: einde gelijk aan begin. Erboven is de voorraad gestegen,
+    // eronder gedaald; hoe verder van de lijn, hoe groter de verschuiving.
+    svg += `<line x1="${xs(minV)}" y1="${ys(minV)}" x2="${xs(maxV)}" y2="${ys(maxV)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="6,4"/>`;
+    const angle = -Math.atan2(PH, PW) * 180 / Math.PI;
+    const gx = ML + 0.80 * PW, gy = MT + PH - 0.80 * PH - 5;
+    svg += `<text x="${gx}" y="${gy}" text-anchor="middle" fill="#64748b" font-size="8" transform="rotate(${angle.toFixed(1)},${gx},${gy})">geen verandering</text>`;
+    svg += `<text x="${ML+8}" y="${MT+36}" fill="#cbd5e1" font-size="11" font-weight="600" data-mom-zone="up">&#8593; Grote stijging</text>`;
+    svg += `<text x="${ML+8}" y="${MT+48}" fill="#64748b" font-size="8">voorraad aan het einde hoger dan bij het begin</text>`;
+    svg += `<text x="${ML+PW-8}" y="${MT+PH-20}" text-anchor="end" fill="#cbd5e1" font-size="11" font-weight="600" data-mom-zone="down">&#8595; Grote daling</text>`;
+    svg += `<text x="${ML+PW-8}" y="${MT+PH-8}" text-anchor="end" fill="#64748b" font-size="8">voorraad aan het einde lager dan bij het begin</text>`;
     // Axes
     svg += `<line x1="${ML}" y1="${MT}" x2="${ML}" y2="${MT+PH}" stroke="#475569" stroke-width="1"/>`;
     svg += `<line x1="${ML}" y1="${MT+PH}" x2="${ML+PW}" y2="${MT+PH}" stroke="#475569" stroke-width="1"/>`;
@@ -19304,16 +19338,24 @@ function renderMoMScatter(scatter, fromPeriod, toPeriod) {
     svg += `<text x="${ML+PW/2}" y="${H-4}" text-anchor="middle" fill="#94a3b8" font-size="10">${xLbl} (inventory)</text>`;
     svg += `<text x="12" y="${MT+PH/2}" text-anchor="middle" fill="#94a3b8" font-size="10" transform="rotate(-90,12,${MT+PH/2})">${yLbl}</text>`;
 
-    // Data points
-    for (let i = 0; i < mats.length; i++) {
-        const cx = xs(starts[i]), cy = ys(ends[i]);
-        const col = '#' + (cols[i] || 'C6EFCE');
-        const delta = ends[i] - starts[i];
+    // De punten. Een label dat op een ander zou vallen, gaat onder zijn punt.
+    const placed = [];
+    const clash = (x, y) => placed.some(q => Math.abs(q.x - x) < 46 && Math.abs(q.y - y) < 10);
+    for (const pt of pts) {
+        const cx = xs(pt.s), cy = ys(pt.e);
+        const col = '#' + (pt.c || 'C6EFCE');
+        const delta = pt.e - pt.s;
         const sign  = delta >= 0 ? '+' : '';
-        svg += `<circle cx="${cx}" cy="${cy}" r="6" fill="${col}" opacity="0.85" stroke="rgba(0,0,0,0.3)" stroke-width="0.8">`;
-        svg += `<title>${escapeHtml(mats[i])}\n${xLbl}: ${Math.round(starts[i]).toLocaleString()}\n${yLbl}: ${Math.round(ends[i]).toLocaleString()}\nDelta: ${sign}${Math.round(delta).toLocaleString()}</title>`;
+        const name = names[pt.m] || '';
+        svg += `<circle cx="${cx}" cy="${cy}" r="7" fill="${col}" opacity="0.9" stroke="rgba(0,0,0,0.3)" stroke-width="0.8"`
+            + ` data-mom-material="${escapeHtml(pt.m)}" role="button" tabindex="0" aria-label="${escapeHtml(pt.m)}: toon in Planning">`;
+        svg += `<title>${escapeHtml(pt.m)}${name ? ' — ' + escapeHtml(name) : ''}\n${xLbl}: ${Math.round(pt.s).toLocaleString()}\n${yLbl}: ${Math.round(pt.e).toLocaleString()}\nDelta: ${sign}${Math.round(delta).toLocaleString()}\nKlik: toon in Planning</title>`;
         svg += '</circle>';
-        svg += `<text x="${cx}" y="${cy-9}" text-anchor="middle" fill="#e2e8f0" font-size="8" style="pointer-events:none">${escapeHtml(String(mats[i]).slice(-8))}</text>`;
+        let ly = cy - 10;
+        if (clash(cx, ly)) ly = cy + 17;
+        if (clash(cx, ly)) ly = cy - 21;
+        placed.push({ x: cx, y: ly });
+        svg += `<text x="${cx}" y="${ly}" text-anchor="middle" fill="#e2e8f0" font-size="8" style="pointer-events:none">${escapeHtml(pt.m)}</text>`;
     }
 
     // Legend
@@ -19327,6 +19369,33 @@ function renderMoMScatter(scatter, fromPeriod, toPeriod) {
 
     svg += '</svg>';
     wrap.innerHTML = svg;
+    // Een punt is een knop: klik of Enter opent het materiaal in Planning.
+    const dotOf = e => (e.target && e.target.closest) ? e.target.closest('[data-mom-material]') : null;
+    wrap.onclick = e => { const dot = dotOf(e); if (dot) _momShowInPlanning(dot.getAttribute('data-mom-material')); };
+    wrap.onkeydown = e => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const dot = dotOf(e);
+        if (!dot) return;
+        e.preventDefault();
+        _momShowInPlanning(dot.getAttribute('data-mom-material'));
+    };
+}
+
+// Naar Planning, gefilterd op één materiaal. Filters die het materiaal stil
+// zouden verbergen (alleen bewerkte rijen, een groep, een analyse-selectie)
+// gaan uit; de keuze van de regeltypes blijft staan.
+function _momShowInPlanning(materialNumber) {
+    if (!materialNumber) return;
+    if (window.showTab) window.showTab('planning');
+    _editedMaterialScope = null;
+    _editedRowsOnly = false;
+    _planEditFilterMode = null;
+    _setMaterialGroupFilter(null, { skipFilter: true });
+    const search = document.getElementById('matSearch');
+    if (search) search.value = String(materialNumber);
+    updateEditBadge();
+    filterTable();
+    notify(`Planning gefilterd op ${materialNumber}. Maak het zoekveld leeg om alles te tonen.`, 'info', 3500);
 }
 
 function renderMoMTable(rows) {

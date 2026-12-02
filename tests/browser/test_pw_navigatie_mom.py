@@ -491,3 +491,41 @@ def test_mom_aantal_maanden_stuurt_de_vergelijkingsperiode(browser_page):
         "() => Array.from(new Set(_momData.map(r => r.to_period)))")
     assert perioden_in_tabel == [drie["periods"][-1]]
     assert page.js_errors == []
+
+
+def test_mom_grafiek_toont_de_top_10_benoemt_de_helften_en_een_punt_opent_planning(browser_page):
+    """Met alle materialen werd de grafiek een kluwen rond nul. Ze toont nu de
+    tien materialen met de grootste verschuiving (absoluut, zoals Top Movers),
+    zegt in elke helft van de diagonaal wat die betekent, en een punt opent
+    het materiaal in Planning."""
+    page = browser_page
+    payload = _mom_payload(page.server["base_url"])
+    if not payload.get("available"):
+        pytest.skip("Geen MoM-vergelijking beschikbaar op deze fixture")
+    _open_mom(page)
+    dots = "#momScatterWrap circle[data-mom-material]"
+    page.wait_for_function(f"() => document.querySelectorAll('{dots}').length > 0", timeout=60000)
+
+    summary = payload["summary"]
+    shift = {str(s["material_number"]): abs(s["end"] - s["start"]) for s in summary}
+    expected = sorted((abs(s["end"] - s["start"]) for s in summary), reverse=True)[:10]
+    shown = page.eval_on_selector_all(dots, "els => els.map(e => e.getAttribute('data-mom-material'))")
+    assert len(shown) == min(10, len(summary))
+    # Gelijke verschuivingen op plaats tien mogen wisselen: vergelijk de verschuivingen zelf.
+    assert sorted((shift[m] for m in shown), reverse=True) == pytest.approx(expected)
+    if len(summary) > 10:
+        assert f"van {len(summary)}" in page.locator("#momScatterNote").inner_text()
+
+    # SVG-tekst: text_content, niet inner_text (dat kent alleen HTML-elementen).
+    assert "stijging" in page.locator('#momScatterWrap [data-mom-zone="up"]').text_content().lower()
+    assert "daling" in page.locator('#momScatterWrap [data-mom-zone="down"]').text_content().lower()
+
+    material = shown[0]
+    page.locator(f'{dots}[data-mom-material="{material}"]').dispatch_event("click")
+    expect(page.locator("#planning-tab")).to_be_visible(timeout=60000)
+    expect(page.locator("#matSearch")).to_have_value(material)
+    page.wait_for_function(
+        """(m) => [...document.querySelectorAll('#planBody tr')]
+                    .some(tr => tr.offsetParent !== null && (tr.textContent || '').includes(m))""",
+        arg=material, timeout=30000)
+    assert page.js_errors == []
