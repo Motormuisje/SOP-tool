@@ -745,6 +745,36 @@
             background: transparent;
             color: #94a3b8;
         }
+        .walkthrough-tours {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-top: 12px;
+        }
+        .walkthrough-tours button {
+            text-align: left;
+            border: 1px solid rgba(148,163,184,0.28);
+            background: #1e293b;
+            color: #cbd5e1;
+            border-radius: 7px;
+            padding: 7px 9px;
+            font-size: 0.75rem;
+            line-height: 1.3;
+            cursor: pointer;
+        }
+        .walkthrough-tours button:hover { border-color: rgba(147,197,253,0.65); }
+        .walkthrough-tours button.current {
+            background: #2563eb;
+            border-color: rgba(147,197,253,0.65);
+            color: #fff;
+            font-weight: 700;
+        }
+        .walkthrough-tours button span {
+            display: block;
+            font-size: 0.625rem;
+            font-weight: 400;
+            opacity: 0.8;
+        }
         .walkthrough-target {
             position: relative !important;
             z-index: 10095 !important;
@@ -2790,7 +2820,7 @@ function showTab(name, btn) {
     if (name === 'mom') loadMoMTab();
 }
 
-let _walkthrough = { index: 0, subIndex: 0, target: null };
+let _walkthrough = { tour: null, index: 0, subIndex: 0, target: null };
 
 function _wtSelect(selector) {
     if (typeof selector === 'function') return selector();
@@ -3001,164 +3031,697 @@ function _wtPlacePanel(panel, target) {
     panel.style.top = `${_wtClamp(chosen.top, margin, viewportH - ph - margin)}px`;
 }
 
-function _wtSteps() {
-    return [
-        {
-            tab: 'dashboard',
-            target: '#multiModeBtn',
-            title: '1A. Kies uploadmodus',
-            body: 'Kies Single File voor een volledig workbook, of Multi-File wanneer BOM, Routing, Stock en Forecast apart komen. In Multi-File herkent de app bestanden automatisch via keywords. Voor deze walkthrough kiezen we Multi-File.',
-            business: 'Hier bepaal je hoe de masterdata binnenkomt. Correcte input voorkomt later discussies over de output.',
-            actionLabel: 'Kies Multi-File',
-            action: () => {
-                if (typeof setUploadPanelCollapsed === 'function') setUploadPanelCollapsed(false);
-                if (typeof setUploadMode === 'function') setUploadMode('multi');
-            },
+// ── Walkthroughs: één per tabblad ──────────────────────────────────────
+// De knop Walkthrough opent een keuzelijst. Elke walkthrough loopt één tabblad
+// door, plus 'Start' voor uploaden en berekenen. Een stap wijst een element
+// aan (target), zegt wat het doet (body) en waarom het telt (business).
+// Bestaat het doel niet in deze instantie (een knop die pas later verschijnt,
+// een lege tabel), dan valt de stap terug op het volgende doel in de rij en
+// anders blijft het paneel los staan: een walkthrough loopt nooit vast.
+const _WT_ORDER = ['start', 'dashboard', 'planning', 'values', 'capacity', 'fte', 'inzet',
+                   'inventory', 'boats', 'mom', 'log', 'config'];
+let _wtRenderToken = 0;
+
+function _wtVis(selector) {
+    return Array.from(document.querySelectorAll(selector)).find(_wtIsVisibleTarget) || null;
+}
+
+// Het eerste doel dat bestaat en zichtbaar is. Een tekst is een selector, een
+// functie zoekt zelf.
+function _wtAny(...candidates) {
+    for (const candidate of candidates) {
+        let el = null;
+        try { el = typeof candidate === 'function' ? candidate() : _wtVis(candidate); } catch (e) { el = null; }
+        if (el && _wtIsVisibleTarget(el)) return el;
+    }
+    return null;
+}
+
+// Een knop in een tabblad, gevonden op de functie die hij aanroept.
+function _wtBtn(tabId, handler) {
+    return _wtVis(`#${tabId} button[onclick*="${handler}"]`);
+}
+
+function _wtCard(id) {
+    const el = document.getElementById(id);
+    return el ? (el.closest('.kpi-card') || el.parentElement || el) : null;
+}
+
+// Vangnet wanneer een stap zijn doel niet vindt: het tabblad toont dan iets
+// anders dan de stap verwacht (geen berekening, geen masterdata in de app).
+// Dan wijst de stap de melding van het tabblad aan, of anders de kop ervan.
+function _wtFallbackTarget(tab) {
+    if (!tab) return null;
+    return _wtAny(`#${tab}-tab [id$="Empty"]`, `#${tab}-tab h3`, `#${tab}-tab`);
+}
+
+function _wtTours() {
+    return {
+        start: {
+            label: 'Start: uploaden en berekenen',
+            tab: null,
+            needsCalc: false,
+            steps: [
+                {
+                    target: '#multiModeBtn',
+                    prepare: () => { if (typeof setUploadPanelCollapsed === 'function') setUploadPanelCollapsed(false); },
+                    title: 'Uploadmodus kiezen',
+                    body: 'Kies Single File voor één volledig werkboek, of Multi-File wanneer BOM, Routing, Stock en Forecast als aparte bestanden komen. In Multi-File herkent de app de bestanden aan hun naam.',
+                    business: 'Hier bepaal je hoe de gegevens binnenkomen. Correcte input voorkomt later discussies over de output.',
+                    actionLabel: 'Kies Multi-File',
+                    action: () => {
+                        if (typeof setUploadPanelCollapsed === 'function') setUploadPanelCollapsed(false);
+                        if (typeof setUploadMode === 'function') setUploadMode('multi');
+                    },
+                },
+                {
+                    target: '#uploadSessionName',
+                    title: 'Naam van de instantie',
+                    body: 'Vul een duidelijke naam in. Heeft de app al iets uit de bestandsnaam gehaald, dan kun je die suggestie gewoon aanpassen.',
+                    business: 'Een goede naam maakt het later makkelijk om maanden en varianten uit elkaar te houden.',
+                },
+                {
+                    target: '#planningMonth',
+                    title: 'Planningsmaand',
+                    body: 'Kies de maand waarin het plan begint. Die maand staat niet in het forecastbestand: wat hier staat, geldt. De controle van de upload toont ze nog eens voordat er iets wordt opgeslagen.',
+                    business: 'Dit is het beslismoment: vanaf hier wordt de horizon opgebouwd.',
+                },
+                {
+                    target: () => document.getElementById('monthsActuals')?.parentElement?.parentElement || document.getElementById('monthsActuals'),
+                    title: 'Actuals en forecast',
+                    body: 'Actuals bepaalt hoeveel maanden historie het plan toont. Forecast bepaalt hoeveel maanden je vooruit plant.',
+                    business: 'Dit is de balans tussen leren uit historie en sturen op toekomstige vraag.',
+                },
+                {
+                    target: _wtVisibleUploadZone,
+                    title: 'Bestanden uploaden',
+                    body: 'Sleep de bestanden hierheen of blader. Bij een maandupload opent daarna de controle: je ziet het forecastblad zoals het in Excel staat, met erover wat het programma leest, en je keurt goed met Akkoord. Tot dan is er niets opgeslagen.',
+                    business: 'Dit is de datapoort: je ziet wat er gelezen wordt voordat het een plan wordt.',
+                },
+                {
+                    target: '#calcBtn',
+                    title: 'Calculate actieve instantie',
+                    body: 'Klik zodra upload en parameters klaar zijn. Daarna vult de app alle tabbladen: Dashboard, Planning, Values Planning, Machines, Capaciteit &amp; FTE, Machine-inzet, Inventory, Botenplanning en MoM.',
+                    business: 'Nu wordt de vraag vertaald naar productie, inkoop, capaciteit, voorraad en financieel effect.',
+                },
+                {
+                    target: '#sessionList',
+                    title: 'Instanties',
+                    body: 'Elke upload is een instantie. Klik een instantie om ze te openen; het potlood hernoemt ze, het kruis verwijdert ze. Ze staan gegroepeerd per planningsmaand en site, met de status Ready of Pending (nog niet doorgerekend).',
+                    business: 'Zo staan maanden en varianten naast elkaar zonder dat cijfers door elkaar lopen.',
+                },
+                {
+                    target: () => _wtAny('#openCheckBtn', '#fileBanner'),
+                    title: 'Actieve instantie en Controle openen',
+                    body: 'De balk toont welke instantie open staat, met het aantal materialen, stuklijstregels en machines. Controle openen toont de controle van de upload opnieuw: wat er gelezen is en welke aanpassingen er zijn gedaan, zoals een andere kopregel, de maand van een kolom, een regel die niet meetelt of een cel die met een reden is overschreven.',
+                    business: 'Het bestand blijft zoals het is; elke afwijking ervan blijft zichtbaar en uitlegbaar.',
+                },
+                {
+                    target: '#horizonBanner',
+                    title: 'Horizon',
+                    body: 'Hier staat van wanneer tot wanneer het plan loopt en hoeveel maanden actuals en forecast erin zitten.',
+                    business: 'Iedereen aan tafel kijkt naar dezelfde periode.',
+                },
+                {
+                    target: '#exportBtn',
+                    title: 'Export en Export DB',
+                    body: 'Export maakt een Excel-werkboek van de actieve instantie. Export DB geeft de planningsregels als één platte tabel, klaar om in een database te laden. Load Excel laadt één volledig werkboek.',
+                    business: 'De cijfers blijven niet in de tool opgesloten: ze gaan mee naar overleg, rapportage en andere systemen.',
+                },
+            ],
         },
-        {
+
+        dashboard: {
+            label: 'Dashboard',
             tab: 'dashboard',
-            target: '#uploadSessionName',
-            title: '1B. Geef de instantie een naam',
-            body: 'Vul een duidelijke naam in. Als de app al iets uit de bestandsnaam heeft gevonden, kan je die suggestie gewoon aanpassen.',
-            business: 'Een goede naam maakt scenariovergelijking later veel makkelijker.',
+            steps: [
+                {
+                    target: () => _wtAny(() => _wtCard('kpi-mat'), '#dashboard-tab'),
+                    title: 'Kerncijfers',
+                    body: 'De tegels vatten de actieve instantie samen: aantal materialen, gemiddelde benutting van de machines, FTE, waarde van de overvoorraad en de totale vraag.',
+                    business: 'Eén blik zegt of het plan binnen de grenzen blijft, voordat je in de details duikt.',
+                },
+                {
+                    target: () => _wtAny('#kpiOverviewTable', '[data-panel-id="panel-kpi-overview"]'),
+                    title: 'General Projected Overview',
+                    body: 'De tabel telt omzet, kosten en resultaat op over de eerste 3, 6, 9 of 12 maanden. Kies de periode met de knoppen in de kop.',
+                    business: 'Dezelfde cijfers, op de termijn waarover je moet beslissen.',
+                },
+                {
+                    target: _wtDashboardFinancialChart,
+                    title: 'Projected Financial Metrics',
+                    body: 'De grafiek toont de financiële kerncijfers per maand. Klik in de legenda bijvoorbeeld op Turnover om die lijn tijdelijk weg te halen en de andere beter te zien.',
+                    business: 'Eerst kijk je waar het plan schuurt: marge, voorraad, capaciteit of rendement. Daarna pas zoek je de oorzaak.',
+                },
+                {
+                    target: () => _wtAny(() => _wtBtn('dashboard-tab', 'openFinancialDeviation'), _wtDashboardFinancialChart),
+                    title: 'Afwijking',
+                    body: 'Afwijking zet elke financiële metric naast de baseline: de schone berekening van deze instantie, vóór je bewerkingen. Je ziet het getal, het verschil per maand en in totaal; klik een metric voor de onderliggende regels.',
+                    business: 'Zo staat in euro wat een wijziging in het plan oplevert of kost.',
+                },
+                {
+                    target: () => _wtAny(_wtDashboardExportButton, _wtDashboardFinancialChart),
+                    title: 'Exporteren, vergroten en analyseren',
+                    body: 'PNG bewaart een grafiek als afbeelding. Vergroot opent ze groot; bij de meeste grafieken staat daar de knop Analyse: kies een reeks en je ziet de producten erachter. Die toon je in de planningstabel, bewaar je als materiaalgroep of exporteer je naar Excel.',
+                    business: 'Van een opvallende balk naar de producten die hem veroorzaken, en vandaar naar een dia of een overleg.',
+                },
+                {
+                    target: () => _wtAny('#invQualityChart', '#overstocksChart'),
+                    title: 'Inventory Quality en Top 10 Overstocks',
+                    body: 'Inventory Quality verdeelt de voorraad per maand over Understock, Safety, Strategic, Normal en Overstock. Ernaast staan de tien materialen met de meeste overvoorraad, in euro.',
+                    business: 'Hier zie je waar kapitaal vastzit en waar een tekort dreigt.',
+                },
+                {
+                    target: () => _wtAny('#roceComponentsChart', '#roceChart'),
+                    title: 'ROCE en kasstroom',
+                    body: 'ROCE Components &amp; Operational Cashflow toont de bouwstenen van het rendement en de operationele kasstroom. De grafiek ernaast zet de ROCE per maand tegen het gemiddelde en het doel van 15 %.',
+                    business: 'Groeit het plan ook in rendement, of koop je groei met kapitaal?',
+                },
+                {
+                    target: () => _wtAny('#utilChart', '#fteChart'),
+                    title: 'Benutting en FTE',
+                    body: 'Utilization by Machine toont de benutting per machine over de eerste zes periodes; FTE Requirements by Group de mensen die het plan vraagt, per groep.',
+                    business: 'De operationele kant van hetzelfde plan: kan de fabriek het dragen, en met hoeveel mensen?',
+                },
+                {
+                    target: () => _wtAny('#demandTrendChart', '#invTargetChart'),
+                    title: 'Vraag en voorraad in de tijd',
+                    body: 'Total Demand Trend toont de totale vraag per maand. Inventory vs Target Stock zet de voorraad tegen de doelvoorraad.',
+                    business: 'Loopt de voorraad mee met de vraag, of bouwt ze op?',
+                },
+                {
+                    target: '#invHeatmapWrap',
+                    title: 'Inventory Quality Heatmap',
+                    body: 'Per materiaal en per maand de overheersende voorraadcategorie, in kleur.',
+                    business: 'Patronen vallen op: een materiaal dat maanden achter elkaar te hoog of te laag staat.',
+                },
+                {
+                    target: () => _wtAny('#dashboard-panels .db-drag-handle', '#dashboard-panels'),
+                    title: 'Panelen verplaatsen',
+                    body: 'Elk paneel heeft een greep in de kop. Sleep een paneel naar een andere plek om het dashboard in je eigen volgorde te zetten.',
+                    business: 'Wat voor jouw overleg het belangrijkst is, staat bovenaan.',
+                },
+            ],
         },
-        {
-            tab: 'dashboard',
-            target: '#planningMonth',
-            title: '1C. Planning maand',
-            body: 'Kies de planning maand waarop deze SOP-cycle gebaseerd is.',
-            business: 'Dit is het beslismoment: vanaf hier wordt de horizon opgebouwd.',
-        },
-        {
-            tab: 'dashboard',
-            target: () => document.getElementById('monthsActuals')?.parentElement?.parentElement || document.getElementById('monthsActuals'),
-            title: '1D. Actuals en forecast',
-            body: 'Actuals bepaalt hoeveel historie je gebruikt. Forecast bepaalt hoeveel maanden vooruit je plant.',
-            business: 'Dit is de balans tussen leren uit historie en vooruit sturen op toekomstige vraag.',
-        },
-        {
-            tab: 'dashboard',
-            target: _wtVisibleUploadZone,
-            title: '1E. Upload',
-            body: 'Drop of browse de bestanden. Bij Multi-File koppelt de app de bestanden aan de juiste inputvelden via keywords, maar controleer de herkenning altijd kort.',
-            business: 'Dit is de datapoort: goede herkenning betekent minder handwerk en minder kans op mix-ups.',
-        },
-        {
-            tab: 'dashboard',
-            target: '#calcBtn',
-            title: '1F. Calculate actieve instantie',
-            body: 'Klik Calculate actieve instantie zodra upload en parameters klaar zijn. Daarna vult de app Dashboard, Planning, Values Planning, Capacity, Inventory en MoM.',
-            business: 'Nu wordt demand vertaald naar supply, capaciteit, voorraad en financieel effect.',
-        },
-        {
-            tab: 'dashboard',
-            target: _wtDashboardFinancialChart,
-            title: 'Dashboard: Turnover aan/uit',
-            body: 'Gebruik het dashboard als cockpit. Klik in de legenda bijvoorbeeld op Turnover om die lijn tijdelijk weg te halen en patronen in de andere metrics beter te zien.',
-            business: 'Eerst kijk je waar het plan schuurt: marge, voorraad, capaciteit of rendement. Daarna pas duik je in de oorzaak.',
-        },
-        {
-            tab: 'dashboard',
-            target: _wtDashboardExportButton,
-            title: 'Grafieken exporteren',
-            body: 'Elke belangrijke grafiek heeft Export as PNG. Handig om snel een slide, mail of overlegnotitie te maken zonder screenshots te knippen.',
-            business: 'Dit maakt de output presentabel: van analyse naar besluitvorming zonder handwerk.',
-        },
-        {
+
+        planning: {
+            label: 'Planning',
             tab: 'planning',
-            target: _wtPlanningEditButton,
-            title: 'Bewerken aanzetten',
-            body: 'Klik op Bewerken om invoercellen aan te passen. Berekende regels blijven beschermd.',
-            business: 'Aannames mogen wijzigen; formules en afgeleide regels blijven consistent.',
+            steps: [
+                {
+                    target: _wtFirstPlanNameCell,
+                    title: 'De planningstabel',
+                    body: 'Elke rij is een materiaal met een lijntype: van de vraag (01 Demand forecast, 03 Total demand) over voorraad, doelvoorraad, productie en inkoop tot capaciteit en FTE. De kolommen zijn de maanden van de horizon.',
+                    business: 'Dit is de rekenkern: wat je op de andere tabbladen ziet, komt hieruit.',
+                },
+                {
+                    target: () => _wtAny('#ltFilterBtn', '#matSearch'),
+                    title: 'Filteren en zoeken',
+                    body: 'Kies de lijntypes die je wilt zien of zoek op nummer of naam. De pijl terug herstelt het vorige filter. Groepeer materiaal houdt de regels van één materiaal bij elkaar. Klik een kolomkop om te sorteren.',
+                    business: 'Zo ga je van de volledige tabel naar precies de regels van je vraag.',
+                },
+                {
+                    target: () => _wtAny('#matGroupSelect', '#matGroupMenuBtn', '#activeGroupBanner', '#ltFilterBtn'),
+                    title: 'Materiaalgroepen',
+                    body: 'Een materiaalgroep is een eigen selectie van materialen. Je maakt ze op het Dashboard: vergroot een grafiek, open Analyse en kies Bewaar als groep. Bestaat er een groep, dan staat hier een keuzelijst om erop te filteren en een tandwiel om groepen te beheren. Een actieve groep beperkt alle cijfers tot haar bijdrage; de balk bovenaan meldt dat en zet de groep weer uit.',
+                    business: 'Eén productlijn of klant bekijken zonder de rest uit het oog te verliezen.',
+                },
+                {
+                    target: _wtPlanningEditButton,
+                    title: 'Bewerken aanzetten',
+                    body: 'Klik op Bewerken om invoercellen aan te passen. Berekende regels blijven beschermd.',
+                    business: 'Aannames mogen wijzigen; formules en afgeleide regels blijven consistent.',
+                },
+                {
+                    target: _wtFirstTargetStockCell,
+                    title: 'Minimum target stock wijzigen',
+                    body: 'Klik een bewerkbare cel, bijvoorbeeld bij 05 Minimum target stock. Typ een waarde en druk Enter. Alles wat ervan afhangt, rekent meteen mee.',
+                    business: 'Je verandert hier een aanname in het voorraadbeleid en ziet direct wat ze doet.',
+                    actionLabel: 'Voorbeeldproduct zoeken',
+                    action: _wtSetSearchToTargetStockExample,
+                    missing: 'Run eerst een calculate, dan kan ik een Minimum target stock-cel laten schijnen.',
+                },
+                {
+                    target: () => _wtAny('#bulkEditBar', '#planTableScroll'),
+                    title: 'Meerdere cellen tegelijk',
+                    body: 'Sleep in bewerkmodus over meerdere cellen. Er verschijnt een balk waarmee je de selectie in één keer optelt, op een waarde instelt of met een percentage wijzigt.',
+                    business: 'Een kwartaal of een hele familie aanpassen is één handeling, en één stap om terug te draaien.',
+                },
+                {
+                    target: () => _wtAny('#editSummaryCount', '#undoBtn', '#editBadge', _wtPlanningEditButton),
+                    title: 'Bewerkingen volgen en terugdraaien',
+                    body: 'Na je eerste bewerking verschijnt hier een teller. Hij toont het aantal bewerkingen en filtert op de geraakte rijen. Undo en Redo gaan stap voor stap; Reset All zet de instantie terug naar de berekening zonder bewerkingen.',
+                    business: 'Je ziet altijd wat er van het oorspronkelijke plan afwijkt, en je kunt altijd terug.',
+                    actionLabel: 'Filter gewijzigde rijen',
+                    action: _wtSetPlanEditedFilter,
+                },
+                {
+                    target: '#commentModeBtn',
+                    title: 'Opmerkingen',
+                    body: 'Zet Opmerkingen aan en klik een cel om er een notitie bij te zetten. Een cel met een opmerking kleurt geel.',
+                    business: 'De reden van een afwijking staat bij het getal, niet in een losse mail.',
+                },
+                {
+                    target: () => _wtAny('#planBody td.cell-boat', '#planBody td.has-comment', _wtFirstPlanVolumeCell),
+                    title: 'Kleuren in de tabel',
+                    body: 'Een bewerkte cel toont haar oude waarde erbij; een cel die door een bewerking is meeveranderd, is gemarkeerd. Oranje is een inkoopontvangst uit de Botenplanning, geel een cel met een opmerking.',
+                    business: 'Zonder te zoeken zie je wat is ingevoerd, wat is afgeleid en wat vastligt.',
+                },
+                {
+                    target: () => _wtAny('#planning-tab .dep-highlight-btn', '#tooltipsBtn', '#matSearch'),
+                    title: 'Tooltips, Markering en kopiëren',
+                    body: 'Tooltips legt bij elke cel uit hoe ze berekend is. Markering zet de relaties van een cel visueel vast. Houd een productnaam of cel ingedrukt om te kopiëren en houd daarna de zoekbalk ingedrukt om te plakken.',
+                    business: 'Geen black box: van een opvallend getal naar de regels erachter.',
+                    actionLabel: 'Tooltips aan',
+                    action: _wtEnsureTooltipsMode,
+                },
+                {
+                    target: () => _wtAny('#scenarioSaveBtn', '#scenarioDrop'),
+                    title: 'Scenario opslaan en laden',
+                    body: 'Scenario opslaan bewaart de huidige stand onder een naam. Scenario laden zet een bewaard scenario terug; na bevestiging vervangt het de huidige stand.',
+                    business: 'Een variant vastleggen zonder de instantie te kopiëren.',
+                },
+                {
+                    target: () => _wtAny('#scenarioBuildBtn', '#scenarioSaveBtn'),
+                    title: 'Wat-als',
+                    body: 'Wat-als past in één keer de vraag aan voor een productfamilie, één materiaal of alles, over een periode en met een percentage, of zet de beschikbaarheid van een machine. Het voorbeeld toont vooraf hoeveel cellen veranderen; het resultaat is één undo-stap.',
+                    business: 'Een klantvraag of een stilstand doorrekenen in één handeling.',
+                },
+                {
+                    target: () => _wtAny('#scenarioCompareBtn', '#scenarioSaveBtn'),
+                    title: 'Vergelijk',
+                    body: 'Vergelijk zet tot vier kolommen naast elkaar: opgeslagen scenario’s en de huidige stand. De eerste kolom is de basis; de andere tonen het verschil in resultaat, kasstroom, voorraad, capaciteit en FTE. De knop verschijnt zodra er één scenario is opgeslagen.',
+                    business: 'Twee plannen voor dezelfde vraag, met de gevolgen naast elkaar.',
+                },
+                {
+                    target: () => _wtBtn('planning-tab', 'openSaveInstanceModal'),
+                    title: 'Opslaan als instantie',
+                    body: 'Maakt van de huidige stand, met alle bewerkingen, een nieuwe instantie in de zijbalk.',
+                    business: 'Een uitgewerkte variant wordt een eigen plan waar je los op verder werkt.',
+                },
+                {
+                    target: () => _wtBtn('planning-tab', 'openPapModal'),
+                    title: 'Verdeling productie en inkoop',
+                    body: 'Prod/Purch Split bepaalt per materiaal welk deel geproduceerd en welk deel ingekocht wordt, als fractie: 0,6 betekent 60 % productie. De verdeling geldt voor de hele horizon.',
+                    business: 'Maken of kopen: dezelfde vraag, een andere belasting van machines en inkoop.',
+                },
+                {
+                    target: () => _wtBtn('planning-tab', 'openUomGuardModalFromServer'),
+                    title: 'UoM-check',
+                    body: 'De UoM-check zoekt componenten die waarschijnlijk in kilogram staan terwijl de planning in ton rekent. Je bevestigt of verwerpt elke omrekening; wat je bevestigt, blijft bewaard.',
+                    business: 'Een factor duizend in een recept vertekent inkoop en kosten.',
+                },
+                {
+                    target: () => _wtAny('#loadWarningsBanner', '#masterConsistencyBanner', '#uomPlanBanner', '#planning-tab h3'),
+                    title: 'Meldingen boven de tabel',
+                    body: 'Boven de tabel staan meldingen over het inlezen, de masterdata, een verouderde berekening en verdachte eenheden. Lees ze en klik ze weg; een melding komt terug zodra haar inhoud verandert.',
+                    business: 'Het plan zegt zelf waar de invoer aandacht vraagt.',
+                },
+            ],
         },
-        {
-            tab: 'planning',
-            target: _wtFirstTargetStockCell,
-            title: 'Minimum target stock wijzigen',
-            body: 'Klik een editbare cel, bijvoorbeeld bij 05 Minimum target stock. Zet de waarde op 1500 en druk Enter.',
-            business: 'Je verandert hier een voorraadbeleid-aanname. We gaan zo kijken wat dit financieel betekent.',
-            actionLabel: 'Voorbeeldproduct zoeken',
-            action: _wtSetSearchToTargetStockExample,
-            missing: 'Run eerst een calculate, dan kan ik een Minimum target stock-cel laten schijnen.',
-        },
-        {
-            tab: 'dashboard',
-            target: '#valuesTabBtn',
-            title: 'Naar Values Planning',
-            body: 'Ga naar Values Planning om de financiele impact van je wijziging te volgen. De badge helpt geraakte producten terug te vinden.',
-            business: 'Zo maak je de brug van operatie naar P&L.',
-        },
-        {
+
+        values: {
+            label: 'Values Planning',
             tab: 'values',
-            target: () => document.getElementById('vpEditSummaryCount') || document.getElementById('vpTableScroll'),
-            title: 'VP filter op geraakt product',
-            body: 'Ga naar Values Planning en klik de gele badge. Die filtert nu op de aangepaste producten/materialen, zodat je ziet waar de volume-edit financieel landt.',
-            business: 'Een planningwijziging is pas relevant als je ziet welke omzet, kosten of voorraadwaarde meebeweegt.',
-            actionLabel: 'Filter toepassen',
-            action: () => _wtSetVpEditedFilter('plan'),
+            steps: [
+                {
+                    target: () => _wtAny(() => _wtCard('vp-turnover'), '#values-tab'),
+                    title: 'Financiële kerncijfers',
+                    body: 'Gemiddelde maandomzet, EBITDA, EBIT en ROCE van de actieve instantie.',
+                    business: 'De brug van operatie naar resultaat begint hier.',
+                },
+                {
+                    target: '#consolDiv',
+                    title: 'Financial Consolidation',
+                    body: 'De consolidatie toont wat het plan doet met Turnover, COGS, EBITDA, EBIT, Working Capital, Capital Investment en ROCE. Klik een metric om de termen van die berekening in de tabel eronder te tonen.',
+                    business: 'Groeit het plan ook in rendement, of koop je groei met marge- of kapitaalverlies?',
+                },
+                {
+                    target: () => _wtAny('#values-tab .tooltips-btn', '#consolDiv [data-fin-tt]', '#consolDiv'),
+                    title: 'Meer info met Tooltips',
+                    body: 'Zet Tooltips aan en beweeg over een cel om te zien hoe ze berekend is.',
+                    business: 'De berekening is uitlegbaar, van kerncijfer tot onderliggende driver.',
+                    actionLabel: 'Tooltips aan',
+                    action: _wtEnsureTooltipsMode,
+                },
+                {
+                    target: () => _wtAny('#finChart', () => _wtBtn('values-tab', 'openDeltaSummaryModal')),
+                    title: 'Verloop en Samenvatting deltas',
+                    body: 'Financial Performance Over Time toont de kerncijfers per maand. Samenvatting deltas somt op welke bewerkingen je deed en wat ze financieel veranderen.',
+                    business: 'Elke euro verschil is terug te leiden tot een bewerking.',
+                },
+                {
+                    target: () => _wtAny('#vpEditSummaryCount', '#vpTableScroll'),
+                    title: 'VP filter op geraakt product',
+                    body: 'De gele badge filtert op de materialen die je in Planning hebt aangepast, zodat je ziet waar een volumewijziging financieel landt.',
+                    business: 'Een planningswijziging telt pas als je ziet welke omzet, kosten of voorraadwaarde meebeweegt.',
+                    actionLabel: 'Filter toepassen',
+                    action: () => _wtSetVpEditedFilter('plan'),
+                },
+                {
+                    target: _wtFirstVpPriceCell,
+                    title: 'Prijs aanpassen',
+                    body: 'De gemarkeerde Aux 1-waarde is een invoercel. Pas deze waarde aan en druk Enter.',
+                    business: 'Dit is margegevoeligheid: kleine prijs- of kostdrivers kunnen grote effecten op het resultaat geven.',
+                    missing: 'Run eerst een calculate, dan kan ik de eerste Value Planning driver laten schijnen.',
+                },
+                {
+                    target: () => _wtAny(() => _wtBtn('values-tab', 'resetValuePlanningEdits'), '#vpTableScroll'),
+                    title: 'Terugzetten',
+                    body: 'Reset Value Planning zet alleen de prijs- en kostdrivers terug. Reset All zet ook de volumebewerkingen uit Planning terug.',
+                    business: 'Je kiest zelf hoe ver je terug wilt.',
+                },
+                {
+                    target: () => _wtAny('#vpLtFilterBtn', '#vpMatSearch'),
+                    title: 'Filteren en zoeken',
+                    body: 'Kies de lijntypes die je wilt zien en zoek op nummer of naam, net als in Planning. Markering zet de relaties van een cel vast.',
+                    business: 'Van een kerncijfer naar het materiaal dat het veroorzaakt.',
+                },
+            ],
         },
-        {
-            tab: 'values',
-            target: _wtFirstVpPriceCell,
-            title: 'Prijs aanpassen',
-            body: 'De gemarkeerde Aux 1-waarde is een invoercel. Pas deze waarde aan en druk Enter.',
-            business: 'Dit is margegevoeligheid: kleine prijs- of kostdrivers kunnen grote P&L-effecten geven.',
-            missing: 'Run eerst een calculate, dan kan ik de eerste Value Planning driver laten schijnen.',
-        },
-        {
-            tab: 'planning',
-            target: () => document.getElementById('editSummaryCount') || document.getElementById('editBadge') || document.getElementById('planTableScroll'),
-            title: 'Terug naar Planning',
-            body: 'Terug in Planning kan je de filter gebruiken om de geraakte producten terug te vinden. Zo zie je volume-edit en value-driver niet als losse acties maar als een scenario.',
-            business: 'Dit is scenario-denken: volume en waarde horen samen, niet in aparte spreadsheets.',
-            actionLabel: 'Filter gewijzigde rijen',
-            action: _wtSetPlanEditedFilter,
-        },
-        {
+
+        capacity: {
+            label: 'Machines',
             tab: 'capacity',
-            target: _wtMachineEditButton,
-            title: 'Machines bewerken',
-            body: 'Klik Bewerken om OEE, availability en shift-uren per machine of groep aan te passen.',
-            business: 'Hier vertaal je planningdruk naar echte capaciteit: welke lijn, machine of shift wordt de bottleneck?',
+            steps: [
+                {
+                    target: '#machinesKpis',
+                    title: 'Kerncijfers machines',
+                    body: 'Het aantal machines, de gemiddelde OEE, de gemiddelde benutting en de FTE per maand.',
+                    business: 'De fabriek in vier getallen.',
+                },
+                {
+                    target: '#machineDeltaSummary',
+                    title: 'Samenvatting deltas',
+                    body: 'Na een machinewijziging staat hier wat ze doet met capaciteit, FTE en financieel resultaat. Details opent de volledige lijst.',
+                    business: 'Een wijziging op de vloer vertaald naar het plan en naar euro.',
+                },
+                {
+                    target: _wtMachineEditButton,
+                    title: 'Machines bewerken',
+                    body: 'Klik Bewerken om OEE, availability en shift-uren per machine of groep aan te passen. Undo, Redo en Reset staan ernaast.',
+                    business: 'Hier vertaal je planningsdruk naar echte capaciteit: welke lijn, machine of shift wordt de bottleneck?',
+                },
+                {
+                    target: () => _wtAny('#oeeTableBody tr', '#oeeTableBody'),
+                    title: 'Groepen en machines',
+                    body: 'Klik een groep om haar machines te tonen. De knop bij een machine opent haar detail: OEE, shift-uren, gemiddelde bezetting en doorzet, met een veld om de effectieve doorzet op een doel te zetten.',
+                    business: 'Van de groep naar de machine die het verschil maakt.',
+                },
+                {
+                    target: () => _wtAny('#fteTableHead', '#fteTableBody'),
+                    title: 'FTE Requirements',
+                    body: 'De FTE-behoefte per groep en per maand, zoals lijn 12 van de planning ze rekent.',
+                    business: 'Hoeveel mensen het plan vraagt, per groep.',
+                },
+                {
+                    target: _wtMachineChartSlot,
+                    title: 'Grafieken',
+                    body: 'Kies per grafiek wat je wilt zien: benutting of FTE, per groep of per machine. De hint onder de grafiek zegt wat je er rechtstreeks in kunt verslepen.',
+                    business: 'Machines maken het scenario operationeel: niet alleen wat plannen we, maar kan de fabriek het dragen?',
+                },
+                {
+                    target: () => _wtAny('#heatGY', '#capBody'),
+                    title: 'Heatmap en drempels',
+                    body: 'De heatmap toont de benutting per machine per maand. Met de twee drempels bepaal je onder welk percentage een cel groen is en boven welk percentage rood.',
+                    business: 'Groen, geel en rood tonen waar ruimte is en waar druk ontstaat.',
+                },
+            ],
         },
-        {
-            tab: 'capacity',
-            target: _wtMachineChartSlot,
-            title: 'Capaciteit lezen',
-            body: 'Gebruik de grafieken en heatmap om utilization en FTE per periode te volgen. Groen, geel en rood tonen waar ruimte of druk ontstaat.',
-            business: 'Machines maken het scenario operationeel: niet alleen wat plannen we, maar kan de fabriek het dragen?',
+
+        fte: {
+            label: 'Capaciteit &amp; FTE',
+            tab: 'fte',
+            steps: [
+                {
+                    target: () => _wtAny(() => _wtCard('fteKpiTotal'), '#fteBody'),
+                    title: 'Kerncijfers van de werkbank',
+                    body: 'FTE benodigd, waarvan indirect, FTE bij het bezettingsdoel, benutting, loonkosten en ton per FTE, telkens over het gekozen bereik. Klik het doel (bijvoorbeeld 85 %) om het aan te passen.',
+                    business: 'Hoeveel mensen vraagt het plan, en wat kost dat?',
+                },
+                {
+                    target: () => _wtAny('#fteWarnings', '#fteBody button[onclick*="_fteOpenDataset"]', '#fteKpiCostSub', '#fteKpiTotalSub'),
+                    title: 'Aannames en ontbrekende waarden',
+                    body: 'Waar een bemensingsnorm of loontarief ontbreekt, rekent de werkbank met een terugvalwaarde en zegt ze dat, bijvoorbeeld “1 regel op aanname 1,0” of “regels zonder tarief”. Klik de melding om de waarde in te vullen.',
+                    business: 'Je weet altijd welk getal van de klant komt en welk een aanname is.',
+                },
+                {
+                    target: '#fteHeatmap',
+                    title: 'Knelpunten',
+                    body: 'De benutting per groep per maand. Klik een cel om die groep en die maand in de werkbank te openen.',
+                    business: 'Waar en wanneer komen mensen of uren tekort?',
+                },
+                {
+                    target: '#fteWbChart',
+                    title: 'FTE-opbouw per maand',
+                    body: 'De grafiek stapelt per maand de FTE per onderdeel.',
+                    business: 'Pieken en dalen in de bezetting, maanden vooruit.',
+                },
+                {
+                    target: () => _wtAny('#fteRange', '#fteWbHead'),
+                    title: 'De werkbank',
+                    body: 'Per groep, combinatie en indirecte activiteit: operators per uur, de bron van dat getal, uren, beschikbare uren, benutting, FTE en kosten. Kies het bereik: hele horizon, komende 3 of 6 maanden, of één periode. Toon machines klapt de groepen open.',
+                    business: 'Capaciteit, bemensing en kosten in één tabel.',
+                },
+                {
+                    target: () => _wtAny('#fteWbBody input[data-fte-key]', '#fteWbBody'),
+                    title: 'Een norm proberen',
+                    body: 'Typ een ander aantal operators per uur en druk Enter. De wijziging is een wat-als: ze rekent meteen mee en raakt de masterdata niet. In de lade die verschijnt kies je daarna Opslaan in masterdata of Terugzetten.',
+                    business: 'Eerst spelen, dan pas vastleggen.',
+                },
+                {
+                    target: () => _wtAny('#fteWbBody tr[data-fte-row]', '#fteWbBody'),
+                    title: 'Het paneel van een regel',
+                    body: 'Klik een regel: rechts opent een paneel met alles van die regel, zoals de bemensingsnorm, het loontarief van de functiegroep en de effectieve doorzet van de machine. Esc sluit het.',
+                    business: 'Elk getal is in te vullen waar je het ziet.',
+                },
+                {
+                    target: '#fteCombineBtn',
+                    title: 'Combineren',
+                    body: 'Met Combineren kies je in de tabel de machines die één operatorpool delen en leg je de combinatie vast. Aan- en uitzetten doe je op Machine-inzet.',
+                    business: 'Eén operator op twee machines: wat levert dat op?',
+                },
+                {
+                    target: () => _wtAny('#fteValuePanel h3', '#fteValuePanel'),
+                    title: 'Doorwerking in de waardeketen',
+                    body: 'Wat de werkbank betekent voor loonkosten en marge, naast de cijfers van de consolidatie. De consolidatie zelf verandert niet. Tarra zet het nulpunt op de huidige stand, zodat je daarna alleen het effect van je volgende wijziging ziet.',
+                    business: 'De bemensing in euro, zonder de officiële cijfers te raken.',
+                },
+            ],
         },
-        {
-            tab: 'values',
-            target: '#consolDiv',
-            title: 'Eindig op P&L / ROCE',
-            body: 'Financial Consolidation laat zien wat het scenario doet met Turnover, COGS, EBITDA, EBIT, Working Capital, Capital Investment en ROCE.',
-            business: 'De vraag is hier: groeit het plan ook in rendement, of koop je groei met marge- of kapitaalverlies?',
+
+        inzet: {
+            label: 'Machine-inzet',
+            tab: 'inzet',
+            steps: [
+                {
+                    target: '#inzetKpis',
+                    title: 'Omstellingen in cijfers',
+                    body: 'Omstellingen, omsteluren en omstelkosten over de horizon, en hoeveel machines nog geen omsteltijd hebben. Het zijn kosten naast de planning: omsteluren verlagen de beschikbare capaciteit van het plan niet.',
+                    business: 'Wat kost het wisselen tussen producten?',
+                },
+                {
+                    target: () => _wtAny('#inzetPlaceholders', '#inzetKpis'),
+                    title: 'Aannames voor ontbrekende omsteltijden',
+                    body: 'Ontbreken er omsteltijden, dan vult deze balk ze op verzoek in met een aanname per machinesoort. Een aanname blijft als aanname herkenbaar tot iemand ze aanpast of bevestigt; ongewijzigde aannames kun je weer verwijderen.',
+                    business: 'Rekenen kan al, zonder te verbergen wat nog geen klantwaarde is.',
+                },
+                {
+                    target: () => _wtAny('#inzetRailTools', '#inzetRailList'),
+                    title: 'De machinelijst',
+                    body: 'Zoek op machine of product en sorteer op kosten, aantal omstellingen of “zonder tijd eerst”. Onderaan staan de machines zonder draaiuren, zodat ook hun omsteltijd in te vullen is.',
+                    business: 'De duurste wissels staan bovenaan.',
+                },
+                {
+                    target: () => _wtAny('#inzetBoard .inzet-block', '#inzetBoard'),
+                    title: 'Het bord',
+                    body: 'Per maand staan de producten als blokken: de breedte is de draaitijd, eronder de geplande tonnen. De gestreepte stukjes zijn omstellingen. Sleep een blok om de volgorde te wijzigen; de volgorde geldt voor de hele horizon en is een wat-als van deze sessie.',
+                    business: 'De volgorde bepaalt hoeveel tijd er aan wisselen opgaat.',
+                },
+                {
+                    target: () => _wtAny('#inzetBoard input[data-inzet-machine]', '#inzetBoard'),
+                    title: 'Omsteltijd en tarief',
+                    body: 'De omsteltijd per omstelling en het tarief per omsteluur van deze machine. Het zijn masterdata: een wijziging geldt voor alle instanties. Zonder eigen tarief rekent het bord met het machinetarief.',
+                    business: 'Eén getal per machine is genoeg om te beginnen.',
+                },
+                {
+                    target: () => _wtAny('#inzetBoard button[data-inzet-matrix]', '#inzetBoard'),
+                    title: 'Per overgang',
+                    body: 'Hier leg je een eigen omsteltijd vast van het ene product naar het andere. Een leeg vak rekent met de omsteltijd van de machine; 0 betekent dat de wissel geen tijd kost. Bovenaan het venster kies je een andere machine.',
+                    business: 'Van wit naar zwart wisselen is niet hetzelfde als andersom.',
+                },
+                {
+                    target: () => _wtAny('#inzetBoard button[data-inzet-apply-ideal]', '#inzetBoard button[data-inzet-matrix]', '#inzetBoard'),
+                    title: 'Ideale volgorde',
+                    body: 'Heeft een machine eigen tijden per overgang, dan toont het bord hoeveel omsteltijd de huidige volgorde meer kost dan de ideale, in totaal en per maand. Ideale volgorde toepassen zet de blokken in die volgorde.',
+                    business: 'Dezelfde productie, minder uren aan wisselen.',
+                },
+                {
+                    target: () => _wtAny('#inzetBoard button[data-inzet-cell]', '#inzetBoard'),
+                    title: 'Aantal omstellingen',
+                    body: 'Het aantal omstellingen per maand is een schatting: het aantal producten min één. Klik het getal om het te overschrijven; typ de schatting om ernaar terug te keren.',
+                    business: 'Weet je dat een product twee keer per maand draait, dan zeg je dat hier.',
+                },
+                {
+                    target: () => _wtAny('#fteCombinations', () => _wtBtn('inzet-tab', 'compareFteCombinations')),
+                    title: 'Machinecombinaties',
+                    body: 'Een combinatie deelt één operatorpool over meerdere machines. Vink aan welke combinaties gelden: dat is een wat-als van deze instantie en gaat mee in het scenario. Vergelijk varianten zet FTE en loonkosten met en zonder naast elkaar.',
+                    business: 'Slimmer bemensen zonder het volume te veranderen.',
+                },
+            ],
         },
-        {
-            tab: 'values',
-            target: () => document.querySelector('#values-tab .tooltips-btn') || document.querySelector('#consolDiv [data-fin-tt]') || document.getElementById('consolDiv'),
-            title: 'Meer info met Tooltips',
-            body: 'Klik Tooltips aan en hover op Planning of Values Planning cellen. In Financial Consolidation kan je op een metric klikken om de termen van die berekening in de VP-tabel eronder te tonen.',
-            business: 'Dit maakt de berekening uitlegbaar: geen black box, maar traceerbaar van KPI naar onderliggende drivers.',
-            actionLabel: 'Tooltips aan',
-            action: _wtEnsureTooltipsMode,
+
+        inventory: {
+            label: 'Inventory',
+            tab: 'inventory',
+            steps: [
+                {
+                    target: () => _wtAny(() => _wtCard('inv-ok'), '#inventory-tab'),
+                    title: 'Voorraadstatus in drie getallen',
+                    body: 'Het aantal materialen met een gezonde voorraad (Healthy), met te weinig (Low Stock) en met te veel (Overstock).',
+                    business: 'Hoeveel materialen vragen aandacht?',
+                },
+                {
+                    target: () => _wtAny('#invHead', '#invBody'),
+                    title: 'Inventory Status',
+                    body: 'Per materiaal de status en de voorraad per maand van de horizon.',
+                    business: 'Welk materiaal loopt wanneer leeg of vol?',
+                },
+            ],
         },
-        {
-            tab: 'planning',
-            target: () => document.querySelector('#planning-tab .dep-highlight-btn') || document.getElementById('matSearch'),
-            title: 'Markering, kopieren en zoeken',
-            body: 'Gebruik Markering om relaties visueel vast te zetten. Houd een productnaam of cel ingedrukt om te kopieren, houd daarna de zoekbalk ingedrukt om te plakken en filter gericht op dat product.',
-            business: 'Zo ga je van een opvallende cel naar het juiste productspoor zonder te verdwalen in de volledige tabel.',
+
+        boats: {
+            label: 'Botenplanning',
+            tab: 'boats',
+            steps: [
+                {
+                    target: () => _wtAny('#boatsBody h3', '#boatsTable thead', '#boatsBody'),
+                    title: 'Boten per grondstof',
+                    body: 'Een grondstof die per schip komt, is maanden vooruit afgesproken. Hier leg je per grondstof en per maand vast hoeveel er met de boot binnenkomt. De boten zijn masterdata: ze gelden voor elke instantie en blijven staan bij een nieuwe maandupload.',
+                    business: 'Wat vastligt, hoort het plan niet opnieuw te bestellen.',
+                },
+                {
+                    target: '#boatsSearch',
+                    title: 'Zoeken en filteren',
+                    body: 'Zoek op nummer of naam. De vinkjes tonen alleen grondstoffen, of alleen materialen waarvoor al een boot is ingevuld.',
+                    business: 'Snel naar de materialen waar het om gaat.',
+                },
+                {
+                    target: () => _wtAny('#boatsTable input[data-boat-lead]', '#boatsTable'),
+                    title: 'Levertijd en bestelhoeveelheid',
+                    body: 'Links staan de levertijd in maanden, hier aan te passen, en de bestelhoeveelheid (MOQ) ter informatie. De levertijd bepaalt hoeveel maanden eerder de bestelling in het inkoopplan staat.',
+                    business: 'Een boot die in januari aankomt, bestel je in het najaar.',
+                },
+                {
+                    target: () => _wtAny('#boatsTable input[data-boat-material]', '#boatsTable'),
+                    title: 'Een boot invullen',
+                    body: 'Vul per maand de hoeveelheid in. Onder elk veld binnen de horizon staat wat de open instantie nu rekent: de inkoopontvangst (amber: een ontvangst zonder boot) en de eindvoorraad (rood: onder de minimale doelvoorraad of negatief).',
+                    business: 'Je ziet meteen of de afgesproken aanvoer de voorraad dekt.',
+                },
+                {
+                    target: '#boatsSaveBtn',
+                    title: 'Opslaan en herberekenen',
+                    body: 'Opslaan en herberekenen schrijft boten en levertijden weg en rekent de open instantie opnieuw. In een maand met een boot is de inkoopontvangst de boot, zonder afronding op de MOQ; in Planning kleurt die cel oranje. Ongedaan maken verwerpt wat nog niet is opgeslagen.',
+                    business: 'De afspraak met de rederij staat in het plan, zichtbaar voor iedereen.',
+                },
+            ],
         },
-        {
+
+        mom: {
+            label: 'MoM',
+            tab: 'mom',
+            steps: [
+                {
+                    target: () => _wtAny('#momNumMonths', '#momBanner'),
+                    title: 'Wat wordt vergeleken',
+                    body: 'MoM toont per materiaal wat er verandert tussen twee momenten. Kies tot welke maand je vergelijkt en klik Refresh MoM; de balk eronder zegt welke twee momenten naast elkaar staan.',
+                    business: 'Wat is echt veranderd, en hoeveel?',
+                },
+                {
+                    target: '#momKpis',
+                    title: 'Stijgers en dalers',
+                    body: 'Het aantal materialen, hoeveel er in voorraad stijgen en dalen, en de gemiddelde verandering in procent.',
+                    business: 'De richting van de voorraad in één oogopslag.',
+                },
+                {
+                    target: () => _wtAny('#momCharts h3', '#momCharts'),
+                    title: 'Grafiek en Top Movers',
+                    body: 'De puntenwolk zet de voorraad van het begin tegen die van het einde: een punt ver van de diagonaal is een grote verandering. Top Movers somt de grootste verschuivingen op.',
+                    business: 'De discussie gaat over de tien materialen die ertoe doen.',
+                },
+                {
+                    target: () => _wtAny('#momHead', '#momSearch'),
+                    title: 'Detail per materiaal',
+                    body: 'De tabel toont per materiaal van en naar, met het verschil in aantal en in procent. Klik een kolomkop om te sorteren en zoek op materiaal.',
+                    business: 'Elk verschil is tot op het materiaal na te gaan.',
+                },
+            ],
+        },
+
+        log: {
+            label: 'Log',
+            tab: 'log',
+            needsCalc: false,
+            steps: [
+                {
+                    target: '#log',
+                    title: 'Calculation Log',
+                    body: 'Het log houdt met het tijdstip bij wat de app deed: laden, berekenen, exporteren, en wat er misging.',
+                    business: 'Bij een vraag over een cijfer of een fout begint het antwoord hier.',
+                },
+            ],
+        },
+
+        config: {
+            label: 'Config',
             tab: 'config',
-            target: '#config-tab',
-            title: 'MoM en Config',
-            body: 'MoM vergelijkt cycli: wat is echt veranderd sinds vorige maand? Config bevat de spelregels: masterdata, horizon, site, machines en valuation parameters.',
-            business: 'MoM is governance; Config is modeldiscipline. Zo gaan discussies over afwijkingen en aannames, niet over losse cijfers.',
+            needsCalc: false,
+            steps: [
+                {
+                    target: () => _wtAny('#cfgNav', '#config-tab'),
+                    title: 'Indeling van Config',
+                    body: 'Links staat de inhoud, met een zoekveld. Bovenaan de instellingen van de open instantie, daaronder wat voor de hele app geldt.',
+                    business: 'Config bevat de spelregels van het model: discussies gaan over aannames, niet over losse cijfers.',
+                },
+                {
+                    target: '#cfgsec-planning',
+                    title: 'Scenario-instellingen',
+                    body: 'De verdeling productie en inkoop van deze instantie, en standaardvolumes voor de forecast: lege perioden vullen of bij elke periode optellen. Een wijziging vraagt een volledige herberekening; Opslaan en Verwerpen verschijnen onderaan zodra je iets wijzigt.',
+                    business: 'Wat-als-instellingen horen bij de instantie, niet bij de masterdata.',
+                },
+                {
+                    target: '#cfgsec-producten',
+                    title: 'Dynamische producten',
+                    body: 'Voeg een product toe dat nog niet in de bestanden staat, met stuklijst, routing, volume en prijs. Het leeft in deze instantie. Naar de bronbestanden schrijven maakt er een gewoon product van: een nieuwe set van de vier bestanden plus de masterdata, na een voorvertoning en alleen als de planning gelijk blijft. Bronbestanden downloaden geeft de vier bestanden als zip.',
+                    business: 'Een nieuwe kwaliteit doorrekenen vóór ze in SAP bestaat, en ze daarna netjes overdragen.',
+                },
+                {
+                    target: '#cfgsec-masterdata',
+                    title: 'Masterdata in de app',
+                    body: 'De app beheert de masterdata zelf, met een versienummer. Exporteer het masterwerkboek om in Excel te bewerken en importeer het daarna weer: de import toont eerst de verschillen en weigert als iemand anders intussen heeft opgeslagen.',
+                    business: 'Eén bron van waarheid, en elke wijziging is een nieuwe versie.',
+                },
+                {
+                    target: () => _wtAny('#masterDatasetButtons', '#cfgsec-tabellen'),
+                    title: 'Masterdata-tabellen',
+                    body: 'Elke tabel is hier te openen en te bewerken: materialen, machines, veiligheidsvoorraad, inkoop, prijzen en kosten, en de tabellen van de werkbank zoals bemensingsnormen, loonkosten, combinaties en omsteltijden. Wijzigingen gelden bij de volgende berekening. + Product toevoegen zet een nieuw product in de masterdata. Bij Omsteltijden staat Geavanceerd: per overgang.',
+                    business: 'Alles wat het model aanneemt, is in te zien en aan te passen.',
+                },
+                {
+                    target: '#cfgsec-uom',
+                    title: 'Datakwaliteit: UoM-conversies',
+                    body: 'De bevestigde omrekeningen van kilogram naar ton. Beheer conversies opent dezelfde controle als de UoM-check in Planning.',
+                    business: 'Een bevestigde eenheid blijft bevestigd, ook na een nieuwe upload.',
+                },
+                {
+                    target: '#cfgsec-mappen',
+                    title: 'Mappen',
+                    body: 'Waar uploads, exports en sessies worden bewaard. Standaard zet een map terug; Mappen opslaan legt de keuze vast.',
+                    business: 'De gegevens staan waar je organisatie ze wil hebben.',
+                },
+            ],
         },
-    ];
+    };
 }
 
 function _wtClearTarget() {
@@ -3169,18 +3732,13 @@ function _wtClearTarget() {
 }
 
 function _wtClose() {
+    _wtRenderToken += 1;
     _wtClearTarget();
     document.getElementById('walkthroughDim')?.remove();
     document.getElementById('walkthroughPanel')?.remove();
 }
 
-function _wtRender() {
-    const steps = _wtSteps();
-    const step = steps[_walkthrough.index];
-    if (!step) { _wtClose(); return; }
-    _wtClearTarget();
-    if (step.tab) _wtTab(step.tab);
-
+function _wtEnsurePanel() {
     let dim = document.getElementById('walkthroughDim');
     if (!dim) {
         dim = document.createElement('div');
@@ -3193,7 +3751,51 @@ function _wtRender() {
         panel.id = 'walkthroughPanel';
         document.body.appendChild(panel);
     }
+    return panel;
+}
 
+// De keuzelijst: één knop per walkthrough, het tabblad waar je staat gemarkeerd.
+function _wtRenderChooser() {
+    _wtRenderToken += 1;
+    _wtClearTarget();
+    const panel = _wtEnsurePanel();
+    const tours = _wtTours();
+    const hasResults = typeof state !== 'undefined' && !!state.results;
+    const here = !hasResults ? 'start' : (typeof _activeTabName !== 'undefined' ? _activeTabName : null);
+    const items = _WT_ORDER.map(key => {
+        const tour = tours[key];
+        const current = key === here || (tour.tab && tour.tab === here);
+        const hint = !current ? '' : (key === 'start' ? ' &middot; begin hier' : ' &middot; dit tabblad');
+        return `<button data-wt-tour="${key}"${current ? ' class="current"' : ''}>${tour.label}<span>${tour.steps.length} ${tour.steps.length === 1 ? 'stap' : 'stappen'}${hint}</span></button>`;
+    }).join('');
+    panel.innerHTML = `
+        <div class="walkthrough-kicker">Walkthrough</div>
+        <div class="walkthrough-title">Kies een onderdeel</div>
+        <div class="walkthrough-body">Elke walkthrough loopt één tabblad door, stap voor stap. Begin bij Start als er nog geen berekening is; kies daarna het tabblad waar je mee werkt.</div>
+        <div class="walkthrough-tours">${items}</div>
+        <div class="walkthrough-actions">
+            <button data-wt-close="1" class="ghost">Sluiten</button>
+        </div>
+    `;
+    _wtPlacePanel(panel, null);
+    panel.querySelectorAll('[data-wt-tour]').forEach(btn =>
+        btn.addEventListener('click', () => startWalkthrough(btn.dataset.wtTour)));
+    panel.querySelector('[data-wt-close]')?.addEventListener('click', _wtClose);
+}
+
+function _wtRender() {
+    const tours = _wtTours();
+    const tour = _walkthrough.tour ? tours[_walkthrough.tour] : null;
+    if (!tour) { _wtRenderChooser(); return; }
+    const steps = tour.steps;
+    const step = steps[_walkthrough.index];
+    if (!step) { _wtClose(); return; }
+    _wtClearTarget();
+    const tab = step.tab || tour.tab;
+    if (tab && (typeof _activeTabName === 'undefined' || _activeTabName !== tab)) _wtTab(tab);
+    try { step.prepare?.(); } catch (e) { /* een stap mag de walkthrough nooit breken */ }
+
+    const panel = _wtEnsurePanel();
     const activateTarget = (target) => {
         if (_walkthrough.target) _walkthrough.target.classList.remove('walkthrough-target', 'walkthrough-target-pulse');
         _walkthrough.target = target || null;
@@ -3206,14 +3808,32 @@ function _wtRender() {
         }
     };
 
-    setTimeout(() => {
-        activateTarget(_wtSelect(step.target));
-    }, 80);
+    // Een tabblad vult zich na het openen; het doel kan er dus even later pas
+    // staan. Een paar keer kijken, daarna blijft het paneel los staan.
+    const token = ++_wtRenderToken;
+    let tries = 0;
+    const seek = () => {
+        if (token !== _wtRenderToken) return;
+        let target = null;
+        try { target = _wtSelect(step.target); } catch (e) { target = null; }
+        if (target && !_wtIsVisibleTarget(target)) target = null;
+        if (target || tries >= 14) { activateTarget(target || _wtFallbackTarget(tab)); return; }
+        tries += 1;
+        setTimeout(seek, 150);
+    };
+    setTimeout(seek, 80);
 
-    const missing = step.missing && !state.results ? `<div class="walkthrough-business">${step.missing}</div>` : '';
+    const hasResults = typeof state !== 'undefined' && !!state.results;
+    const missingText = hasResults ? ''
+        : (step.missing || (tour.needsCalc === false ? '' : 'Dit tabblad is pas gevuld na een berekening. Zie de walkthrough Start.'));
+    const missing = missingText ? `<div class="walkthrough-business">${missingText}</div>` : '';
     const actionBtn = step.actionLabel ? `<button class="primary" data-wt-action="1">${step.actionLabel}</button>` : '';
+    const last = _walkthrough.index === steps.length - 1;
+    const nextKey = _WT_ORDER[_WT_ORDER.indexOf(_walkthrough.tour) + 1];
+    const nextTour = nextKey ? tours[nextKey] : null;
+    const nextLabel = !last ? 'Volgende' : (nextTour ? `Volgende: ${nextTour.label}` : 'Klaar');
     panel.innerHTML = `
-        <div class="walkthrough-kicker">Walkthrough ${_walkthrough.index + 1} / ${steps.length}</div>
+        <div class="walkthrough-kicker">Walkthrough &middot; ${tour.label} &middot; ${_walkthrough.index + 1} / ${steps.length}</div>
         <div class="walkthrough-title">${step.title}</div>
         <div class="walkthrough-body">${step.body}</div>
         <div class="walkthrough-business">${step.business}</div>
@@ -3221,13 +3841,14 @@ function _wtRender() {
         <div class="walkthrough-actions">
             ${actionBtn}
             <button data-wt-prev="1"${_walkthrough.index === 0 ? ' class="ghost"' : ''}>Vorige</button>
-            <button data-wt-next="1" class="primary">${_walkthrough.index === steps.length - 1 ? 'Klaar' : 'Volgende'}</button>
+            <button data-wt-next="1" class="primary">${nextLabel}</button>
+            <button data-wt-menu="1" class="ghost">Alle walkthroughs</button>
             <button data-wt-close="1" class="ghost">Sluiten</button>
         </div>
     `;
     _wtPlacePanel(panel, null);
     panel.querySelector('[data-wt-action]')?.addEventListener('click', () => {
-        step.action?.();
+        try { step.action?.(); } catch (e) { /* idem */ }
         setTimeout(_wtRender, 120);
     });
     panel.querySelector('[data-wt-prev]')?.addEventListener('click', () => {
@@ -3236,14 +3857,19 @@ function _wtRender() {
         _wtRender();
     });
     panel.querySelector('[data-wt-next]')?.addEventListener('click', () => {
-        if (_walkthrough.index >= steps.length - 1) _wtClose();
-        else { _walkthrough.index += 1; _walkthrough.subIndex = 0; _wtRender(); }
+        if (!last) { _walkthrough.index += 1; _walkthrough.subIndex = 0; _wtRender(); }
+        else if (nextTour) startWalkthrough(nextKey);
+        else _wtClose();
     });
+    panel.querySelector('[data-wt-menu]')?.addEventListener('click', () => startWalkthrough());
     panel.querySelector('[data-wt-close]')?.addEventListener('click', _wtClose);
 }
 
-function startWalkthrough() {
+// Zonder naam: de keuzelijst. Met de naam van een walkthrough (zie _WT_ORDER):
+// die walkthrough vanaf de eerste stap.
+function startWalkthrough(tour) {
     _wtClose();
+    _walkthrough.tour = typeof tour === 'string' && _WT_ORDER.includes(tour) ? tour : null;
     _walkthrough.index = 0;
     _walkthrough.subIndex = 0;
     _wtRender();

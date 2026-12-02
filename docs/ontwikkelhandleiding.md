@@ -256,6 +256,14 @@ Symptoom → onderliggend mechanisme:
   in `planning_engine.py`.
 - **Imports:** `from modules.x import Y`. De `sys.path.insert` in `main.py`
   laat dit werken vanuit de repo-root.
+- **Walkthroughs:** de knop Walkthrough opent een keuzelijst met één
+  walkthrough per tabblad, plus *Start* (uploaden en berekenen). Ze staan in
+  `_wtTours()` in `ui/templates/index.html`; de volgorde in `_WT_ORDER`. Een
+  stap heeft een doel (`target`), wat het doet (`body`) en waarom het telt
+  (`business`). Komt er een tabblad of een onderdeel bij, dan hoort daar een
+  walkthrough of een stap bij; beschrijf alleen wat op het scherm staat.
+  `tests/browser/test_load.py` loopt elke stap af en faalt als een stap
+  niets zichtbaars aanwijst of als een tabblad geen walkthrough heeft.
 
 ---
 
