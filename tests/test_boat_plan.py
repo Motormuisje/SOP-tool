@@ -36,10 +36,17 @@ PERIODS = ['2025-01', '2025-02', '2025-03', '2025-04', '2025-05', '2025-06']
 # De gegevens
 # ---------------------------------------------------------------------------
 
-def test_normalise_keeps_boats_and_drops_empty_months():
+def test_normalise_keeps_boats_and_withdrawn_orders_and_drops_empty_materials():
+    """Een hoeveelheid 0 is een ingetrokken order en blijft staan; alleen een
+    materiaal zonder maanden valt weg."""
     plan = boat_plan.normalise({' M2 ': {'2025-03': 4000, '2025-01': 0, '2025-02': 1500.5},
-                                'M9': {'2025-01': 0}})
-    assert plan == {'M2': {'2025-02': 1500.5, '2025-03': 4000.0}}
+                                'M9': {}, 'M7': {'2025-01': -0.0}})
+    assert plan == {'M2': {'2025-01': 0.0, '2025-02': 1500.5, '2025-03': 4000.0},
+                    'M7': {'2025-01': 0.0}}
+    assert str(plan['M7']['2025-01']) == '0.0'           # geen min nul in de opslag
+    assert boat_plan.is_withdrawn(plan['M2']['2025-01'])
+    assert not boat_plan.is_withdrawn(plan['M2']['2025-02'])
+    assert not boat_plan.is_withdrawn(None)
 
 
 @pytest.mark.parametrize('raw, fragment', [
@@ -180,10 +187,82 @@ def test_an_edit_in_a_boat_month_also_goes_before_the_po_quantity(month, actuals
     _stock_closes(result)
 
 
+# Een ingetrokken order: de ontvangst van die maand ligt vast op 0.
+
+def test_a_withdrawn_order_keeps_the_receipt_of_its_month_at_zero():
+    # Vraag 100 per maand, levertijd 1: zonder botenplanning komt er in
+    # februari 200 en daarna elke maand 100.
+    plain = _calc(_raw())
+    assert plain['purchase_receipt']['2025-03'] == pytest.approx(100.0)
+
+    result = _calc(_raw(boats={'2025-03': 0.0}))
+    receipt = result['purchase_receipt']
+    assert receipt['2025-02'] == pytest.approx(200.0)
+    assert receipt['2025-03'] == 0.0                      # ingetrokken
+    assert receipt['2025-04'] == pytest.approx(200.0)     # het tekort van maart komt in april
+    assert receipt['2025-05'] == pytest.approx(100.0)
+    assert result['inventory']['2025-03'] == pytest.approx(-100.0)
+    assert '2025-03' not in result['purch_raw_need']      # geen MOQ-waarschuwing op een vaste maand
+    assert result['purchase_plan']['2025-02'] == 0.0      # en dus ook geen bestelling een levertijd eerder
+    _stock_closes(result)
+
+
+def test_an_empty_month_is_not_a_withdrawn_order():
+    """Leeg en 0 zijn niet hetzelfde: zonder afspraak rekent de planning zelf."""
+    plain = _calc(_raw())
+    elsewhere = _calc(_raw(boats={'2025-06': 0.0}))
+    for period in PERIODS[:5]:
+        assert elsewhere['purchase_receipt'][period] == plain['purchase_receipt'][period]
+    assert plain['purchase_receipt']['2025-06'] == pytest.approx(100.0)
+    assert elsewhere['purchase_receipt']['2025-06'] == 0.0
+
+
+def test_a_withdrawn_order_is_not_rounded_up_to_the_moq():
+    result = _calc(_raw(moq=500.0, boats={'2025-03': 0.0}))
+    assert result['purchase_receipt']['2025-03'] == 0.0
+
+
+def test_a_withdrawn_order_goes_before_the_po_quantity_of_the_purchase_sheet():
+    actuals = {'M2': {'2025-01': 120.0, '2025-02': 70.0, '2025-03': 60.0}}
+    frozen = _calc(_raw(lead_time=2, actuals=actuals, boats={'2025-02': 0.0}))
+    assert frozen['purchase_receipt']['2025-01'] == pytest.approx(120.0)   # PO blijft
+    assert frozen['purchase_receipt']['2025-02'] == 0.0                    # ingetrokken, ook al staat er een PO
+    assert frozen['purchase_receipt']['2025-03'] == pytest.approx(60.0)
+    _stock_closes(frozen)
+
+    first_flexible = _calc(_raw(lead_time=2, actuals=actuals, boats={'2025-03': 0.0}))
+    assert first_flexible['purchase_receipt']['2025-02'] == pytest.approx(70.0)
+    assert first_flexible['purchase_receipt']['2025-03'] == 0.0
+    _stock_closes(first_flexible)
+
+    later = _calc(_raw(lead_time=2, actuals=actuals, boats={'2025-05': 0.0}))
+    assert later['purchase_receipt']['2025-05'] == 0.0
+    _stock_closes(later)
+
+
+def test_an_edit_in_the_instance_goes_before_a_withdrawn_order():
+    result = _calc(_raw(boats={'2025-03': 0.0}), fixed_purchase_receipt={'2025-03': 25.0})
+    assert result['purchase_receipt']['2025-03'] == pytest.approx(25.0)
+    _stock_closes(result)
+
+
+def test_a_material_that_is_bought_and_made_takes_the_withdrawn_order_too():
+    data = _raw(boats={'2025-03': 0.0}, is_pap=True, pap_fraction=0.5,
+                production_ceiling=1.0, lot_size=1.0)
+    result = _calc(data)
+    assert result['purchase_receipt']['2025-03'] == 0.0
+    stock = 0.0
+    for period in PERIODS:
+        stock = stock - 100.0 + result['purchase_receipt'][period] + result['production_plan'][period]
+        assert result['inventory'][period] == pytest.approx(stock)
+
+
 def test_boats_outside_the_horizon_do_nothing():
     plain = _calc(_raw())
     result = _calc(_raw(boats={'2024-12': 5000.0, '2025-07': 5000.0}))
     assert result['purchase_receipt'] == plain['purchase_receipt']
+    withdrawn = _calc(_raw(boats={'2024-12': 0.0, '2025-07': 0.0}))
+    assert withdrawn['purchase_receipt'] == plain['purchase_receipt']
 
 
 def test_a_produced_material_ignores_a_boat():
@@ -232,6 +311,22 @@ def test_master_round_trip_carries_the_boats():
     probe = DataLoader(master_data=master)
     hydrate_loader(probe, master)
     assert probe.boat_plan == {'M2': {'2026-03': 4000.0}}
+
+
+def test_master_and_workbook_carry_a_withdrawn_order(tmp_path):
+    """Een ingetrokken order (hoeveelheid 0) overleeft opslaan, inlezen en het
+    masterwerkboek: anders zou de planning de order na een herstart of een
+    import stil weer bestellen."""
+    boats = {'M2': {'2026-03': 4000.0, '2026-04': 0.0}}
+    master = _master(boats)
+    assert master['boat_plan'] == boats
+    probe = DataLoader(master_data=master)
+    hydrate_loader(probe, master)
+    assert probe.boat_plan == boats
+    path = tmp_path / 'SOP_Masterdata_NLX1.xlsx'
+    export_master_workbook(master, path, site='NLX1', store_version=3)
+    parsed, _meta = parse_master_workbook(path)
+    assert parsed['boat_plan'] == boats
 
 
 def test_a_master_from_before_the_boats_loads_without_them():
@@ -310,6 +405,16 @@ def test_apply_changes_sets_removes_and_keeps_what_is_not_named():
     assert master['boat_plan']['M2']['2026-03'] == 4000.0          # het origineel blijft
 
 
+def test_apply_changes_withdraws_with_zero_and_gives_the_month_back_with_none():
+    """0 trekt de order van een maand in; None geeft de maand terug aan de planning."""
+    master = _master({'M2': {'2026-03': 4000.0, '2026-04': 0.0}})
+    candidate = apply_boat_plan_changes(
+        master, {'M2': {'2026-03': 0, '2026-04': None, '2026-05': 0.0}}, None)
+    assert candidate['boat_plan'] == {'M2': {'2026-03': 0.0, '2026-05': 0.0}}
+    back = apply_boat_plan_changes(candidate, {'M2': {'2026-03': None, '2026-05': None}}, None)
+    assert back['boat_plan'] == {}
+
+
 @pytest.mark.parametrize('boats, lead_times', [
     ({'M2': {'2026-03': -5}}, None),
     ({'M2': {'2026-3': 5}}, None),
@@ -337,7 +442,15 @@ def test_view_without_instance_lists_purchase_materials_and_a_timeline():
     row = next(r for r in view['rows'] if r['material'] == 'M2')
     assert row['boats'] == {'2026-02': 4000.0, '2030-01': 1.0}
     assert row['boats_after'] == 1 and row['boats_before'] == 0
+    assert row['withdrawn_after'] == 0
     assert row['receipt'] is None
+
+
+def test_view_shows_withdrawn_orders_and_counts_them_apart_from_boats():
+    view = build_boat_plan_view(_master({'M2': {'2026-02': 0.0, '2030-01': 0.0, '2030-02': 5.0}}))
+    row = next(r for r in view['rows'] if r['material'] == 'M2')
+    assert row['boats'] == {'2026-02': 0.0, '2030-01': 0.0, '2030-02': 5.0}
+    assert row['boats_after'] == 1 and row['withdrawn_after'] == 1
 
 
 def _instance(boats, lead_time, receipt_materials=('M2',)):
@@ -360,6 +473,11 @@ def test_view_marks_an_instance_that_still_counts_with_other_boats_or_lead_time(
     assert next(r for r in other_boats['rows'] if r['material'] == 'M2')['stale'] is True
     other_lead_time = build_boat_plan_view(master, _instance({'M2': {'2026-02': 4000.0}}, 1))
     assert other_lead_time['stale'] is True
+    # Een ingetrokken order waar de instantie nog niet mee rekent, telt ook.
+    withdrawn = _master({'M2': {'2026-02': 0.0}})
+    withdrawn['purchase']['lead_times']['M2'] = 2
+    assert build_boat_plan_view(withdrawn, _instance({}, 2))['stale'] is True
+    assert build_boat_plan_view(withdrawn, _instance({'M2': {'2026-02': 0.0}}, 2))['stale'] is False
 
 
 @pytest.fixture
@@ -388,6 +506,24 @@ def test_route_saves_boats_and_lead_time_in_one_version(boat_app):
     again = boat_app.client.get('/api/boat_plan').get_json()
     row = next(r for r in again['rows'] if r['material'] == 'M2')
     assert row['boats'] == {'2026-02': 4000.0} and row['lead_time'] == 2
+
+
+def test_route_saves_a_withdrawn_order_and_gives_the_month_back(boat_app):
+    first = boat_app.client.get('/api/boat_plan').get_json()
+    saved = boat_app.client.post('/api/boat_plan', json={
+        'base_version': first['version'], 'boats': {'M2': {'2026-02': 0}}}).get_json()
+    assert saved['success'] and saved['requires_recalculate']
+    shown = boat_app.client.get('/api/boat_plan').get_json()
+    assert next(r for r in shown['rows'] if r['material'] == 'M2')['boats'] == {'2026-02': 0.0}
+    # Dezelfde stand nog eens opslaan is geen wijziging.
+    same = boat_app.client.post('/api/boat_plan', json={
+        'base_version': saved['version'], 'boats': {'M2': {'2026-02': 0}}}).get_json()
+    assert same['unchanged'] and same['version'] == saved['version']
+    back = boat_app.client.post('/api/boat_plan', json={
+        'base_version': saved['version'], 'boats': {'M2': {'2026-02': None}}}).get_json()
+    assert back['success'] and back['requires_recalculate']
+    again = boat_app.client.get('/api/boat_plan').get_json()
+    assert next(r for r in again['rows'] if r['material'] == 'M2')['boats'] == {}
 
 
 def test_route_refuses_a_stale_version_and_bad_input(boat_app):

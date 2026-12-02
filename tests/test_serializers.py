@@ -140,9 +140,10 @@ def test_row_payload_serializes_aux_as_canonical_string():
 
 
 def test_boat_receipts_payload_lists_only_planned_boat_months():
-    """De oranje cellen in het raster: per materiaal de bootmaanden binnen de
-    horizon waarmee deze berekening rekent, en alleen voor materialen met een
-    inkoopontvangst."""
+    """De oranje cellen in het raster: per materiaal de maanden uit de
+    botenplanning binnen de horizon waarmee deze berekening rekent, en alleen
+    voor materialen met een inkoopontvangst. Een hoeveelheid 0 is een
+    ingetrokken order en komt mee: het raster markeert ook die maand."""
     from ui.serializers import boat_receipts_payload
 
     def receipt(material):
@@ -159,7 +160,8 @@ def test_boat_receipts_payload_lists_only_planned_boat_months():
         results={LineType.PURCHASE_RECEIPT.value: [receipt("RAW-1"), receipt("RAW-2")]},
     )
 
-    assert boat_receipts_payload(engine) == {"boat_receipts": {"RAW-1": {"2026-09": 4000.0}}}
+    assert boat_receipts_payload(engine) == {
+        "boat_receipts": {"RAW-1": {"2026-09": 4000.0, "2026-10": 0.0}}}
     assert boat_receipts_payload(SimpleNamespace(data=None, results=None)) == {"boat_receipts": {}}
 
 

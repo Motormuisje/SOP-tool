@@ -946,6 +946,8 @@
         #planBody td.has-comment .cell-orig-val, #planBody td.has-comment .cell-casc-was { color: #334155; }
         /* Een inkoopontvangst die uit de botenplanning komt, is oranje. */
         #planBody td.cell-boat { background: #f97316 !important; color: #0f172a; font-weight: 600; }
+        /* Een maand waarvan de order in de botenplanning is ingetrokken: oranje rand, geen vulling. */
+        #planBody td.cell-boat-out { outline: 2px solid #f97316; outline-offset: -2px; }
     </style>
 </head>
 <body class="text-gray-100">
@@ -1689,6 +1691,8 @@
                     <p class="text-xs text-slate-500 mb-3">Vul per grondstof en per maand in hoeveel er met de boot binnenkomt. Een boot is de inkoopontvangst
                         (lijn 06) van die maand: de planning rondt haar niet af op de bestelhoeveelheid en bestelt in die maand niets bij. In de maanden
                         zonder boot rekent de planning zoals altijd; een <span style="color:#fbbf24">ontvangst zonder boot</span> is aanvoer die nog niet is afgesproken.
+                        Komt die aanvoer er niet, trek de order dan in (<b>intrekken</b>, of vul <b>0</b> in): de ontvangst van die maand ligt dan vast op nul.
+                        Een leeg veld laat de planning weer zelf rekenen.
                         De boten staan in de masterdata: ze gelden voor elke instantie en blijven staan bij een nieuwe maandupload.
                         De <b>levertijd</b> bepaalt hoeveel maanden eerder de bestelling in het inkoopplan (lijn 07) staat.</p>
                     <div id="boatsStale" class="hidden mb-3 px-3 py-2 rounded text-sm" style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.35)"></div>
@@ -3357,7 +3361,7 @@ function _wtTours() {
                 {
                     target: () => _wtAny('#planBody td.cell-boat', '#planBody td.has-comment', _wtFirstPlanVolumeCell),
                     title: 'Kleuren in de tabel',
-                    body: 'Een bewerkte cel toont haar oude waarde erbij; een cel die door een bewerking is meeveranderd, is gemarkeerd. Oranje is een inkoopontvangst uit de Botenplanning, geel een cel met een opmerking.',
+                    body: 'Een bewerkte cel toont haar oude waarde erbij; een cel die door een bewerking is meeveranderd, is gemarkeerd. Oranje is een inkoopontvangst uit de Botenplanning (een oranje rand: een ingetrokken order), geel een cel met een opmerking.',
                     business: 'Zonder te zoeken zie je wat is ingevoerd, wat is afgeleid en wat vastligt.',
                 },
                 {
@@ -3698,9 +3702,15 @@ function _wtTours() {
                     business: 'Je ziet meteen of de afgesproken aanvoer de voorraad dekt.',
                 },
                 {
+                    target: () => _wtAny('#boatsTable [data-boat-withdraw]', '#boatsTable [data-boat-restore]', '#boatsTable input[data-boat-material]', '#boatsTable'),
+                    title: 'Een order intrekken',
+                    body: 'Rekent de planning een ontvangst die er niet komt, klik dan op intrekken onder die maand, of vul 0 in. De ontvangst van die maand ligt dan vast op nul, ook als het Purchase sheet er een bestelling kent; de voorraad eronder toont meteen na het herberekenen wat dat betekent. Met terugzetten, of een leeg veld, rekent de planning de maand weer zelf.',
+                    business: 'Een order die vervalt, staat niet langer als aanvoer in het plan.',
+                },
+                {
                     target: '#boatsSaveBtn',
                     title: 'Opslaan en herberekenen',
-                    body: 'Opslaan en herberekenen schrijft boten en levertijden weg en rekent de open instantie opnieuw. In een maand met een boot is de inkoopontvangst de boot, zonder afronding op de MOQ; in Planning kleurt die cel oranje. Ongedaan maken verwerpt wat nog niet is opgeslagen.',
+                    body: 'Opslaan en herberekenen schrijft boten en levertijden weg en rekent de open instantie opnieuw. In een maand met een boot is de inkoopontvangst de boot, zonder afronding op de MOQ; in Planning kleurt die cel oranje. Een ingetrokken order staat daar als nul met een oranje rand. Ongedaan maken verwerpt wat nog niet is opgeslagen.',
                     business: 'De afspraak met de rederij staat in het plan, zichtbaar voor iedereen.',
                 },
             ],
@@ -10259,6 +10269,11 @@ function _setupFullHoverTitles() {
                 + `Vaste ontvangst van deze maand: <strong>${escTip(cell.dataset.boat)}</strong></div>`;
             valueTip.classList.add('is-stacked');
         }
+        if (cell.classList.contains('cell-boat-out')) {
+            tipHtml += `<div class="value-tip-sub" style="margin-top:4px"><span style="color:#fdba74;font-weight:700">Botenplanning</span><br>`
+                + `Order ingetrokken: deze maand komt er niets binnen.</div>`;
+            valueTip.classList.add('is-stacked');
+        }
         if (cell.dataset.comment && cell.classList.contains('has-comment')) {
             tipHtml += `<div class="value-tip-sub" style="margin-top:4px;white-space:normal;max-width:320px"><span style="color:#fde047;font-weight:700">Opmerking</span><br>`
                 + `${escTip(cell.dataset.comment)}</div>`;
@@ -10299,6 +10314,12 @@ function _setupFullHoverTitles() {
 function _isBoatCell(lineType, material, period, manualEdit) {
     if (lineType !== '06. Purchase receipt' || manualEdit) return false;
     return ((state.boatReceipts || {})[material] || {})[period] > 0;
+}
+// Is de order van deze maand in de botenplanning ingetrokken? Dan ligt de
+// ontvangst vast op 0 (de server geeft die maand mee met hoeveelheid 0).
+function _isBoatOutCell(lineType, material, period, manualEdit) {
+    if (lineType !== '06. Purchase receipt' || manualEdit) return false;
+    return ((state.boatReceipts || {})[material] || {})[period] === 0;
 }
 
 function renderPlanningTable(results, periods) {
@@ -10441,6 +10462,8 @@ function renderPlanningTable(results, periods) {
             if (_isBoatCell(item.line_type, item.material_number, p, manualEdit)) {
                 cls += ' cell-boat';
                 moqWarnAttr += ` data-boat="${esc(fmt(state.boatReceipts[item.material_number][p]))}"`;
+            } else if (_isBoatOutCell(item.line_type, item.material_number, p, manualEdit)) {
+                cls += ' cell-boat-out';
             }
             if (isEdit)
                 return `<td class="${cls} editable-cell" data-tt="val" data-lt="${esc(item.line_type)}" data-mat="${esc(item.material_number)}" data-aux="${auxAttr}" data-key="${esc(key)}" data-matnum="${esc(item.material_number)}" data-period="${esc(p)}" data-raw="${esc(raw)}"${ttAttrs}${moqWarnAttr}>${disp}${indicator}</td>`;
@@ -10922,6 +10945,7 @@ function updateTableFromResults(results, valueResults) {
         const manualEdit = row.manual_edits && row.manual_edits[p];
         const boatCell = _isBoatCell(lt, mat, p, manualEdit);
         cell.classList.toggle('cell-boat', boatCell);
+        cell.classList.toggle('cell-boat-out', _isBoatOutCell(lt, mat, p, manualEdit));
         if (boatCell) cell.dataset.boat = fmt(state.boatReceipts[mat][p]); else delete cell.dataset.boat;
         if (manualEdit) {
             const orig = manualEdit.original;
@@ -18824,8 +18848,16 @@ function _boatRow(material) {
     return ((_boatState.data || {}).rows || []).find(r => r.material === material);
 }
 
-// De hoeveelheid die het scherm voor een maand toont: de eigen, nog niet
-// opgeslagen invoer, anders wat in de masterdata staat.
+// Een maand kent drie standen: leeg (geen afspraak: de planning rekent zelf),
+// 0 (de order is ingetrokken: er komt niets) of een hoeveelheid (de boot).
+function _boatEmpty(value) { return value === null || value === undefined; }
+function _boatSame(a, b) {
+    if (_boatEmpty(a) || _boatEmpty(b)) return _boatEmpty(a) && _boatEmpty(b);
+    return Math.abs(a - b) < 1e-9;
+}
+
+// De stand die het scherm voor een maand toont: de eigen, nog niet opgeslagen
+// invoer, anders wat in de masterdata staat.
 function _boatValue(row, period) {
     const edits = _boatState.boats[row.material] || {};
     if (Object.prototype.hasOwnProperty.call(edits, period)) return edits[period];
@@ -18845,7 +18877,7 @@ function _boatPruneDrafts() {
         const edits = _boatState.boats[material];
         if (row) {
             for (const period of Object.keys(edits)) {
-                if (Math.abs((edits[period] || 0) - (row.boats[period] || 0)) < 1e-9) delete edits[period];
+                if (_boatSame(edits[period], row.boats[period])) delete edits[period];
             }
         }
         if (!Object.keys(edits).length) delete _boatState.boats[material];
@@ -18893,8 +18925,9 @@ function renderBoatPlan() {
     const horizon = new Set(data.periods);
     const lastPlanned = data.periods[data.periods.length - 1];
 
-    const hasBoats = row => data.timeline.some(p => (_boatValue(row, p) || 0) > 0)
-        || row.boats_before > 0 || row.boats_after > 0;
+    // 'Met boten': elke regel met een afspraak, ook een ingetrokken order.
+    const hasBoats = row => data.timeline.some(p => !_boatEmpty(_boatValue(row, p)))
+        || row.boats_before > 0 || row.boats_after > 0 || row.withdrawn_after > 0;
     const rows = data.rows.filter(row => {
         const withBoats = hasBoats(row);
         if (onlyWith && !withBoats) return false;
@@ -18926,6 +18959,7 @@ function renderBoatPlan() {
         if (data.planned && row.receipt === null) notes.push('geen inkoopontvangst in deze instantie');
         if (row.boats_before) notes.push(`${row.boats_before} boot/boten in eerdere maanden`);
         if (row.boats_after) notes.push(`${row.boats_after} boot/boten na ${_boatMonthLabel(data.timeline[data.timeline.length - 1])}`);
+        if (row.withdrawn_after) notes.push(`${row.withdrawn_after} ingetrokken order(s) na ${_boatMonthLabel(data.timeline[data.timeline.length - 1])}`);
         html += '<tr>'
             + `<td class="px-2 py-1 align-top" style="${sticky(0)}${cellBorder}"><div class="font-semibold">${escapeHtml(row.material)}</div>`
             + `<div class="text-slate-400" style="max-width:235px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(row.name || '')}">${escapeHtml(row.name || '')}</div>`
@@ -18937,24 +18971,37 @@ function renderBoatPlan() {
             + `<td class="px-2 py-1 text-right align-top text-slate-400" style="${sticky(342, 'border-right:1px solid rgba(255,255,255,0.15);')}${cellBorder}">${row.moq === null || row.moq === undefined ? '' : _boatNumber(row.moq)}</td>`;
         for (const period of data.timeline) {
             const value = _boatValue(row, period);
+            const withdrawn = value === 0;
             const edited = Object.prototype.hasOwnProperty.call(_boatState.boats[row.material] || {}, period);
             const edge = period === lastPlanned ? 'border-right:2px solid rgba(148,163,184,0.5);' : '';
+            const cellArgs = `'${_jsArg(row.material)}', '${period}'`;
+            const link = 'background:none;border:0;padding:0;cursor:pointer;text-decoration:underline;font-size:inherit;';
             let below = '';
             if (horizon.has(period) && row.receipt) {
                 const receipt = row.receipt[period] || 0;
                 const stock = row.inventory ? row.inventory[period] : null;
                 const target = row.target ? row.target[period] : null;
-                const stored = row.boats[period] || 0;
-                const loose = receipt > 0 && !(stored > 0);
+                // Staat deze maand in de masterdata (een boot of een ingetrokken order)?
+                const agreed = !_boatEmpty(row.boats[period]);
+                const loose = receipt > 0 && !agreed;
                 const low = stock !== null && (stock < 0 || (target !== null && stock < target - 1e-9));
-                below = `<div class="whitespace-nowrap" style="color:${loose ? '#fbbf24' : '#64748b'}" title="${loose ? 'De planning rekent hier een ontvangst waarvoor nog geen boot is ingevuld' : 'Inkoopontvangst (lijn 06) in de open instantie'}">ontv. ${_boatNumber(receipt, 0)}</div>`
+                below = `<div class="whitespace-nowrap" style="color:${loose ? '#fbbf24' : '#64748b'}" title="${loose ? 'De planning rekent hier een ontvangst waarvoor nog geen boot is ingevuld' : 'Inkoopontvangst (lijn 06) in de open instantie'}">ontv. ${_boatNumber(receipt, 0)}`
+                    // Een ontvangst zonder afspraak is een order van de planning: die kan de planner intrekken.
+                    + '</div>'
+                    // Op een eigen regel: naast een groot getal liep de knop over de kolomrand.
+                    + (loose && _boatEmpty(value) ? `<div><button type="button" data-boat-withdraw onclick="withdrawBoatOrder(${cellArgs})" style="${link}color:#fbbf24" title="Trek deze order in: de ontvangst van deze maand ligt dan vast op nul">intrekken</button></div>` : '')
                     + (stock === null ? '' : `<div class="whitespace-nowrap" style="color:${low ? '#f87171' : '#64748b'}" title="Voorraad eind van de maand${target !== null ? '; minimale doelvoorraad ' + _boatNumber(target, 0) : ''}">vrd ${_boatNumber(stock, 0)}</div>`);
             }
+            const out = withdrawn
+                ? `<div class="whitespace-nowrap" style="color:#f87171" data-boat-out title="Order ingetrokken: deze maand komt er niets binnen, ook niet wat de planning of het Purchase sheet er rekent">ingetrokken <button type="button" data-boat-restore onclick="restoreBoatOrder(${cellArgs})" style="${link}color:#94a3b8" title="Maak het veld leeg: de planning rekent deze maand weer zelf">terugzetten</button></div>`
+                : '';
+            const fill = edited ? 'outline:1px solid #fbbf24;' : '';
+            const tone = withdrawn ? 'background:rgba(248,113,113,0.18);' : (value > 0 ? 'background:rgba(34,197,94,0.18);' : '');
             html += `<td class="px-1 py-1 text-right align-top" style="${cellBorder}${edge}">`
-                + `<input type="text" inputmode="decimal" value="${value === null || value === undefined || value === 0 ? '' : escapeHtml(_boatNumber(value, 3))}"`
+                + `<input type="text" inputmode="decimal" value="${_boatEmpty(value) ? '' : escapeHtml(_boatNumber(value, 3))}"`
                 + ` data-boat-material="${escapeHtml(row.material)}" data-boat-period="${period}" onchange="editBoatCell(this)" placeholder="-"`
-                + ` class="bg-slate-700 rounded px-1 py-0.5 text-right text-xs" style="width:80px;${edited ? 'outline:1px solid #fbbf24;' : (value > 0 ? 'background:rgba(34,197,94,0.18);' : '')}">`
-                + below + '</td>';
+                + ` class="bg-slate-700 rounded px-1 py-0.5 text-right text-xs" style="width:80px;${fill}${tone}">`
+                + out + below + '</td>';
         }
         html += '</tr>';
     }
@@ -18990,19 +19037,31 @@ function editBoatCell(input) {
     let raw = String(input.value).trim();
     // '4.000' is nl-NL-groepering, geen 4,0: punten als duizendtal weglaten.
     if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)) raw = raw.replace(/\./g, '');
-    const parsed = (raw === '' || raw === '-') ? 0 : parseLocaleNumber(raw);
-    if (Number.isNaN(parsed) || parsed < 0 || !Number.isFinite(parsed)) {
-        notify('Een boot is een hoeveelheid van 0 of meer; laat het veld leeg als er geen boot komt.', 'error', 5000);
+    // Leeg: geen afspraak, de planning rekent zelf. 0: de order is ingetrokken.
+    const parsed = (raw === '' || raw === '-') ? null : parseLocaleNumber(raw);
+    if (parsed !== null && (Number.isNaN(parsed) || parsed < 0 || !Number.isFinite(parsed))) {
+        notify('Vul een hoeveelheid in voor een boot, 0 om de order van die maand in te trekken, of laat het veld leeg als de planning zelf mag rekenen.', 'error', 6000);
         renderBoatPlan();
         return;
     }
-    const stored = row.boats[period] || 0;
+    _boatSetDraft(material, period, parsed === null ? null : Math.abs(parsed));
+}
+
+// De invoer van één maand vastleggen als nog niet opgeslagen wijziging.
+function _boatSetDraft(material, period, value) {
+    const row = _boatRow(material);
+    if (!row) return;
     const edits = _boatState.boats[material] || {};
-    if (Math.abs(parsed - stored) < 1e-9) delete edits[period];
-    else edits[period] = parsed;
+    if (_boatSame(value, row.boats[period])) delete edits[period];
+    else edits[period] = value;
     if (Object.keys(edits).length) _boatState.boats[material] = edits; else delete _boatState.boats[material];
     renderBoatPlan();
 }
+
+// Een order intrekken: de ontvangst van die maand ligt vast op nul.
+function withdrawBoatOrder(material, period) { _boatSetDraft(material, period, 0); }
+// De maand teruggeven aan de planning: geen boot en geen ingetrokken order.
+function restoreBoatOrder(material, period) { _boatSetDraft(material, period, null); }
 
 function editBoatLeadTime(input) {
     const material = input.dataset.boatLead;
@@ -19053,7 +19112,8 @@ async function saveBoatPlan() {
         const sent = { boats: JSON.parse(JSON.stringify(_boatState.boats)), leadTimes: { ..._boatState.leadTimes } };
         for (const [material, months] of Object.entries(sent.boats)) {
             boats[material] = {};
-            for (const [period, quantity] of Object.entries(months)) boats[material][period] = quantity > 0 ? quantity : null;
+            // null haalt de maand uit de botenplanning; 0 trekt de order in.
+            for (const [period, quantity] of Object.entries(months)) boats[material][period] = _boatEmpty(quantity) ? null : quantity;
         }
         const res = await fetch('/api/boat_plan', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },

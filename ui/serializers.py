@@ -18,8 +18,9 @@ def boat_receipts_payload(engine) -> dict:
 
     Per materiaal de maanden met een boot waarmee deze berekening heeft
     gerekend (``engine.data``, niet de masterdata van nu), met de hoeveelheid.
-    Het planningsraster kleurt die cellen, zodat zichtbaar is dat de ontvangst
-    daar vastligt en niet uit de voorraadberekening komt.
+    Een hoeveelheid 0 is een ingetrokken order. Het planningsraster markeert
+    die cellen, zodat zichtbaar is dat de ontvangst daar vastligt en niet uit
+    de voorraadberekening komt.
     """
     data = getattr(engine, 'data', None)
     periods = list(getattr(data, 'periods', None) or [])

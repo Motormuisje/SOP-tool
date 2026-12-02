@@ -176,11 +176,13 @@ class InventoryEngine:
         fixed_purchase_receipt = {k: float(v or 0.0) for k, v in (fixed_purchase_receipt or {}).items()}
 
         # Botenplanning (masterdata): een afgesproken boot is de ontvangst van
-        # zijn maand, waar in de horizon die ook ligt. Een handmatige bewerking
-        # van dezelfde maand in deze instantie gaat voor. Een bootmaand ligt
-        # vast: ook de PO-hoeveelheid uit het Purchase sheet schrijft er niet
-        # overheen (zie ProcessPurchaseReceipts hieronder). Zonder boten
-        # verandert hier niets: beide verzamelingen zijn dan leeg.
+        # zijn maand, waar in de horizon die ook ligt. Een ingetrokken order is
+        # een vaste ontvangst van 0: de planning bestelt die maand niets. Een
+        # handmatige bewerking van dezelfde maand in deze instantie gaat voor.
+        # Een maand uit de botenplanning ligt vast: ook de PO-hoeveelheid uit
+        # het Purchase sheet schrijft er niet overheen (zie
+        # ProcessPurchaseReceipts hieronder). Zonder botenplanning verandert
+        # hier niets: beide verzamelingen zijn dan leeg.
         boat_receipts = boat_plan.receipts_for(self.data, mat_num, self.periods) if needs_purchase else {}
         boat_periods = set(boat_receipts)
         for p in boat_periods:

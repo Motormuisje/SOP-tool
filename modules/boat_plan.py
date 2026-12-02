@@ -13,6 +13,16 @@ waar in de horizon die maand ook ligt. In de maanden zonder boot rekent de
 planning zoals altijd; een ontvangst die daar verschijnt, is aanvoer die nog
 niet is afgesproken.
 
+Een hoeveelheid 0 is een ingetrokken order: voor die maand is afgesproken dat
+er niets binnenkomt.
+
+    {'150000543': {'2026-11': 4000.0, '2026-12': 0.0}}
+
+De planning houdt de ontvangst van zo'n maand op 0, ook waar ze zelf een
+bestelling zou voorstellen en ook waar het Purchase sheet een PO-hoeveelheid
+kent. Een maand die niet in de botenplanning staat, rekent de planning zelf;
+"leeg" en "0" zijn dus niet hetzelfde.
+
 De gegevens staan in de masterdata van de app en horen dus niet bij één
 instantie of één upload: een nieuwe maandupload laat ze staan, en een maand die
 uit de horizon schuift, blijft bewaard.
@@ -49,9 +59,10 @@ def _quantity(material: str, period: str, raw) -> float:
 def normalise(raw) -> Dict[str, Dict[str, float]]:
     """Controleer een botenplanning en geef haar terug zonder lege regels.
 
-    Een hoeveelheid 0 is geen boot en valt weg, net als een materiaal zonder
-    boten. Alles wat geen maand of geen hoeveelheid is, wordt geweigerd met een
-    melding die zegt waar het staat.
+    Een materiaal zonder maanden valt weg. Een hoeveelheid 0 blijft staan: dat
+    is een ingetrokken order (zie de kop van dit bestand). Alles wat geen maand
+    of geen hoeveelheid is, wordt geweigerd met een melding die zegt waar het
+    staat.
     """
     if raw is None:
         return {}
@@ -77,9 +88,8 @@ def normalise(raw) -> Dict[str, Dict[str, float]]:
             if period in periods:
                 raise ValueError(f'{material}: {period} staat meer dan eens in de botenplanning.')
             periods.add(period)
-            quantity = _quantity(material, period, quantity_raw)
-            if quantity > 0:
-                kept[period] = quantity
+            # 'or 0.0': een min nul is gewoon nul.
+            kept[period] = _quantity(material, period, quantity_raw) or 0.0
         if kept:
             out[material] = dict(sorted(kept.items()))
     return dict(sorted(out.items()))
@@ -103,10 +113,16 @@ def check(raw, known_materials: Optional[Iterable[str]] = None) -> Tuple[Optiona
     return None, warnings
 
 
+def is_withdrawn(quantity) -> bool:
+    """Is dit een ingetrokken order: een vaste ontvangst van 0?"""
+    return quantity is not None and float(quantity) == 0.0
+
+
 def receipts_for(data, material: str, periods: Iterable[str]) -> Dict[str, float]:
-    """De boten van één materiaal binnen de planningsmaanden."""
+    """De vaste ontvangsten van één materiaal binnen de planningsmaanden: de
+    boten, en 0 voor een maand waarvan de order is ingetrokken."""
     plan = (getattr(data, DATASET, None) or {}).get(material)
     if not plan:
         return {}
-    return {period: float(plan[period]) for period in periods
-            if float(plan.get(period) or 0.0) > 0}
+    return {period: float(plan[period] or 0.0) for period in periods
+            if plan.get(period) is not None}

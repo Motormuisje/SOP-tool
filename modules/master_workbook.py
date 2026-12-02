@@ -687,7 +687,8 @@ def _parse_boats(ws) -> dict:
             # Niet stil overslaan: een blad vol regels zonder hoeveelheid zou
             # als 'geen boten' gelezen worden en de planning van de app wissen.
             raise ValueError(f'rij {number}: de hoeveelheid ontbreekt. Verwijder de regel '
-                             f'om de boot te schrappen.')
+                             f'om de boot te schrappen; een hoeveelheid 0 trekt de order '
+                             f'van die maand in.')
         if isinstance(quantity, str):
             quantity = float(quantity)
         months = plan.setdefault(material, {})

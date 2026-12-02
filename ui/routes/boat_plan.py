@@ -3,9 +3,9 @@ Botenplanning: het invoerscherm voor vaste aanvoer per grondstof en maand.
 
 GET  /api/boat_plan   de tijdlijn, de inkoopmaterialen met hun boten, en wat
                       de open instantie er nu van maakt (ontvangst, voorraad).
-POST /api/boat_plan   boten en levertijden opslaan in de masterdata, in één
-                      versie-stap. De planning verandert bij de volgende
-                      herberekening.
+POST /api/boat_plan   boten, ingetrokken orders en levertijden opslaan in de
+                      masterdata, in één versie-stap. De planning verandert
+                      bij de volgende herberekening.
 
 De gegevens zelf staan in de masterdata (dataset ``boat_plan`` en
 ``purchase.lead_times``); deze routes zijn het scherm eromheen.
@@ -119,9 +119,16 @@ def build_boat_plan_view(master: dict, engine=None) -> dict:
             'lead_time': lead_times.get(material, 1),
             'lead_time_set': material in lead_times,
             'moq': moq.get(material),
+            # Per maand de hoeveelheid; 0 is een ingetrokken order.
             'boats': boats,
-            'boats_before': sum(1 for p in boats if p < timeline[0]),
-            'boats_after': sum(1 for p in boats if p > timeline[-1]),
+            'boats_before': sum(1 for p, q in boats.items()
+                                if p < timeline[0] and not boat_plan.is_withdrawn(q)),
+            'boats_after': sum(1 for p, q in boats.items()
+                               if p > timeline[-1] and not boat_plan.is_withdrawn(q)),
+            # Ingetrokken orders in maanden die het scherm niet toont: ze
+            # tellen wel mee zodra de planning die maand bereikt.
+            'withdrawn_after': sum(1 for p, q in boats.items()
+                                   if p > timeline[-1] and boat_plan.is_withdrawn(q)),
             # Wat de open instantie rekent. None: dit materiaal heeft daar geen
             # inkoopontvangst (niet gepland, of het wordt geproduceerd).
             'receipt': values(receipts.get(material)),
@@ -160,9 +167,10 @@ def _lead_time(material: str, raw) -> int:
 def apply_boat_plan_changes(master: dict, boats, lead_times) -> dict:
     """Een kopie van de masterdata met de wijzigingen erin; ValueError bij onzin.
 
-    ``boats`` is per materiaal per maand een hoeveelheid; None of 0 haalt de
-    boot van die maand weg. Maanden die niet genoemd worden blijven staan, ook
-    die buiten het scherm.
+    ``boats`` is per materiaal per maand een hoeveelheid. None haalt de maand
+    uit de botenplanning (de planning rekent haar weer zelf); 0 trekt de order
+    van die maand in (de ontvangst ligt vast op 0). Maanden die niet genoemd
+    worden blijven staan, ook die buiten het scherm.
     """
     if boats is not None and not isinstance(boats, dict):
         raise ValueError('Verwacht boten per materiaal.')
@@ -188,7 +196,10 @@ def apply_boat_plan_changes(master: dict, boats, lead_times) -> dict:
             if period in named:
                 raise ValueError(f'{material}: {period} staat meer dan eens in de wijziging.')
             named.add(period)
-            current[period] = 0 if quantity is None else quantity
+            if quantity is None:
+                current.pop(period, None)
+            else:
+                current[period] = quantity
     candidate[boat_plan.DATASET] = boat_plan.normalise(plan)
 
     if lead_times:
