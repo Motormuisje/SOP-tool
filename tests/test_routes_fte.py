@@ -464,11 +464,48 @@ class TestNormOverrides:
         assert sess.get('fte_norm_overrides') in (None, {})
 
     def test_an_unreadable_was_is_dropped_not_stored(self):
+        """Een code zonder masterdata-norm: de basis komt van de pagina, en een
+        onleesbare basis valt weg."""
         client, sess, _, _ = _env()
         body = client.post('/api/fte/norm_overrides', json={'overrides': {
-            'ZZ_MILL': {'operators_per_hour': 2.0, 'was': float('nan')}}}).get_json()
+            'ZZ_ANDER': {'operators_per_hour': 2.0, 'was': float('nan')}}}).get_json()
 
-        assert body['norm_overrides']['ZZ_MILL'] == {'operators_per_hour': 2.0, 'scope': 'group'}
+        assert body['norm_overrides']['ZZ_ANDER'] == {'operators_per_hour': 2.0, 'scope': 'group'}
+        assert sess['fte_norm_overrides'] == body['norm_overrides']
+
+    def test_the_master_norm_is_the_base_not_what_the_page_sends(self):
+        """De pagina kan een verouderde basis meesturen (na een opslag naar de
+        masterdata, of na een verloren antwoord). De server neemt de norm uit
+        de masterdata van de engine als basis."""
+        client, sess, _, _ = _env()                        # ZZ_MILL staat in de masterdata op 1,0
+        body = client.post('/api/fte/norm_overrides', json={'overrides': {
+            'ZZ_MILL': {'operators_per_hour': 3.0, 'scope': 'group', 'was': 7.0}}}).get_json()
+        assert body['norm_overrides']['ZZ_MILL'] == {'operators_per_hour': 3.0, 'scope': 'group', 'was': 1.0}
+        assert sess['fte_norm_overrides'] == body['norm_overrides']
+
+    def test_a_what_if_equal_to_the_master_norm_falls_away(self):
+        """De masterdata-waarde intypen is geen wijziging: ook als de pagina
+        denkt dat de norm iets anders 'was', rekent de motor dan gewoon met
+        de masterdata en staat er geen wat-als meer."""
+        client, sess, _, _ = _env()
+        before = client.get('/api/fte').get_json()['fte']['totals']['fte']['2025-01']
+        body = client.post('/api/fte/norm_overrides', json={'overrides': {
+            'ZZ_MILL': {'operators_per_hour': 1.0, 'scope': 'group', 'was': 2.0},
+            'ZZ_ANDER': {'operators_per_hour': 4.0, 'scope': 'group', 'was': 4.0}}}).get_json()
+        assert body['norm_overrides'] == {}
+        assert sess['fte_norm_overrides'] == {}
+        assert body['fte']['totals']['fte']['2025-01'] == pytest.approx(before)
+        line = next(l for l in body['fte']['lines'] if l['category'] == 'group' and l['key'] == 'ZZ_MILL')
+        assert line['operators_source'] != 'wat-als'
+
+    def test_a_master_norm_of_another_scope_is_not_the_base(self):
+        """ZZ_MILL staat in de masterdata als groepsnorm. Een wat-als met
+        bereik 'machine' en dezelfde code is iets anders: die vervalt niet bij
+        gelijke waarde en krijgt de groepsnorm niet als basis."""
+        client, sess, _, _ = _env()
+        body = client.post('/api/fte/norm_overrides', json={'overrides': {
+            'ZZ_MILL': {'operators_per_hour': 1.0, 'scope': 'machine', 'was': 3.0}}}).get_json()
+        assert body['norm_overrides']['ZZ_MILL'] == {'operators_per_hour': 1.0, 'scope': 'machine', 'was': 3.0}
         assert sess['fte_norm_overrides'] == body['norm_overrides']
 
     def test_compare_rekent_met_de_wat_als_normen(self):

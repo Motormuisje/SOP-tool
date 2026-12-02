@@ -117,6 +117,24 @@ Regels bij aanraken:
   consolidatierekenkunde opnieuw toe met één substitutie (werkbank-loonkost voor
   de directe-FTE-kost). Nooit de 20 VBA-consolidatierijen aanpassen om het te
   laten kloppen.
+- Op de pagina gaat alles wat de wat-als van de werkbank leest of schrijft door
+  één wachtrij (`_fteQueue` in `index.html`). De routes
+  `/api/fte/norm_overrides` en `/api/fte/combinations` vervangen de HELE set en
+  kennen geen sessie: twee verzoeken die elkaar kruisen vegen elkaars werk weg.
+  Binnen een stap van de wachtrij roep je alleen de `…Now`-varianten aan
+  (`_fteLoadNow`, `_fteRefreshNow`, `_postFteNormOverridesNow`,
+  `_fteSetCombinationsNow`); een stap die op `loadFteWorkbench()` wacht, wacht
+  op zichzelf. Een stap vervalt als er intussen een andere instantie open staat.
+- De basis (`was`) van een wat-als-norm bepaalt de SERVER: `POST
+  /api/fte/norm_overrides` neemt de norm uit de masterdata van de draaiende
+  engine en laat een wat-als die daaraan gelijk is vallen. Alleen voor een code
+  zonder masterdata-norm telt de `was` van de pagina. De pagina stuurt een
+  getypte waarde dus altijd mee en gooit niets zelf weg: haar basis kan na een
+  opslag of een verloren antwoord verouderd zijn.
+- De wijzigingen van de sessie staan in één balk onderaan het tabblad
+  (`_fteChangeList`: normen, combinaties, doorzet). Ze rekenen meteen mee;
+  vastleggen is één keuze aan het eind (Afronden). Een nieuw soort wat-als hoort
+  in die lijst, niet in een eigen opslaanknop.
 
 ---
 

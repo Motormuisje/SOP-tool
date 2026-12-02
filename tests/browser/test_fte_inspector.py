@@ -57,6 +57,62 @@ def _open_workbench(page):
     page.wait_for_function("() => !!_machinesData", timeout=30000)
 
 
+def _clear_norm_what_ifs(page):
+    if page.evaluate("() => Object.keys(_fteState.overrides).length"):
+        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+            page.evaluate("() => revertFteNorms()")
+        page.wait_for_function("() => Object.keys(_fteState.overrides).length === 0", timeout=15000)
+
+
+def _two_editable_groups(page):
+    """Twee groepsregels met hun huidige norm (een test typt daar iets anders in)."""
+    groups = page.evaluate(
+        """() => _fteState.data.lines.filter(l => l.category === 'group' && !l.combination_id)
+                    .slice(0, 2).map(l => ({ key: String(l.key), value: l.operators_per_hour }))""")
+    assert len(groups) == 2, "deze fixture heeft twee machinegroepen nodig"
+    return groups
+
+
+def _type_norm(page, key, value):
+    with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+        page.evaluate(
+            """([key, value]) => {
+                const input = [...document.querySelectorAll('#fteWbBody input[data-fte-key]')]
+                    .find(i => i.dataset.fteKey === key && i.dataset.fteCat === 'group');
+                input.value = String(value);
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            }""", [key, value])
+    page.wait_for_function(
+        "([key, value]) => !!_fteState.overrides[key] && _fteState.overrides[key].operators_per_hour === value",
+        arg=[key, value], timeout=15000)
+
+
+def _type_norm_now(page, key, value):
+    """De norm intypen zonder op het antwoord te wachten (de invoer kan in de wachtrij staan)."""
+    page.evaluate(
+        """([key, value]) => {
+            const input = [...document.querySelectorAll('#fteWbBody input[data-fte-key]')]
+                .find(i => i.dataset.fteKey === key && i.dataset.fteCat === 'group');
+            input.value = String(value);
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        }""", [key, value])
+
+
+def _staffing_norms(base_url):
+    return requests.get(base_url + "/api/master_data/staffing_norms", timeout=TIMEOUT).json()
+
+
+def _restore_staffing_norms(base_url, value):
+    """Zet de bemensingsnormen van de masterdata terug zoals ze voor de test waren."""
+    requests.post(base_url + "/api/fte/norm_overrides", json={"overrides": {}}, timeout=TIMEOUT)
+    cur = _staffing_norms(base_url)
+    if (cur.get("value") or {}) != value:
+        r = requests.patch(base_url + "/api/master_data/staffing_norms",
+                           json={"value": value, "base_version": cur["version"]}, timeout=TIMEOUT)
+        assert r.ok, r.text
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+
+
 def _dock_open(page):
     return page.evaluate("() => document.getElementById('fteDock').classList.contains('open')")
 
@@ -600,34 +656,38 @@ def test_f5_delayed_panel_opening_is_cancelled_by_a_tab_switch(inspector_page):
 
 
 def test_f6_what_if_controls_stay_reachable_in_every_panel(inspector_page):
-    """Audit F6: zolang een paneel open is verbergt de CSS de zwevende lade,
-    dus élk paneeltype moet de wat-als-bediening in zijn voet tonen."""
+    """Audit F6: de wijzigingen van de sessie moeten in élk paneeltype
+    bereikbaar blijven. De voet van het paneel telt ze en leidt naar Afronden;
+    terugzetten vanuit dat venster werkt, en de voet volgt."""
     page = inspector_page
     _open_workbench(page)
-    if page.evaluate("() => Object.keys(_fteState.overrides).length"):
-        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
-            page.evaluate("() => revertFteNorms()")
-    with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
-        page.evaluate(
-            """() => { const input = document.querySelector('#fteWbBody input[data-fte-key]');
-                      input.value = '2'; input.dispatchEvent(new Event('change', { bubbles: true })); }""")
-    page.wait_for_function("() => Object.keys(_fteState.overrides).length === 1", timeout=15000)
+    _clear_norm_what_ifs(page)
+    first = _two_editable_groups(page)[0]
+    _type_norm(page, first["key"], first["value"] + 1)
+    foot = '#fteDockFoot [data-fte-foot-changes] button:has-text("Afronden")'
 
     # Installatieparameters (masterdata-editor in het paneel).
     page.locator("#fteKpiStaffedSub .fte-kpi-link").click()
     page.wait_for_function("() => _fteDrawerMode === 'master'", timeout=15000)
-    expect(page.locator("#fteDockFoot .fte-dock-whatif button:has-text('Terugzetten')")).to_be_attached()
+    expect(page.locator(foot)).to_be_attached()
     page.keyboard.press("Escape")
     page.wait_for_function("() => _fteDrawerMode === null", timeout=5000)
 
-    # Combineerformulier: terugzetten vanuit de voet werkt, en de voet volgt.
+    # Combineerformulier: Afronden vanuit de voet, de selectie terugzetten.
     page.click("#fteCombineBtn")
     page.wait_for_function("() => _fteDrawerMode === 'combine'", timeout=10000)
-    expect(page.locator("#fteDockFoot .fte-dock-whatif button:has-text('Terugzetten')")).to_be_attached()
+    expect(page.locator(foot)).to_be_attached()
+    page.click(foot)
+    expect(page.locator("#fteFinishModal [data-fte-finish]")).to_be_visible()
+    for box in page.locator('#fteFinishModal [data-fte-finish-row]:not([data-fte-finish-row^="norm:"]) input').all():
+        box.uncheck()                              # alleen de norm van deze test terug
     with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
-        page.click("#fteDockFoot .fte-dock-whatif button:has-text('Terugzetten')")
+        page.click('#fteFinishModal [data-fte-finish-action="revert"]')
     page.wait_for_function("() => Object.keys(_fteState.overrides).length === 0", timeout=15000)
-    page.wait_for_function("() => !document.querySelector('#fteDockFoot .fte-dock-whatif')", timeout=5000)
+    page.wait_for_function(
+        "() => !!document.querySelector('#fteDockFoot [data-fte-foot-changes]') === (_fteChangeList().length > 0)",
+        timeout=5000)
+    page.evaluate("() => closeFteFinish()")
     page.keyboard.press("Escape")
     assert page.js_errors == []
 
@@ -659,3 +719,793 @@ def test_f7_kpi_caveat_counts_a_combination_without_rate(inspector_page):
         assert int(report["note"].split()[0]) == report["badges"] == report["predicate"], report
     finally:
         _drop_combo(base_url, combo_id)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# De wijzigingen van de sessie en Afronden
+# ═══════════════════════════════════════════════════════════════════════════
+
+def test_afronden_saves_only_the_ticked_changes_to_master_data(inspector_page):
+    """Aan het eind kiest de planner per wijziging. Wat aangevinkt is gaat naar
+    de masterdata; wat niet aangevinkt is blijft een wat-als van de instantie
+    en rekent gewoon door."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    # De werkbank moet op de actuele masterdataversie staan: een eerdere test
+    # op deze server kan de masterdata hebben gewijzigd zonder te verversen,
+    # en dan vraagt opslaan terecht eerst om de nieuwe stand te bekijken.
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first, second = _two_editable_groups(page)
+    try:
+        _type_norm(page, first["key"], first["value"] + 1)
+        _type_norm(page, second["key"], second["value"] + 2)
+
+        page.click("#fteFinishBtn")
+        expect(page.locator("#fteFinishModal [data-fte-finish]")).to_be_visible()
+        expect(page.locator('#fteFinishModal [data-fte-finish-row^="norm:"]')).to_have_count(2)
+        for box in page.locator('#fteFinishModal [data-fte-finish-row]:not([data-fte-finish-row^="norm:"]) input').all():
+            box.uncheck()
+        page.locator(f'#fteFinishModal [data-fte-finish-row="norm:{second["key"]}"] input').uncheck()
+        expect(page.locator('#fteFinishModal [data-fte-finish-action="master"]')).to_have_text("Opslaan in masterdata (1)")
+
+        with page.expect_response(lambda r: "/api/master_data/staffing_norms" in r.url
+                                  and r.request.method == "PATCH" and r.ok):
+            page.click('#fteFinishModal [data-fte-finish-action="master"]')
+        page.wait_for_function("(key) => !(key in _fteState.overrides)", arg=first["key"], timeout=30000)
+
+        stored = _staffing_norms(base_url)["value"]
+        assert stored[first["key"]]["operators_per_hour"] == first["value"] + 1
+        assert stored.get(second["key"]) == before.get(second["key"])        # niet aangevinkt: niet geschreven
+        # De opgeslagen norm rekent nu als masterdata, de andere nog als wat-als.
+        lines = page.evaluate(
+            """(keys) => keys.map(key => { const l = _fteState.data.lines.find(l => l.category === 'group' && String(l.key) === key);
+                                             return [l.operators_per_hour, l.operators_source]; })""",
+            [first["key"], second["key"]])
+        assert lines == [[first["value"] + 1, "staffing_norms"], [second["value"] + 2, "wat-als"]], lines
+        assert requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["norm_overrides"].keys() == {second["key"]}
+        # Het venster blijft open met wat er nog staat.
+        expect(page.locator('#fteFinishModal [data-fte-finish-row^="norm:"]')).to_have_count(1)
+
+        # Het vinkje dat uit stond, staat nog uit: de keuze van de planner blijft staan.
+        expect(page.locator('#fteFinishModal [data-fte-finish-action="revert"]')).to_be_disabled()
+        page.locator(f'#fteFinishModal [data-fte-finish-row="norm:{second["key"]}"] input').check()
+        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+            page.click('#fteFinishModal [data-fte-finish-action="revert"]')
+        page.wait_for_function("() => Object.keys(_fteState.overrides).length === 0", timeout=15000)
+    finally:
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_a_norm_typed_while_saving_is_not_wiped(inspector_page):
+    """Opslaan zette na afloop ALLE wat-als-normen terug, ook een norm die
+    tijdens het opslaan was getypt en dus nooit in de masterdata kwam: die
+    verdween zonder melding. Alleen wat is opgeslagen mag de wat-als verlaten.
+    De invoer wacht nu tot de opslag klaar is en gaat dan gewoon door."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok      # zie de test hierboven
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first, second = _two_editable_groups(page)
+    try:
+        _type_norm(page, first["key"], first["value"] + 1)
+        # Het schrijven naar de masterdata aanhouden tot de tweede norm getypt is.
+        page.evaluate(
+            """() => {
+                window.__gate = new Promise(resolve => { window.__open = resolve; });
+                const original = window.fetch;
+                window.fetch = async (url, options) => {
+                    if (String(url).includes('/api/master_data/staffing_norms') && options && options.method === 'PATCH') {
+                        window.__held = true;
+                        await window.__gate;
+                    }
+                    return original(url, options);
+                };
+                window.__done = false;
+                saveFteNorms().then(() => { window.__done = true; });
+            }""")
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        _type_norm_now(page, second["key"], second["value"] + 2)
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+        page.wait_for_function("(key) => !(key in _fteState.overrides)", arg=first["key"], timeout=15000)
+        page.wait_for_function("(key) => !!_fteState.overrides[key]", arg=second["key"], timeout=15000)
+
+        assert page.evaluate("(key) => (_fteState.overrides[key] || {}).operators_per_hour", second["key"]) == second["value"] + 2
+        server = requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["norm_overrides"]
+        assert list(server) == [second["key"]], server
+        assert second["key"] not in _staffing_norms(base_url)["value"] or \
+            _staffing_norms(base_url)["value"][second["key"]] == before.get(second["key"])
+    finally:
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_two_quick_combination_switches_both_land_and_show_in_the_bar(inspector_page):
+    """Twee snelle wissels bouwden allebei op dezelfde oude lijst: de tweede
+    overschreef de eerste. Beide moeten landen, in de balk staan en elk apart
+    terug te zetten zijn."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    codes = page.evaluate("() => _fteState.data.lines.filter(l => l.category === 'machine').map(l => String(l.key))")
+    assert len(codes) >= 4, "deze fixture heeft vier machines nodig"
+    try:
+        _put_combo(base_url, "SNEL_A", codes[:2], "default")
+        _put_combo(base_url, "SNEL_B", codes[2:4], "default")
+        _open_workbench(page)
+        requests.post(base_url + "/api/fte/combinations", json={"active_combinations": []}, timeout=TIMEOUT)
+        _open_workbench(page)
+
+        page.evaluate("() => { toggleFteCombination('SNEL_A', true); toggleFteCombination('SNEL_B', true); }")
+        page.wait_for_function("() => _fteState.active.length === 2", timeout=30000)
+        assert sorted(requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["active_combinations"]) == ["SNEL_A", "SNEL_B"]
+
+        page.locator("#fteChangesToggle").click()
+        expect(page.locator('#fteChangesList [data-fte-change^="combo:"]')).to_have_count(2)
+        page.locator('#fteChangesList [data-fte-change="combo:SNEL_A"] button').click()
+        page.wait_for_function("() => _fteState.active.length === 1 && _fteState.active[0] === 'SNEL_B'", timeout=30000)
+        assert requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["active_combinations"] == ["SNEL_B"]
+    finally:
+        _drop_combo(base_url, "SNEL_A")
+        _drop_combo(base_url, "SNEL_B")
+    assert page.js_errors == []
+
+
+def test_what_ifs_replaced_from_outside_are_reported(inspector_page):
+    """Reset All (en een herberekening of een geladen scenario) zet de wat-als
+    van de werkbank terug. Dat gebeurde stil: terug op het tabblad waren de
+    wijzigingen gewoon weg. Nu zegt de werkbank het."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    requests.post(base_url + "/api/fte/combinations", json={"active_combinations": []}, timeout=TIMEOUT)
+    _open_workbench(page)
+    first = _two_editable_groups(page)[0]
+    _type_norm(page, first["key"], first["value"] + 1)
+    _capture_notes(page)
+
+    reset = requests.post(base_url + "/api/reset_edits", timeout=600)
+    assert reset.ok, reset.text
+    with page.expect_response(lambda r: r.url.endswith("/api/fte") and r.ok):
+        page.evaluate("() => loadFteWorkbench()")
+    page.wait_for_function(
+        "() => (window.__notes || []).some(n => n.m.includes('van buitenaf vervangen'))", timeout=15000)
+    assert page.evaluate("() => _fteChangeList().filter(c => c.kind === 'norm').length") == 0
+    assert page.js_errors == []
+
+
+def _hold(page, fragment, method):
+    """Houd het eerstvolgende verzoek naar `fragment` aan tot window.__open() wordt geroepen."""
+    page.evaluate(
+        """([fragment, method]) => {
+            window.__held = false;
+            window.__gate = new Promise(resolve => { window.__open = resolve; });
+            const original = window.__fetch0 || window.fetch;
+            window.__fetch0 = original;
+            let armed = true;
+            window.fetch = async (url, options) => {
+                if (armed && String(url).includes(fragment) && options && options.method === method) {
+                    armed = false;
+                    window.__held = true;
+                    await window.__gate;
+                }
+                return original(url, options);
+            };
+        }""", [fragment, method])
+
+
+def _group_norm(page, key):
+    return page.evaluate(
+        """(key) => { const l = _fteState.data.lines.find(l => l.category === 'group' && String(l.key) === key);
+                      return [l.operators_per_hour, l.operators_source]; }""", key)
+
+
+def test_the_same_norm_changed_while_saving_keeps_the_saved_value_as_its_base(inspector_page):
+    """Een norm opslaan en dezelfde norm tijdens het opslaan opnieuw wijzigen:
+    de nieuwe invoer blijft staan, en haar basis is voortaan de OPGESLAGEN
+    waarde. Bleef de oude basis staan, dan ruimde het typen van die oude waarde
+    de wat-als op en rekende de werkbank met de opgeslagen norm in plaats van
+    met wat de planner intypte."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first = _two_editable_groups(page)[0]
+    key, original = first["key"], first["value"]
+    try:
+        _type_norm(page, key, original + 1)
+        _hold(page, "/api/master_data/staffing_norms", "PATCH")
+        page.evaluate("() => { window.__done = false; saveFteNorms().then(() => { window.__done = true; }); }")
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        _type_norm_now(page, key, original + 2)
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+        page.wait_for_function(
+            "([key, value]) => !!_fteState.overrides[key] && _fteState.overrides[key].operators_per_hour === value",
+            arg=[key, original + 2], timeout=15000)
+
+        assert _staffing_norms(base_url)["value"][key]["operators_per_hour"] == original + 1
+        assert page.evaluate("(key) => _fteState.overrides[key]", key)["operators_per_hour"] == original + 2
+        assert page.evaluate("(key) => _fteState.overrides[key].was", key) == original + 1
+        assert _group_norm(page, key) == [original + 2, "wat-als"]
+
+        # De waarde van vóór alles intypen is nu een echte wijziging t.o.v. de masterdata.
+        _type_norm(page, key, original)
+        assert _group_norm(page, key) == [original, "wat-als"]
+    finally:
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_saving_on_an_outdated_master_version_sends_nothing(inspector_page):
+    """De werkbank toont normen van een masterdataversie. Is de masterdata
+    intussen door een ander gewijzigd, dan mag opslaan niet het oude document
+    terugschrijven: er vertrekt geen PATCH, de planner krijgt de nieuwe stand
+    te zien en zijn wijzigingen blijven staan."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    norms_before = _staffing_norms(base_url).get("value") or {}
+    rates = requests.get(base_url + "/api/master_data/labor_rates", timeout=TIMEOUT).json()
+    rates_before = dict(rates.get("value") or {})
+    first = _two_editable_groups(page)[0]
+    try:
+        _type_norm(page, first["key"], first["value"] + 1)
+        # Iemand anders wijzigt de masterdata, buiten deze pagina om.
+        changed = dict(rates_before)
+        changed["__andere_gebruiker"] = {"function_group": "__andere_gebruiker", "cost_per_fte_per_year": 1.0}
+        r = requests.patch(base_url + "/api/master_data/labor_rates",
+                           json={"value": changed, "base_version": rates["version"]}, timeout=TIMEOUT)
+        assert r.ok, r.text
+        _capture_notes(page)
+        patches = []
+        page.on("request", lambda req: patches.append(req.url)
+                if req.method == "PATCH" and "/api/master_data/staffing_norms" in req.url else None)
+
+        page.evaluate("() => { window.__done = false; saveFteNorms().then(() => { window.__done = true; }); }")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+
+        assert patches == [], "een verouderde stand mag niet naar de masterdata"
+        assert any("Iemand anders heeft de bemensingsnormen gewijzigd" in n["m"] for n in _notes(page)), _notes(page)
+        assert page.evaluate("(key) => _fteState.overrides[key].operators_per_hour", first["key"]) == first["value"] + 1
+        assert (_staffing_norms(base_url).get("value") or {}) == norms_before
+        # Nu de werkbank de nieuwe versie toont, lukt opslaan wel.
+        with page.expect_response(lambda r: "/api/master_data/staffing_norms" in r.url
+                                  and r.request.method == "PATCH" and r.ok):
+            page.evaluate("() => { saveFteNorms(); }")
+        page.wait_for_function("(key) => !(key in _fteState.overrides)", arg=first["key"], timeout=30000)
+    finally:
+        cur = requests.get(base_url + "/api/master_data/labor_rates", timeout=TIMEOUT).json()
+        requests.patch(base_url + "/api/master_data/labor_rates",
+                       json={"value": rates_before, "base_version": cur["version"]}, timeout=TIMEOUT)
+        _restore_staffing_norms(base_url, norms_before)
+    assert page.js_errors == []
+
+
+def test_a_queued_change_is_dropped_when_another_instance_is_open(inspector_page):
+    """De routes van de werkbank kennen geen instantie: een wijziging die nog
+    in de wachtrij staat mag niet vertrekken als er intussen een andere
+    instantie open staat, anders landt ze daar."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    first, second = _two_editable_groups(page)
+    posts = []
+    page.on("request", lambda req: posts.append(req.post_data or "")
+            if req.method == "POST" and req.url.endswith("/api/fte/norm_overrides") else None)
+    own = page.evaluate("() => state.activeSessionId")
+    try:
+        _hold(page, "/api/fte/norm_overrides", "POST")
+        page.evaluate(
+            """([a, b]) => {
+                const type = (key, value) => {
+                    const input = [...document.querySelectorAll('#fteWbBody input[data-fte-key]')]
+                        .find(i => i.dataset.fteKey === key && i.dataset.fteCat === 'group');
+                    input.value = String(value);
+                    return onFteNormEdit(input);
+                };
+                window.__settled = 0;
+                type(a.key, a.value + 1).then(() => { window.__settled++; });   // vertrekt en wordt aangehouden
+                type(b.key, b.value + 2).then(() => { window.__settled++; });   // wacht in de rij
+            }""", [first, second])
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        page.evaluate("() => { state.activeSessionId = 'een-andere-instantie'; window.__open(); }")
+        # Beide stappen zijn afgehandeld: de tweede is dus niet 'nog onderweg'.
+        page.wait_for_function("() => window.__settled === 2", timeout=30000)
+        assert len(posts) == 1, posts                       # de tweede is nooit verstuurd
+        assert second["key"] not in posts[0]
+    finally:
+        page.evaluate("(own) => { state.activeSessionId = own; if (window.__fetch0) window.fetch = window.__fetch0; }", own)
+        requests.post(base_url + "/api/fte/norm_overrides", json={"overrides": {}}, timeout=TIMEOUT)
+    assert page.js_errors == []
+
+
+def test_a_tick_in_afronden_does_not_move_to_a_replaced_value(inspector_page):
+    """Een vinkje in Afronden geldt voor de waarde die de planner zag. Wordt
+    die van buitenaf vervangen (een geladen scenario, een ander tabblad), dan
+    staat de nieuwe waarde er zonder vinkje: ze gaat niet ongezien naar de
+    masterdata."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    first = _two_editable_groups(page)[0]
+    key = first["key"]
+    try:
+        _type_norm(page, key, first["value"] + 1)
+        page.click("#fteFinishBtn")
+        row = f'#fteFinishModal [data-fte-finish-row="norm:{key}"] input'
+        expect(page.locator(row)).to_be_checked()
+        expect(page.locator("#fteFinishModal")).to_have_attribute("role", "dialog")
+
+        replaced = requests.post(base_url + "/api/fte/norm_overrides", timeout=TIMEOUT, json={
+            "overrides": {key: {"operators_per_hour": first["value"] + 5, "scope": "group", "was": first["value"]}}})
+        assert replaced.ok, replaced.text
+        with page.expect_response(lambda r: r.url.endswith("/api/fte") and r.ok):
+            page.evaluate("() => { loadFteWorkbench(); }")
+        page.wait_for_function("(key) => _fteState.overrides[key].operators_per_hour !== undefined"
+                               " && document.querySelector('#fteFinishModal [data-fte-finish]') !== null", arg=key, timeout=15000)
+        page.wait_for_function(
+            "([key, value]) => _fteState.overrides[key].operators_per_hour === value", arg=[key, first["value"] + 5], timeout=15000)
+
+        expect(page.locator(row)).not_to_be_checked()
+        expect(page.locator('#fteFinishModal [data-fte-finish-action="master"]')).to_be_disabled()
+
+        # Opnieuw aangevinkt, en dan vervangen door een waarde die afgerond
+        # hetzelfde toont: ook die heeft de planner niet gezien.
+        page.locator(row).check()
+        expect(page.locator(row)).to_be_checked()
+        close = first["value"] + 5.004
+        replaced = requests.post(base_url + "/api/fte/norm_overrides", timeout=TIMEOUT, json={
+            "overrides": {key: {"operators_per_hour": close, "scope": "group", "was": first["value"]}}})
+        assert replaced.ok, replaced.text
+        with page.expect_response(lambda r: r.url.endswith("/api/fte") and r.ok):
+            page.evaluate("() => { loadFteWorkbench(); }")
+        page.wait_for_function(
+            "([key, value]) => _fteState.overrides[key].operators_per_hour === value", arg=[key, close], timeout=15000)
+        expect(page.locator(row)).not_to_be_checked()
+        page.evaluate("() => closeFteFinish()")
+    finally:
+        requests.post(base_url + "/api/fte/norm_overrides", json={"overrides": {}}, timeout=TIMEOUT)
+    assert page.js_errors == []
+
+
+def test_a_norm_edited_in_the_panel_keeps_the_cursor_in_the_panel(inspector_page):
+    """Een norm wijzigen in het paneel van een regel tekent tabel en paneel
+    opnieuw. De cursor hoort terug in het veld van het paneel, niet in de tabel."""
+    page = inspector_page
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    first = _two_editable_groups(page)[0]
+    key = first["key"]
+    page.locator(f'#fteWbBody tr[data-fte-row="group:{key}"]').click()
+    page.wait_for_function("() => _fteDrawerMode === 'inspector'", timeout=15000)
+    field = '#fteDock input[data-fte-key]'
+    expect(page.locator(field).first).to_be_visible()
+    try:
+        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+            page.evaluate(
+                """([key, value]) => {
+                    const input = [...document.querySelectorAll('#fteDock input[data-fte-key]')].find(i => i.dataset.fteKey === key);
+                    input.focus();
+                    input.value = String(value);
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }""", [key, first["value"] + 1])
+        page.wait_for_function("(key) => !!_fteState.overrides[key]", arg=key, timeout=15000)
+        page.wait_for_function(
+            "(key) => !!document.activeElement && !!document.activeElement.closest('#fteDock')"
+            " && document.activeElement.dataset.fteKey === key", arg=key, timeout=5000)
+    finally:
+        _clear_norm_what_ifs(page)
+        page.keyboard.press("Escape")
+    assert page.js_errors == []
+
+
+def _hold_answer(page, fragment, method):
+    """Laat het eerstvolgende verzoek naar `fragment` vertrekken, maar houd het
+    ANTWOORD aan tot window.__open() wordt geroepen."""
+    page.evaluate(
+        """([fragment, method]) => {
+            window.__held = false;
+            window.__gate = new Promise(resolve => { window.__open = resolve; });
+            const original = window.__fetch0 || window.fetch;
+            window.__fetch0 = original;
+            let armed = true;
+            window.fetch = async (url, options) => {
+                const used = (options && options.method) || 'GET';
+                if (armed && String(url).includes(fragment) && used === method) {
+                    armed = false;
+                    const answer = await original(url, options);
+                    window.__held = true;
+                    await window.__gate;
+                    return answer;
+                }
+                return original(url, options);
+            };
+        }""", [fragment, method])
+
+
+def test_saving_cannot_undo_someone_elses_norm_change(inspector_page):
+    """Opslaan leest de normen, zet de eigen wijziging erin en schrijft het
+    geheel terug. Wijzigt een ander intussen een ANDERE norm, dan mag het oude
+    document niet worden teruggeschreven: dat draait de wijziging van de ander
+    stil terug. Een verversing van de werkbank die intussen wordt gevraagd,
+    wacht tot de opslag klaar is en kan de versie dus niet onder het gelezen
+    document verleggen."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first, second = _two_editable_groups(page)
+    try:
+        _type_norm(page, first["key"], first["value"] + 1)
+        _hold_answer(page, "/api/master_data/staffing_norms", "GET")
+        page.evaluate("() => { window.__done = false; saveFteNorms().then(() => { window.__done = true; }); }")
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+
+        # De ander wijzigt de tweede norm; de pagina heeft het oude document al binnen.
+        cur = _staffing_norms(base_url)
+        theirs = dict(cur.get("value") or {})
+        theirs[second["key"]] = {**(theirs.get(second["key"]) or {}), "code": second["key"], "scope": "group",
+                                 "operators_per_hour": second["value"] + 3}
+        written = requests.patch(base_url + "/api/master_data/staffing_norms",
+                                 json={"value": theirs, "base_version": cur["version"]}, timeout=TIMEOUT)
+        assert written.ok, written.text
+        # Een verversing die nu gevraagd wordt, wacht op de opslag.
+        page.evaluate("() => { window.__fresh = false; _fteRefreshWorkbench({ quiet: true }).then(() => { window.__fresh = true; }); }")
+        page.wait_for_timeout(700)
+        assert page.evaluate("() => window.__fresh") is False
+        assert page.evaluate("() => _fteState.masterVersion") != written.json()["version"]
+
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => window.__done === true && window.__fresh === true", timeout=30000)
+
+        now = _staffing_norms(base_url)["value"]
+        assert now[second["key"]]["operators_per_hour"] == second["value"] + 3, "de wijziging van de ander is teruggedraaid"
+        assert now.get(first["key"]) == before.get(first["key"]), "er is toch iets van ons geschreven"
+        assert page.evaluate("(key) => _fteState.overrides[key].operators_per_hour", first["key"]) == first["value"] + 1
+    finally:
+        page.evaluate("() => { if (window.__open) window.__open(); }")
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_a_lost_answer_is_sorted_out_before_the_next_switch_leaves(inspector_page):
+    """Het antwoord op een combinatiewissel raakt zoek terwijl de server hem
+    wel verwerkte. De volgende wissel stuurt de HELE lijst: vertrekt die voor
+    de pagina weet wat de server heeft, dan veegt ze de eerste weg."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    codes = page.evaluate("() => _fteState.data.lines.filter(l => l.category === 'machine').map(l => String(l.key))")
+    assert len(codes) >= 4, "deze fixture heeft vier machines nodig"
+    posts = []
+    page.on("request", lambda req: posts.append(req.post_data or "")
+            if req.method == "POST" and req.url.endswith("/api/fte/combinations") else None)
+    try:
+        _put_combo(base_url, "RIJ_A", codes[:2], "default")
+        _put_combo(base_url, "RIJ_B", codes[2:4], "default")
+        requests.post(base_url + "/api/fte/combinations", json={"active_combinations": []}, timeout=TIMEOUT)
+        _open_workbench(page)
+        posts.clear()
+
+        page.evaluate(
+            """() => {
+                window.__held = false;
+                window.__gate = new Promise(resolve => { window.__open = resolve; });
+                const original = window.fetch;
+                let lost = false, held = false;
+                window.fetch = async (url, options) => {
+                    const used = (options && options.method) || 'GET';
+                    if (!lost && used === 'POST' && String(url).endsWith('/api/fte/combinations')) {
+                        lost = true;
+                        await original(url, options);           // de server verwerkt de wissel
+                        throw new TypeError('verbinding verbroken');
+                    }
+                    if (lost && !held && used === 'GET' && String(url).endsWith('/api/fte')) {
+                        held = true;                             // de herstel-lading
+                        window.__held = true;
+                        await window.__gate;
+                    }
+                    return original(url, options);
+                };
+                toggleFteCombination('RIJ_A', true);
+                toggleFteCombination('RIJ_B', true);
+            }""")
+        page.wait_for_function("() => window.__held === true", timeout=30000)
+        page.wait_for_timeout(1000)
+        assert len(posts) == 1, posts                       # de tweede wacht op het herstel
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => _fteState.active.length === 2", timeout=30000)
+        assert sorted(requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["active_combinations"]) == ["RIJ_A", "RIJ_B"]
+    finally:
+        page.evaluate("() => { if (window.__open) window.__open(); }")
+        _drop_combo(base_url, "RIJ_A")
+        _drop_combo(base_url, "RIJ_B")
+    assert page.js_errors == []
+
+
+def test_a_throughput_revert_waits_for_a_running_throughput_request(inspector_page):
+    """Loopt er nog een doorzet-verzoek, dan weigerde het volgende stil. Een
+    terugzetting uit de balk mag daardoor niet vervallen: ze wacht haar beurt af."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    target = _first_machine_with_hours(page)
+    assert target, "geen machine met uren, doorzet en ongewijzigde OEE"
+    key = target["key"]
+    oee = page.evaluate("(k) => _fteMachineInfo(k).oee", key)
+
+    def machine():
+        rows = requests.get(base_url + "/api/machines", timeout=TIMEOUT).json()["machines"]
+        return next(x for x in rows if str(x["code"]) == key)
+
+    changed = requests.post(base_url + "/api/machines/update",
+                            json={"machine": key, "field": "oee", "value": round(oee * 1.1, 4)}, timeout=600)
+    assert changed.ok, changed.text
+    try:
+        _open_workbench(page)
+        assert page.evaluate("(k) => _fteChangeList().some(c => c.id === 'oee:' + k)", key)
+        page.evaluate(
+            """(k) => {
+                _fteTpBusy = true;                              // er loopt nog een doorzet-verzoek
+                setTimeout(() => { _fteTpBusy = false; }, 700);
+                window.__done = false;
+                revertFteChange('oee:' + k).then(() => { window.__done = true; });
+            }""", key)
+        page.wait_for_function("() => window.__done === true", timeout=180000)
+        now = machine()
+        assert not (now.get("edit_meta") or {}).get("oee"), "de terugzetting is stil vervallen"
+        assert now["oee"] == pytest.approx(oee, abs=0.001)
+        assert not page.evaluate("(k) => _fteChangeList().some(c => c.id === 'oee:' + k)", key)
+    finally:
+        if (machine().get("edit_meta") or {}).get("oee"):
+            requests.post(base_url + "/api/machines/update",
+                          json={"machine": key, "field": "oee", "value": oee}, timeout=600)
+    assert page.js_errors == []
+
+
+def test_the_old_value_typed_while_saving_stays_the_planners_value(inspector_page):
+    """De norm was 1, de planner slaat 2 op en typt tijdens het opslaan weer 1.
+    De masterdata is dan 2; de planner wil 1. De werkbank rekent met 1, als
+    wijziging ten opzichte van de opgeslagen norm, en valt niet stil terug op 2."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first = _two_editable_groups(page)[0]
+    key, original = first["key"], first["value"]
+    try:
+        _type_norm(page, key, original + 1)
+        _hold(page, "/api/master_data/staffing_norms", "PATCH")
+        page.evaluate("() => { window.__done = false; saveFteNorms().then(() => { window.__done = true; }); }")
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        _type_norm_now(page, key, original)
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+        page.wait_for_function(
+            "([key, value]) => !!_fteState.overrides[key] && _fteState.overrides[key].operators_per_hour === value",
+            arg=[key, original], timeout=15000)
+
+        assert _staffing_norms(base_url)["value"][key]["operators_per_hour"] == original + 1
+        assert page.evaluate("(key) => _fteState.overrides[key].was", key) == original + 1
+        assert _group_norm(page, key) == [original, "wat-als"]
+        server = requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["norm_overrides"]
+        assert server[key]["operators_per_hour"] == original
+    finally:
+        page.evaluate("() => { if (window.__open) window.__open(); }")
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_a_save_that_finishes_in_another_instance_leaves_that_instance_alone(inspector_page):
+    """De planner slaat op en opent intussen een andere instantie. De norm
+    staat in de masterdata, maar de wat-als van de instantie die nu open staat
+    wordt niet aangeraakt: daar is niets opgeslagen."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first = _two_editable_groups(page)[0]
+    key, original = first["key"], first["value"]
+    own = page.evaluate("() => state.activeSessionId")
+    posts = []
+    try:
+        _type_norm(page, key, original + 1)
+        page.on("request", lambda req: posts.append(req.url)
+                if req.method == "POST" and ("/api/fte/norm_overrides" in req.url or "/api/fte/refresh" in req.url) else None)
+        _capture_notes(page)
+        _hold(page, "/api/master_data/staffing_norms", "PATCH")
+        page.evaluate("() => { window.__done = false; saveFteNorms().then(() => { window.__done = true; }); }")
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        page.evaluate("() => { state.activeSessionId = 'een-andere-instantie'; window.__open(); }")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+
+        assert _staffing_norms(base_url)["value"][key]["operators_per_hour"] == original + 1
+        assert posts == [], posts                 # niets verstuurd naar de instantie die nu open staat
+        assert any("staat niet meer open" in n["m"] for n in _notes(page)), _notes(page)
+    finally:
+        page.evaluate("(own) => { state.activeSessionId = own; if (window.__fetch0) window.fetch = window.__fetch0; }", own)
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_after_a_failed_recovery_the_next_switch_first_fetches_the_server_state(inspector_page):
+    """Het antwoord op een wissel raakt zoek én de herstel-lading mislukt. De
+    pagina weet dan niet wat de server heeft. De volgende wissel stuurt de hele
+    lijst: zij haalt eerst de stand op, anders veegt zij de eerste weg."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    codes = page.evaluate("() => _fteState.data.lines.filter(l => l.category === 'machine').map(l => String(l.key))")
+    assert len(codes) >= 4, "deze fixture heeft vier machines nodig"
+    try:
+        _put_combo(base_url, "ZOEK_A", codes[:2], "default")
+        _put_combo(base_url, "ZOEK_B", codes[2:4], "default")
+        requests.post(base_url + "/api/fte/combinations", json={"active_combinations": []}, timeout=TIMEOUT)
+        _open_workbench(page)
+        page.evaluate(
+            """() => {
+                const original = window.fetch;
+                let lost = false, failed = false;
+                window.fetch = async (url, options) => {
+                    const used = (options && options.method) || 'GET';
+                    if (!lost && used === 'POST' && String(url).endsWith('/api/fte/combinations')) {
+                        lost = true;
+                        await original(url, options);           // de server verwerkt de wissel
+                        throw new TypeError('verbinding verbroken');
+                    }
+                    if (lost && !failed && used === 'GET' && String(url).endsWith('/api/fte')) {
+                        failed = true;                           // ook het herstel mislukt
+                        throw new TypeError('verbinding verbroken');
+                    }
+                    return original(url, options);
+                };
+                window.__done = false;
+                toggleFteCombination('ZOEK_A', true);
+                toggleFteCombination('ZOEK_B', true).then(() => { window.__done = true; });
+            }""")
+        page.wait_for_function("() => window.__done === true", timeout=30000)
+        assert sorted(requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["active_combinations"]) == ["ZOEK_A", "ZOEK_B"]
+        assert sorted(page.evaluate("() => _fteState.active")) == ["ZOEK_A", "ZOEK_B"]
+    finally:
+        _drop_combo(base_url, "ZOEK_A")
+        _drop_combo(base_url, "ZOEK_B")
+    assert page.js_errors == []
+
+
+def test_after_a_failed_cleanup_the_old_value_typed_is_still_the_planners_value(inspector_page):
+    """De norm was 1 en wordt als 2 opgeslagen; het opruimen van de wat-als
+    mislukt twee keer, dus de server houdt 2 met als basis nog 1. Typt de
+    planner na een herlaad weer 1, dan wil hij 1: de masterdata staat al op 2.
+    De server vergelijkt met de masterdata en houdt de wat-als dus vast."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first = _two_editable_groups(page)[0]
+    key, original = first["key"], first["value"]
+    try:
+        _type_norm(page, key, original + 1)
+        # Het opruimen na het opslaan mislukt twee keer.
+        page.evaluate(
+            """() => {
+                const original = window.fetch;
+                window.__fetch0 = original;
+                let failures = 0;
+                window.fetch = async (url, options) => {
+                    if (failures < 2 && options && options.method === 'POST' && String(url).endsWith('/api/fte/norm_overrides')) {
+                        failures++;
+                        return new Response(JSON.stringify({ error: 'proef: opruimen mislukt' }), { status: 500 });
+                    }
+                    return original(url, options);
+                };
+                window.__done = false;
+                saveFteNorms().then(() => { window.__done = true; });
+            }""")
+        page.wait_for_function("() => window.__done === true", timeout=60000)
+        page.evaluate("() => { window.fetch = window.__fetch0; }")
+        assert _staffing_norms(base_url)["value"][key]["operators_per_hour"] == original + 1
+        server = requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["norm_overrides"]
+        assert server[key]["operators_per_hour"] == original + 1        # de wat-als staat er nog
+        assert server[key]["was"] == original                           # met de basis van vóór het opslaan
+
+        # Herladen: de pagina neemt de stand van de server over, met de oude basis.
+        with page.expect_response(lambda r: r.url.endswith("/api/fte") and r.ok):
+            page.evaluate("() => { loadFteWorkbench(); }")
+        page.wait_for_timeout(300)
+        _type_norm(page, key, original)
+
+        assert _group_norm(page, key) == [original, "wat-als"]
+        server = requests.get(base_url + "/api/fte", timeout=TIMEOUT).json()["norm_overrides"]
+        assert server[key]["operators_per_hour"] == original
+        assert server[key]["was"] == original + 1                       # de basis is de masterdata
+    finally:
+        page.evaluate("() => { if (window.__fetch0) window.fetch = window.__fetch0; }")
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_a_value_changed_after_ticking_is_not_saved_to_master_data(inspector_page):
+    """In Afronden is de norm 2 aangevinkt. Een invoer van 3 stond nog in de
+    rij en komt eerst aan. Opslaan in de masterdata mag dan niet 3 schrijven:
+    die waarde heeft de planner niet aangevinkt."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    assert requests.post(base_url + "/api/fte/refresh", timeout=TIMEOUT).ok
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    before = _staffing_norms(base_url).get("value") or {}
+    first = _two_editable_groups(page)[0]
+    key, original = first["key"], first["value"]
+    patches = []
+    page.on("request", lambda req: patches.append(req.url)
+            if req.method == "PATCH" and "/api/master_data/staffing_norms" in req.url else None)
+    try:
+        _type_norm(page, key, original + 1)
+        page.click("#fteFinishBtn")
+        expect(page.locator(f'#fteFinishModal [data-fte-finish-row="norm:{key}"] input')).to_be_checked()
+        _capture_notes(page)
+        _hold(page, "/api/fte/norm_overrides", "POST")
+        _type_norm_now(page, key, original + 2)                           # vertrekt en wordt aangehouden
+        page.wait_for_function("() => window.__held === true", timeout=15000)
+        page.evaluate("() => { window.__done = false; fteFinishMaster().then(() => { window.__done = true; }); }")
+        page.evaluate("() => window.__open()")
+        page.wait_for_function("() => window.__done === true", timeout=60000)
+
+        assert patches == [], "een niet aangevinkte waarde ging naar de masterdata"
+        assert (_staffing_norms(base_url).get("value") or {}) == before
+        assert any("intussen gewijzigd" in n["m"] for n in _notes(page)), _notes(page)
+        assert page.evaluate("(key) => _fteState.overrides[key].operators_per_hour", key) == original + 2
+        page.evaluate("() => closeFteFinish()")
+    finally:
+        page.evaluate("() => { if (window.__fetch0) window.fetch = window.__fetch0; }")
+        _restore_staffing_norms(base_url, before)
+    assert page.js_errors == []
+
+
+def test_a_reload_after_an_unknown_state_does_not_blame_the_outside(inspector_page):
+    """Was een eigen antwoord zoek en kon de pagina de stand niet ophalen, dan
+    weet ze niet wie de wat-als veranderde. Bij de volgende lading zegt ze dat
+    de stand opnieuw is opgehaald, niet dat iets van buitenaf hem verving."""
+    page = inspector_page
+    base_url = page.server["base_url"]
+    _open_workbench(page)
+    _clear_norm_what_ifs(page)
+    first = _two_editable_groups(page)[0]
+    try:
+        _type_norm(page, first["key"], first["value"] + 1)
+        requests.post(base_url + "/api/fte/norm_overrides", json={"overrides": {}}, timeout=TIMEOUT)
+        _capture_notes(page)
+        page.evaluate("() => { _fteState.unsynced = true; }")
+        with page.expect_response(lambda r: r.url.endswith("/api/fte") and r.ok):
+            page.evaluate("() => { loadFteWorkbench(); }")
+        page.wait_for_function("() => (window.__notes || []).length > 0", timeout=15000)
+        notes = _notes(page)
+        assert any("opnieuw opgehaald" in n["m"] for n in notes), notes
+        assert not any("van buitenaf" in n["m"] for n in notes), notes
+        assert page.evaluate("() => _fteState.unsynced") is False
+    finally:
+        requests.post(base_url + "/api/fte/norm_overrides", json={"overrides": {}}, timeout=TIMEOUT)
+    assert page.js_errors == []
+

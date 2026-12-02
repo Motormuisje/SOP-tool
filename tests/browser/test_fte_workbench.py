@@ -5,6 +5,8 @@ de Line 12-coëfficiënt en kent geen combinaties. Dat is precies de toestand
 waarin een klant hem voor het eerst opent, dus die moet kloppen.
 """
 
+import re
+
 import pytest
 from playwright.sync_api import expect
 
@@ -16,6 +18,18 @@ def _open_workbench(page):
         page.evaluate("() => window.showTab && window.showTab('fte')")
     page.wait_for_function(
         "() => document.querySelectorAll('#fteWbBody tr').length > 0", timeout=30000)
+
+
+def _norm_changes(page):
+    """Aantal bemensingsnormen in de wijzigingen van de sessie."""
+    return page.evaluate("() => _fteChangeList().filter(c => c.kind === 'norm').length")
+
+
+def _bar_matches_changes(page):
+    """De balk onderaan staat er precies wanneer er wijzigingen zijn (een
+    andere test op deze gedeelde server kan een combinatie aan hebben staan)."""
+    return page.evaluate(
+        "() => document.getElementById('fteChanges').classList.contains('hidden') === (_fteChangeList().length === 0)")
 
 
 def test_workbench_opens_with_kpis_and_rows(browser_page):
@@ -155,11 +169,11 @@ def test_compare_renders_a_variant_table(browser_page):
     assert page.js_errors == []
 
 
-def test_norm_edit_shows_the_what_if_tray_and_revert_clears_it(browser_page):
+def test_norm_edit_shows_the_changes_bar_and_revert_clears_it(browser_page):
     page = browser_page
     _open_workbench(page)
 
-    expect(page.locator("#fteWhatIfTray")).to_be_hidden()
+    assert _norm_changes(page) == 0 and _bar_matches_changes(page)
     changed = page.evaluate(
         """() => {
             const input = document.querySelector('#fteWbBody input[data-fte-key]');
@@ -170,11 +184,14 @@ def test_norm_edit_shows_the_what_if_tray_and_revert_clears_it(browser_page):
         }""")
     assert changed, "geen bewerkbare bemensingsnorm gevonden in de tabel"
 
-    expect(page.locator("#fteWhatIfTray")).to_be_visible()
-    assert page.locator("#fteWhatIfList > div").count() == 1
+    expect(page.locator("#fteChanges")).to_be_visible()
+    page.locator("#fteChangesToggle").click()
+    expect(page.locator('#fteChangesList [data-fte-change^="norm:"]')).to_have_count(1)
 
     page.evaluate("() => revertFteNorms()")
-    expect(page.locator("#fteWhatIfTray")).to_be_hidden()
+    page.wait_for_function(
+        "() => _fteChangeList().filter(c => c.kind === 'norm').length === 0", timeout=15000)
+    assert _bar_matches_changes(page)
     assert page.js_errors == []
 
 
@@ -192,7 +209,7 @@ def test_reopening_the_tab_refreshes_and_keeps_the_what_if(browser_page):
                 input.value = '3';
                 input.dispatchEvent(new Event('change', { bubbles: true }));
             }""")
-    expect(page.locator("#fteWhatIfTray")).to_be_visible()
+    expect(page.locator("#fteChanges")).to_be_visible()
 
     # Tabblad verlaten en terugkomen haalt nieuwe data op; de wat-als komt
     # uit de sessie terug.
@@ -202,7 +219,7 @@ def test_reopening_the_tab_refreshes_and_keeps_the_what_if(browser_page):
         "() => document.querySelectorAll('#fteWbBody tr').length > 0", timeout=30000)
 
     assert page.evaluate("() => Object.keys(_fteState.overrides).length") == 1
-    expect(page.locator("#fteWhatIfTray")).to_be_visible()
+    expect(page.locator("#fteChanges")).to_be_visible()
     assert page.evaluate(
         "() => document.querySelector('#fteWbBody input[data-fte-key]').value") == "3"
 
@@ -228,7 +245,7 @@ def test_invalid_norm_is_refused_without_touching_the_dirty_state(browser_page):
         }""")
     assert page.evaluate("() => Object.keys(_fteState.overrides).length") == 0
     assert [u for u in posted if "/api/fte/norm_overrides" in u] == [],         "een geweigerde invoer mag geen wat-als POSTen"
-    expect(page.locator("#fteWhatIfTray")).to_be_hidden()
+    assert _norm_changes(page) == 0 and _bar_matches_changes(page)
 
 
 def test_workbench_knows_the_master_version_it_is_based_on(browser_page):
@@ -307,9 +324,10 @@ def test_wat_als_werkstroom_direct_resultaat_en_terugzetten(browser_page):
         target["rowId"])
     assert source == "wat-als"
 
-    # Het paneel rechtsonder toont oud → nieuw.
-    expect(page.locator("#fteWhatIfTray")).to_be_visible()
-    tray = page.locator("#fteWhatIfList").inner_text()
+    # De balk onderaan toont oud → nieuw.
+    expect(page.locator("#fteChanges")).to_be_visible()
+    page.locator("#fteChangesToggle").click()
+    tray = page.locator("#fteChangesList").inner_text()
     assert "→" in tray, tray
 
     # Terugzetten herstelt alles exact. Wachten op de TOESTAND: expect_response
@@ -321,5 +339,65 @@ def test_wat_als_werkstroom_direct_resultaat_en_terugzetten(browser_page):
         "(id) => _fteAgg(_fteState.data.lines.find(l => `${l.category}:${l.key}` === id).fte, 'avg')",
         target["rowId"])
     assert abs(restored - base_fte) < 0.01
-    expect(page.locator("#fteWhatIfTray")).to_be_hidden()
+    assert _norm_changes(page) == 0 and _bar_matches_changes(page)
     assert page.js_errors == []
+
+
+def test_an_edit_shows_what_it_moved_and_what_it_was(browser_page):
+    """Een wijziging moet te zien zijn op de plek waar ze gemaakt wordt: de
+    cellen die bewogen lichten op, onder het veld staat wat de norm was, de
+    cursor zit weer in het veld, en de balk onderaan telt de wijziging met het
+    effect. Een ander bereik kiezen is geen wijziging en laat niets oplichten."""
+    page = browser_page
+    _open_workbench(page)
+    target = page.evaluate(
+        """() => { const l = _fteState.data.lines.find(l => l.category === 'group' && !l.combination_id
+                                                       && _fteAgg(l.fte, 'avg') > 0.05);
+                   return l ? { key: String(l.key), value: l.operators_per_hour } : null; }""")
+    assert target, "geen groep met FTE in deze fixture"
+    row = f'#fteWbBody tr[data-fte-row="group:{target["key"]}"]'
+    try:
+        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+            page.evaluate(
+                """([key, value]) => {
+                    const input = [...document.querySelectorAll('#fteWbBody input[data-fte-key]')]
+                        .find(i => i.dataset.fteKey === key && i.dataset.fteCat === 'group');
+                    input.focus();
+                    input.value = String(value);
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }""", [target["key"], target["value"] + 1])
+        page.wait_for_function("(key) => !!_fteState.overrides[key]", arg=target["key"], timeout=15000)
+
+        expect(page.locator(f"{row} td.fte-flash").first).to_be_attached()
+        expect(page.locator(f"{row} [data-fte-was]")).to_have_text(re.compile(r"^was "))
+        page.wait_for_function(
+            "(key) => !!document.activeElement && !!document.activeElement.dataset"
+            " && document.activeElement.dataset.fteKey === key", arg=target["key"], timeout=5000)
+
+        expect(page.locator("#fteChanges")).to_be_visible()
+        expect(page.locator("#fteChangesToggle")).to_contain_text("wijziging")
+        expect(page.locator("#fteChangesEffect")).to_contain_text("FTE")
+        # De balk staat in beeld, niet onderaan de pagina waar je hem niet ziet.
+        box = page.locator("#fteChanges").bounding_box()
+        assert box["y"] >= 0 and box["y"] + box["height"] <= page.viewport_size["height"], box
+
+        page.evaluate("() => setFteRange('next3')")
+        assert page.locator("#fteWbBody td.fte-flash").count() == 0
+        page.evaluate("() => setFteRange('all')")
+    finally:
+        with page.expect_response(lambda r: "/api/fte/norm_overrides" in r.url and r.ok):
+            page.evaluate("() => revertFteNorms()")
+    assert page.js_errors == []
+
+
+def test_kpi_tiles_stand_on_one_row(browser_page):
+    """De zes tegels horen naast elkaar. Het vaste stijlblad kent de klasse
+    daarvoor niet; de pagina brengt de regel zelf mee. Zonder die regel staan
+    ze in twee rijen en schuift de werkbanktabel een scherm naar beneden."""
+    page = browser_page
+    _open_workbench(page)
+    tops = page.evaluate(
+        "() => [...document.querySelectorAll('#fteBody .kpi-card')].slice(0, 6)"
+        ".map(e => Math.round(e.getBoundingClientRect().top))")
+    assert len(tops) == 6 and len(set(tops)) == 1, tops
+

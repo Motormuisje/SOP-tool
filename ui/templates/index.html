@@ -838,7 +838,6 @@
         .fte-dock-open #fteWbHead th:nth-child(3), .fte-dock-open #fteWbBody td:nth-child(3),
         .fte-dock-open #fteWbHead th:nth-child(5), .fte-dock-open #fteWbBody td:nth-child(5) { display: none; }
         .fte-dock-open .fte-pick-hint { display: none; }
-        .fte-dock-open #fteWhatIfTray { display: none !important; }
         .fte-row-pick { cursor: pointer; }
         .fte-row-pick:hover > td { background: rgba(59,130,246,0.10); }
         .fte-row-pick.fte-row-active > td { background: rgba(245,158,11,0.10); box-shadow: inset 3px 0 0 #f59e0b; }
@@ -868,6 +867,74 @@
         #fteCombineBtn.on { background: #f59e0b; color: #0f172a; border-color: #f59e0b; font-weight: 600; }
         .fte-link { color: #60a5fa; font-size: 0.6875rem; }
         .fte-link:hover { color: #bfdbfe; }
+        /* Opmaakklassen die de werkbank gebruikt maar die het vaste stijlblad
+           niet bevat. Beperkt tot dit tabblad: de rest van de pagina verandert
+           er niet door. Zonder deze regels stonden de zes tegels in twee rijen
+           en de matrix en de grafiek onder elkaar in plaats van naast elkaar. */
+        @media (min-width: 1024px) { #fte-tab .lg\:grid-cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+        @media (min-width: 1280px) { #fte-tab .xl\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        #fte-tab .text-\[10px\] { font-size: 0.625rem; line-height: 1.4; }
+        #fte-tab .text-\[11px\] { font-size: 0.6875rem; line-height: 1.45; }
+        #fte-tab .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #fte-tab .overflow-hidden { overflow: hidden; }
+        #fte-tab .w-16 { width: 4rem; }
+        #fte-tab .w-24 { width: 6rem; }
+        #fte-tab .w-36 { width: 9rem; }
+        #fte-tab .mb-0\.5 { margin-bottom: 0.125rem; }
+        #fte-tab .mt-0\.5 { margin-top: 0.125rem; }
+        #fte-tab .pl-5 { padding-left: 1.25rem; }
+        #fte-tab .list-disc { list-style-type: disc; }
+        #fte-tab .underline { text-decoration-line: underline; }
+        #fte-tab .decoration-dotted { text-decoration-style: dotted; }
+        #fte-tab .tracking-wider { letter-spacing: 0.05em; }
+        #fte-tab .align-middle { vertical-align: middle; }
+        #fte-tab .border-l { border-left-width: 1px; }
+        #fte-tab .border-separate { border-collapse: separate; }
+        #fte-tab .border-amber-400\/70 { border-color: rgba(251,191,36,0.7); }
+        #fte-tab .border-amber-500\/40 { border-color: rgba(245,158,11,0.4); }
+        #fte-tab .border-amber-500\/60 { border-color: rgba(245,158,11,0.6); }
+        #fte-tab .border-red-500\/60 { border-color: rgba(239,68,68,0.6); }
+        #fte-tab .bg-slate-800\/60 { background-color: rgba(30,41,59,0.6); }
+        #fte-tab .hover\:bg-slate-800\/60:hover { background-color: rgba(30,41,59,0.6); }
+        #fte-tab .hover\:bg-blue-500:hover { background-color: #3b82f6; }
+        #fte-tab .hover\:text-amber-100:hover { color: #fef3c7; }
+        #fte-tab .hover\:text-red-100:hover { color: #fee2e2; }
+        #fte-tab .hover\:text-red-300:hover { color: #fca5a5; }
+        #fte-tab .hover\:text-slate-100:hover { color: #f1f5f9; }
+        #fte-tab .hover\:text-slate-300:hover { color: #cbd5e1; }
+        #fte-tab .accent-amber-500 { accent-color: #f59e0b; }
+        /* Compacte rijen: de hint 'bewerk' staat op de regel zelf en alleen bij
+           aanwijzen, in plaats van op een tweede regel in elke rij. */
+        #fteWbBody td:first-child { position: relative; padding-right: 62px; }
+        #fteWbBody .fte-pick-hint { position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+                                    float: none; margin: 0; visibility: hidden; }
+        #fteWbBody .fte-row-pick:hover .fte-pick-hint { visibility: visible; }
+        .fte-dock-open #fteWbBody td:first-child { padding-right: 6px; }   /* de hint is weg zolang het paneel open is */
+        .fte-was { display: block; font-size: 0.625rem; color: #fbbf24; line-height: 1.2; }
+        /* Wat door de laatste wijziging veranderde, licht even op. */
+        @keyframes fteFlash { 0% { background: rgba(250,204,21,0.42); } 100% { background: transparent; } }
+        .fte-flash { animation: fteFlash 1.6s ease-out; }
+        /* De wijzigingen van deze sessie: één balk onderaan het tabblad. */
+        .fte-changes { background: rgba(15,23,42,0.97); border: 1px solid rgba(245,158,11,0.45); border-radius: 12px;
+                       box-shadow: 0 12px 40px rgba(0,0,0,0.45); }
+        .fte-changes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; font-size: 0.75rem; }
+        .fte-changes-count { font-weight: 600; color: #fcd34d; background: transparent; border: none; cursor: pointer; padding: 2px 4px; }
+        .fte-changes-count:hover { color: #fde68a; }
+        .fte-changes-effect { color: #cbd5e1; }
+        .fte-changes-list { max-height: 34vh; overflow-y: auto; padding: 8px 12px 2px; border-bottom: 1px solid #334155; }
+        .fte-change-row { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; font-size: 0.75rem; }
+        .fte-change-what { flex: 0 0 6.5rem; color: #94a3b8; }
+        .fte-change-name { flex: 1 1 12rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; }
+        .fte-change-val { flex: 0 0 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #fcd34d; white-space: nowrap; }
+        .fte-change-scope { flex: 0 0 13rem; color: #64748b; font-size: 0.6875rem; }
+        @media (max-width: 900px) {
+            .fte-change-row { flex-wrap: wrap; }
+            .fte-change-what { flex-basis: auto; }
+            .fte-change-name { flex-basis: 100%; white-space: normal; }
+            .fte-change-scope { flex: 1 1 100%; }
+        }
+        .fte-x { color: #94a3b8; background: transparent; border: none; font-size: 1.25rem; line-height: 1; padding: 0 4px; cursor: pointer; }
+        .fte-x:hover { color: #f1f5f9; }
         /* ===== LEESBAARHEID: volle breedte, grotere tekst ===== */
         /* De tekst groeit mee met de schermbreedte: gewoon tot ongeveer 1700 px,
            een achtste groter op 1920 px, hoogstens een kwart groter. */
@@ -1578,21 +1645,6 @@
                         Klik een regel om bemensing, tarief en doorzet van die regel te bekijken en aan te passen.</p>
                 </div>
 
-                <!-- Wat-als-paneel rechtsonder: de wijzigingen van het experiment,
-                     met de twee uitgangen (masterdata of terugzetten). Scenario's
-                     nemen de stand automatisch mee. -->
-                <div id="fteWhatIfTray" class="hidden" style="position:fixed;right:18px;bottom:18px;z-index:8900;width:300px">
-                    <div class="card rounded-xl p-4 border border-amber-500/40" style="background:rgba(15,23,42,0.97)">
-                        <p class="text-xs font-semibold text-amber-300 mb-2">Wat-als &mdash; rekent direct mee</p>
-                        <div id="fteWhatIfList" class="text-xs space-y-1 mb-3" style="max-height:180px;overflow-y:auto"></div>
-                        <div class="flex gap-2">
-                            <button onclick="saveFteNorms()" class="flex-1 text-xs bg-blue-600 hover:bg-blue-500 rounded px-2 py-1.5">Opslaan in masterdata</button>
-                            <button onclick="revertFteNorms()" class="text-xs bg-slate-700 hover:bg-slate-600 rounded px-2 py-1.5">Terugzetten</button>
-                        </div>
-                        <p class="text-[10px] text-slate-500 mt-2">Niet opslaan? Een scenario opslaan bewaart deze stand ook.</p>
-                    </div>
-                </div>
-
                 <div id="fteValuePanel" class="card rounded-xl p-6">
                     <h3 class="font-semibold mb-1">Doorwerking in de waardeketen</h3>
                     <p class="text-xs text-slate-500 mb-3">De 20 consolidatieregels blijven ongewijzigd; hieronder staat dezelfde
@@ -1600,6 +1652,26 @@
                     <!-- Wijzigingslog: de laatste bewerkingen met hun effect, en het totaal sinds tarra. -->
                     <div id="fteValueDelta" class="mb-3"></div>
                     <div class="overflow-auto"><table class="data-table w-full text-xs"><thead id="fteValueHead"></thead><tbody id="fteValueBody"></tbody></table></div>
+                </div>
+
+                <!-- De wijzigingen van deze sessie. Ze rekenen meteen mee; wat
+                     ermee gebeurt (masterdata, scenario, terugzetten) kies je
+                     aan het eind met Afronden. De balk staat vast onderaan het
+                     venster, boven de statusregel, zolang je in dit tabblad
+                     werkt; _fteChangesPlace legt hem onder de inhoud. -->
+                <div id="fteChanges" class="hidden" style="position:fixed;bottom:46px;z-index:35">
+                    <div class="fte-changes">
+                        <div id="fteChangesList" class="fte-changes-list hidden"></div>
+                        <div class="fte-changes-bar">
+                            <button type="button" id="fteChangesToggle" class="fte-changes-count" onclick="toggleFteChanges()"
+                                aria-controls="fteChangesList" aria-expanded="false"
+                                title="Toon of verberg de lijst met wijzigingen"></button>
+                            <span id="fteChangesEffect" class="fte-changes-effect"></span>
+                            <span style="flex:1 1 auto"></span>
+                            <button type="button" class="fte-btn" onclick="revertFteChanges()">Alles terugzetten</button>
+                            <button type="button" id="fteFinishBtn" class="fte-btn-primary" onclick="openFteFinish()">Afronden&hellip;</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -3486,8 +3558,8 @@ function _wtTours() {
                 {
                     target: () => _wtAny('#fteWbBody input[data-fte-key]', '#fteWbBody'),
                     title: 'Een norm proberen',
-                    body: 'Typ een ander aantal operators per uur en druk Enter. De wijziging is een wat-als: ze rekent meteen mee en raakt de masterdata niet. In de lade die verschijnt kies je daarna Opslaan in masterdata of Terugzetten.',
-                    business: 'Eerst spelen, dan pas vastleggen.',
+                    body: 'Typ een ander aantal operators per uur en druk Enter. De wijziging is een wat-als: ze rekent meteen mee en raakt de masterdata niet. Wat ze bewoog licht even op; onder het veld staat wat de norm was.',
+                    business: 'Je ziet het effect op de plek waar je het veroorzaakt.',
                 },
                 {
                     target: () => _wtAny('#fteWbBody tr[data-fte-row]', '#fteWbBody'),
@@ -3500,6 +3572,12 @@ function _wtTours() {
                     title: 'Combineren',
                     body: 'Met Combineren kies je in de tabel de machines die één operatorpool delen en leg je de combinatie vast. Aan- en uitzetten doe je op Machine-inzet.',
                     business: 'Eén operator op twee machines: wat levert dat op?',
+                },
+                {
+                    target: () => _wtAny('#fteChanges .fte-changes-bar', '#fteWbHead', '#fteWbBody'),
+                    title: 'Wijzigingen en Afronden',
+                    body: 'Wijzig je een bemensingsnorm, een combinatie of de doorzet, dan verschijnt onderaan een balk met die wijzigingen en hun effect. Ze rekenen meteen mee. Met Afronden kies je aan het eind wat je ermee doet: opslaan in de masterdata, bewaren als scenario of terugzetten. Een loontarief of het bezettingsdoel gaat nog direct naar de masterdata.',
+                    business: 'Eerst spelen, aan het eind beslissen wat blijft.',
                 },
                 {
                     target: () => _wtAny('#fteValuePanel h3', '#fteValuePanel'),
@@ -14190,7 +14268,79 @@ let _fteState = { data: null, combinations: [], active: [], dirtyNorms: {}, mast
                   indirectDrivers: {} };
 let _fteWbChartInstance = null;
 
-async function loadFteWorkbench({ force = false } = {}) {
+// ── Eén volgorde voor alles wat de wat-als-stand leest of schrijft ───────
+// De server vervangt bij elke wijziging de HELE set (normen, combinaties) en
+// stuurt het volledige resultaat terug. Twee verzoeken die elkaar kruisen,
+// kunnen elkaars werk wegvegen of een verouderd resultaat laten staan. Daarom
+// gaat elke wijziging én elke herlading door één wachtrij: een stap begint
+// pas als de vorige is verwerkt en bouwt op wat de server toen bevestigde.
+// Een stap hoort bij de instantie waarin hij is gevraagd; staat er intussen
+// een andere instantie open, dan vervalt hij (de routes kennen geen sessie).
+let _fteChain = Promise.resolve();
+function _fteQueue(step, sid = state.activeSessionId) {
+    const run = () => (state.activeSessionId === sid ? step() : false);
+    const queued = _fteChain.then(run, run);
+    _fteChain = queued.catch(() => {});
+    return queued;
+}
+
+// Een verzoek in een stap van de wachtrij mag haar niet eeuwig ophouden: na
+// deze tijd geldt het als mislukt en volgt het herstel van de stap.
+const _FTE_STEP_TIMEOUT_MS = 180000;
+async function _fteRequest(url, options = {}) {
+    const control = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = control ? setTimeout(() => control.abort(), _FTE_STEP_TIMEOUT_MS) : null;
+    try {
+        const res = await fetch(url, control ? { ...options, signal: control.signal } : options);
+        const data = await res.json();
+        return { res, data };
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+// Na een verzoek waarvan de uitkomst onzeker is (het antwoord is zoek): de
+// stand van de server ophalen. Lukt ook dat niet, dan weet de pagina niet meer
+// wat de server heeft, en mag er geen wijziging vertrekken tot dat weer zo is.
+async function _fteRecover() {
+    if (await _fteLoadNow({ own: true })) return true;
+    _fteState.unsynced = true;
+    return false;
+}
+async function _fteSynced() {
+    if (!_fteState.unsynced) return true;
+    if (await _fteLoadNow({ own: true })) return true;
+    notify('De werkbank kon de stand van de server niet ophalen. De wijziging is niet verstuurd; probeer het opnieuw.', 'error', 7000);
+    return false;
+}
+
+// Een WIJZIGING van de wat-als: zij stuurt de hele set, dus zij vertrekt alleen
+// vanaf een stand die de server heeft bevestigd.
+function _fteMutate(step, sid = state.activeSessionId) {
+    return _fteQueue(async () => {
+        if (!(await _fteSynced())) return false;
+        // Het ophalen kan even hebben geduurd: hoort de stap nog bij deze instantie?
+        if (state.activeSessionId !== sid) return false;
+        return step();
+    }, sid);
+}
+
+// De wat-als-stand in één regel, om te zien of hij van buitenaf is veranderd.
+function _fteWhatIfSignature() {
+    const norms = Object.entries(_fteState.overrides || {})
+        .map(([code, spec]) => [code, spec ? Number(spec.operators_per_hour) : null])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    const active = [...(_fteState.active || [])].sort();
+    return { count: norms.length + active.length, text: JSON.stringify([norms, active]) };
+}
+
+function loadFteWorkbench(options = {}) {
+    return _fteQueue(() => _fteLoadNow(options));
+}
+
+// De lading zelf. Alleen aanroepen vanuit een stap die al in de wachtrij loopt
+// (of via loadFteWorkbench): zo kruist ze nooit een wijziging.
+async function _fteLoadNow({ force = false, flash = false, own = false } = {}) {
     // Van tabblad wisselen roept dit opnieuw aan. Onopgeslagen normen mogen
     // daarbij niet verdwijnen — maar de verversing blokkeren was erger: dan
     // bleef het tabblad na een herberekening of sessiewissel oude uren,
@@ -14198,30 +14348,68 @@ async function loadFteWorkbench({ force = false } = {}) {
     // de getypte normen als overlay (_fteOperators legt ze er bij het
     // tekenen overheen).
     const pending = force ? {} : { ...(_fteState.dirtyNorms || {}) };
+    const sid = state.activeSessionId;
+    // Een Afronden-venster van een andere instantie hoort hier niet meer, ook
+    // niet als deze lading mislukt.
+    if (_fteFinish.sessionId !== null && _fteFinish.sessionId !== sid) _fteFinishRefresh();
+    // Wat de werkbank van deze instantie aan wat-als kende. Alles wat hier
+    // gebeurt loopt door de wachtrij, dus de pagina kent de laatste stand van
+    // de server. Komt er nu iets anders terug, dan deed iets buiten de
+    // werkbank dat (een herberekening, Reset All, een geladen scenario) en
+    // hoort de planner dat te weten.
+    const sameInstance = _fteState.sessionId !== undefined && _fteState.sessionId === sid;
+    const before = sameInstance ? _fteWhatIfSignature() : null;
+    // Wist de pagina niet wat de server had (een eigen antwoord was zoek), dan
+    // zegt een verschil niet wie het veroorzaakte.
+    const unknownBefore = own || !!_fteState.unsynced;
     try {
-        const res = await fetch('/api/fte');
-        const data = await res.json();
+        const { res, data } = await _fteRequest('/api/fte');
+        // Intussen een andere instantie geopend: dit antwoord hoort daar niet bij.
+        if (state.activeSessionId !== sid) return false;
         if (!res.ok || data.error) {
             document.getElementById('fteEmpty').textContent = data.error || 'Werkbank niet beschikbaar.';
             document.getElementById('fteEmpty').classList.remove('hidden');
             document.getElementById('fteBody').classList.add('hidden');
-            return;
+            return false;
         }
         _fteState.data = data.fte;
         _fteState.combinations = data.combinations || [];
         _fteState.active = data.active_combinations || [];
         _fteState.masterVersion = data.master_version ?? null;
         _fteState.overrides = data.norm_overrides || {};
+        _fteState.sessionId = sid;
+        _fteState.unsynced = false;
+        // Wat een norm WAS komt van de server mee. Een andere instantie of een
+        // geladen scenario mag geen oude basis laten staan onder dezelfde sleutel.
+        const base = {};
         for (const [code, spec] of Object.entries(_fteState.overrides)) {
-            if (spec && spec.was !== undefined && !(code in _fteState.overrideBase)) {
-                _fteState.overrideBase[code] = spec.was;
-            }
+            if (spec && spec.was !== undefined) base[code] = spec.was;
+            else if (sameInstance && code in _fteState.overrideBase) base[code] = _fteState.overrideBase[code];
+        }
+        _fteState.overrideBase = base;
+        const replaced = !!before && before.count > 0 && before.text !== _fteWhatIfSignature().text;
+        if (replaced && !unknownBefore) {
+            notify('De wijzigingen van de werkbank zijn van buitenaf vervangen: door een herberekening, Reset All of een geladen scenario. '
+                   + 'De balk onderaan toont wat er nu staat.', 'warning', 9000);
+        } else if (replaced) {
+            notify('De werkbank heeft de stand van de server opnieuw opgehaald en die wijkt af van wat hier stond. '
+                   + 'De balk onderaan toont wat er nu staat.', 'info', 8000);
         }
         _fteState.dirtyNorms = pending;
         document.getElementById('fteEmpty').classList.add('hidden');
         document.getElementById('fteBody').classList.remove('hidden');
         _renderFtePeriodOptions();
+        if (flash) _fteState.flash = true;
         renderFteWorkbench();
+        // De doorzet-wijzigingen in de balk komen uit de machinegegevens. Staan
+        // er zulke wijzigingen, of is de stand van buitenaf vervangen, dan die
+        // gegevens opnieuw halen: de balk mag niets tonen wat er niet meer is.
+        const listsOee = !!(_machinesData && (_machinesData.machines || []).some(m => m.edit_meta && m.edit_meta.oee));
+        if ((listsOee || replaced) && !flash && typeof loadMachinesData === 'function') {
+            loadMachinesData().catch(() => {}).then(() => {
+                if (state.activeSessionId === sid && _activeTabName === 'fte') renderFteWorkbench();
+            }).catch(() => {});
+        }
         // Driverchips (vast/per ton/...) op de indirecte regels: best effort
         // uit de masterdata, één keer per paginabezoek — zonder store geeft
         // dit een 400, en die hoeft niet bij elke verversing opnieuw in de
@@ -14246,8 +14434,10 @@ async function loadFteWorkbench({ force = false } = {}) {
             notify('De werkbank is bijgewerkt; je niet-opgeslagen bemensingsnormen '
                    + 'staan er nog. Controleer ze voordat je opslaat.', 'warning', 7000);
         }
+        return true;
     } catch (err) {
         notify('Werkbank laden mislukt: ' + err, 'error', 5000);
+        return false;
     }
 }
 
@@ -14367,6 +14557,19 @@ function renderFteWorkbench() {
     _fteKpiSub('fteKpiCostSub', 'sum', null);
     _fteKpiSub('fteKpiTonsPerFteSub', 'avg', null);
     _fteRenderKpiCaveats();
+    // De tegels lichten mee op met wat een wijziging bewoog.
+    const kpiNow = {};
+    for (const id of ['fteKpiTotal', 'fteKpiIndirect', 'fteKpiStaffed', 'fteKpiUtilization', 'fteKpiCost', 'fteKpiTonsPerFte']) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        kpiNow[id] = el.textContent;
+        el.classList.remove('fte-flash');
+        if (_fteState.flash && _fteState.kpiSig && _fteState.kpiSig[id] !== undefined && _fteState.kpiSig[id] !== kpiNow[id]) {
+            void el.offsetWidth;                 // de animatie opnieuw laten beginnen
+            el.classList.add('fte-flash');
+        }
+    }
+    _fteState.kpiSig = kpiNow;
 
     const warnBox = document.getElementById('fteWarnings');
     const warnList = document.getElementById('fteWarningList');
@@ -14383,11 +14586,12 @@ function renderFteWorkbench() {
     _fteTrackChange();
     _renderFteTable(showMachines);
     _renderFteValuePanel();
-    _renderFteWhatIfTray();
+    _renderFteChanges();
     _fteRenderCombineBtn();
     if (_fteCombine.active) _fteCombineRender();
     else if (_fteDrawerMode === 'inspector' && _fteInspector.rowId) _fteInspectorRender();
     else if (_fteDrawerMode === 'master') _fteMasterFootRefresh();
+    _fteState.flash = false;                     // oplichten hoort bij één wijziging
 }
 
 // Sublabel onder een KPI-tegel: wat het getal IS (gemiddelde/som + bereik) en
@@ -14560,27 +14764,49 @@ function _renderFteCombinations() {
     }).join('');
 }
 
-async function toggleFteCombination(id, on) {
-    _fteNoteAction(`Combinatie ${id} ${on ? 'aan' : 'uit'}`);
-    const active = new Set(_fteState.active);
-    if (on) active.add(id); else active.delete(id);
+// Twee snelle klikken bouwden allebei op dezelfde oude lijst en de tweede
+// overschreef de eerste. In de wachtrij vertrekt elke wissel vanaf wat de
+// motor het laatst toepaste.
+function _fteSetCombinations(change, label, sid = state.activeSessionId) {
+    return _fteMutate(() => _fteSetCombinationsNow(change([...(_fteState.active || [])]), label), sid);
+}
+function toggleFteCombination(id, on) {
+    return _fteSetCombinations(active => {
+        const next = new Set(active);
+        if (on) next.add(id); else next.delete(id);
+        return [...next];
+    }, `Combinatie ${id} ${on ? 'aan' : 'uit'}`);
+}
+async function _fteSetCombinationsNow(active, label) {
+    const sid = state.activeSessionId;
+    _fteNoteAction(label);
     try {
-        const res = await fetch('/api/fte/combinations', {
+        const { res, data } = await _fteRequest('/api/fte/combinations', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ active_combinations: [...active] }),
         });
-        const data = await res.json();
-        if (!res.ok || data.error) { notify(data.error || 'Combinatie schakelen mislukt.', 'error', 5000); loadFteWorkbench(); return; }
+        if (state.activeSessionId !== sid) return false;
+        if (!res.ok || data.error) {
+            notify(data.error || 'Combinatie schakelen mislukt.', 'error', 5000);
+            // Eerst weten wat de server wél heeft; pas dan mag de volgende stap.
+            await _fteRecover();
+            return false;
+        }
         _fteState.data = data.fte;
         // De motor kan een combinatie weigeren (twee die dezelfde machine
         // claimen). We nemen over wat hij TOEPASTE, zodat het vinkje niet
         // aan blijft staan voor iets wat niet meerekent.
         _fteState.active = data.active_combinations || [];
+        _fteState.flash = true;
         renderFteWorkbench();
         const refused = (data.warnings || []).filter(w => w.includes('uitgezet'));
         if (refused.length) notify(refused.join(' · '), 'warning', 8000);
+        return true;
     } catch (err) {
         notify('Combinatie schakelen mislukt: ' + err, 'error', 5000);
+        // Het antwoord is zoek; de server kan de wissel wél hebben verwerkt.
+        await _fteRecover();
+        return false;
     }
 }
 
@@ -14640,7 +14866,7 @@ async function _fteMasterPatch(dataset, value, baseVersion) {
     });
     const data = await res.json();
     if (res.status === 409) {
-        notify('Iemand anders heeft deze masterdata net gewijzigd. De lijst is herladen; controleer en sla opnieuw op.', 'warning', 8000);
+        notify('Iemand anders heeft deze masterdata net gewijzigd. Er is niets opgeslagen; controleer de actuele stand en probeer opnieuw.', 'warning', 8000);
         return null;
     }
     if (!res.ok || data.error) { notify(data.error || 'Opslaan mislukt.', 'error', 6000); return null; }
@@ -14650,17 +14876,23 @@ async function _fteMasterPatch(dataset, value, baseVersion) {
 }
 // De draaiende engine leest de F2-CF-datasets opnieuw in (bestaande route);
 // de sessie-wat-als en de actieve combinaties blijven staan.
-async function _fteRefreshWorkbench() {
+function _fteRefreshWorkbench(options = {}) {
+    return _fteQueue(() => _fteRefreshNow(options));
+}
+// Alleen vanuit een stap in de wachtrij (of via _fteRefreshWorkbench).
+async function _fteRefreshNow({ flash = false, quiet = false } = {}) {
+    const sid = state.activeSessionId;
     try {
-        const res = await fetch('/api/fte/refresh', { method: 'POST' });
-        const data = await res.json();
-        if (!res.ok || data.error) { notify(data.error || 'Werkbank verversen mislukt.', 'error', 5000); return false; }
+        const { res, data } = await _fteRequest('/api/fte/refresh', { method: 'POST' });
+        if (state.activeSessionId !== sid) return false;
+        if (!res.ok || data.error) { if (!quiet) notify(data.error || 'Werkbank verversen mislukt.', 'error', 5000); return false; }
         _fteState.data = data.fte;
         _fteState.combinations = data.combinations || _fteState.combinations;
         _fteState.masterVersion = data.master_version ?? _fteState.masterVersion;
+        if (flash) _fteState.flash = true;
         renderFteWorkbench();
         return true;
-    } catch (err) { notify('Werkbank verversen mislukt: ' + err, 'error', 5000); return false; }
+    } catch (err) { if (!quiet) notify('Werkbank verversen mislukt: ' + err, 'error', 5000); return false; }
 }
 
 // ── Het gedockte paneel ──────────────────────────────────────────────────
@@ -14708,7 +14940,7 @@ function closeFteDrawer() {
     const b = document.getElementById('fteDockBody'); if (b) b.innerHTML = '';
     const f = document.getElementById('fteDockFoot'); if (f) f.innerHTML = '';
     _renderFteTable(document.getElementById('fteShowMachines')?.checked);
-    _renderFteWhatIfTray();
+    _renderFteChanges();
     _fteRenderCombineBtn();
 }
 document.addEventListener('keydown', e => {
@@ -14728,11 +14960,17 @@ function _fteDockPlace() {
     // Niet hoger dan het venster, en niet voorbij de onderrand van de
     // tabelstrook: het paneel hoort bij de tabel en hangt niet over de
     // kaarten eronder. Wordt de rest te klein, dan is de tabel weg: verbergen.
-    const room = Math.min(window.innerHeight - top - 12, r.bottom - top);
+    // ... en niet over de wijzigingenbalk onderaan het venster heen.
+    const bar = document.getElementById('fteChanges');
+    const floor = bar && !bar.classList.contains('hidden') && bar.offsetHeight
+        ? bar.getBoundingClientRect().top : window.innerHeight;
+    const room = Math.min(floor - top - 12, r.bottom - top);
     dock.style.width = w + 'px';
     dock.style.left = Math.round(r.right - w) + 'px';
     dock.style.top = Math.round(top) + 'px';
-    dock.style.maxHeight = Math.max(320, Math.round(room)) + 'px';
+    // Met de balk in beeld is haar bovenrand een harde grens; zonder balk mag
+    // het paneel zoals altijd minstens 320 hoog zijn.
+    dock.style.maxHeight = Math.max(floor < window.innerHeight ? 160 : 320, Math.round(room)) + 'px';
     dock.style.visibility = (room < 160 || r.top > window.innerHeight - 24) ? 'hidden' : '';
 }
 function _fteDockUnplace() {
@@ -14884,23 +15122,18 @@ function _fteIsAssumed(l) { return l.operators_source === 'default' && l.categor
 function _fteIsSilentZero(l) { return l.category !== 'machine' && _fteAgg(l.fte, 'avg') > 0.005 && _fteAgg(l.cost) === 0; }
 function _fteRateOf(rec) { return rec ? Number(rec.cost_per_fte_per_year || 0) : null; }
 
-// Het wat-als-blok in de paneelvoet. Zolang een paneel open is verbergt de
-// CSS de zwevende lade, dus élk paneeltype moet dit blok tonen (audit F6).
+// De voet van het paneel wijst naar de wijzigingenbalk. Het paneel kan de
+// balk afdekken, dus élk paneeltype toont hoeveel wijzigingen er staan en
+// leidt naar Afronden (audit F6).
 function _fteWhatIfFootHtml() {
-    const norms = Object.entries(_fteState.overrides || {});
-    if (!norms.length) return '';
-    const lines = _fteState.data?.lines || [];
-    const nameOf = code => (lines.find(l => String(l.key) === String(code)) || {}).label || code;
-    return `<div class="fte-dock-whatif">
-        <p class="text-xs font-semibold text-amber-300 mb-1">Wat-als in deze sessie <span class="text-slate-500 font-normal">(${norms.length})</span></p>
-        <div class="text-xs mb-2" style="max-height:110px;overflow-y:auto">${norms.map(([code, spec]) => {
-            const base = _fteState.overrideBase[code] ?? spec.was;
-            return `<div class="flex justify-between gap-3"><span class="text-slate-300 truncate">${escapeHtml(nameOf(code))}</span>
-                <span class="font-mono text-amber-300 whitespace-nowrap">${base === undefined ? '' : _fmtNlNum(base, 2) + ' → '}${_fmtNlNum(spec.operators_per_hour, 2)}</span></div>`;
-        }).join('')}</div>
-        <div class="flex gap-2"><button onclick="saveFteNorms()" class="fte-btn-primary" style="flex:1">Opslaan in masterdata</button>
-            <button onclick="revertFteNorms()" class="fte-btn">Terugzetten</button></div>
-        <p class="text-[10px] text-slate-500 mt-1">Niet opslaan? Een scenario opslaan bewaart deze stand ook.</p></div>`;
+    const n = _fteChangeList().length;
+    if (!n) return '';
+    return `<div class="fte-dock-whatif" data-fte-foot-changes>
+        <div class="flex items-center justify-between gap-3">
+            <span class="text-xs font-semibold text-amber-300">${n} ${n === 1 ? 'wijziging' : 'wijzigingen'} in deze sessie</span>
+            <button onclick="openFteFinish()" class="fte-btn-primary">Afronden&hellip;</button>
+        </div>
+        <p class="text-[10px] text-slate-500 mt-1">Normen, combinaties en doorzet rekenen meteen mee. Vastleggen of terugzetten doe je aan het eind, in de balk onderaan.</p></div>`;
 }
 function _fteMasterFootRefresh() {
     const f = document.getElementById('fteDockFoot');
@@ -14963,7 +15196,7 @@ function _fteInspectorRender() {
                        combination: 'combinatie', default: 'aanname 1,0', 'wat-als': 'wat-als' }[line.operators_source]
                      || line.operators_source || '—';
     html += sec('norm', 'Bemensing',
-        editable ? 'Wat-als van deze sessie: Enter en het rekent direct mee. Vastleggen via het blok onderaan.'
+        editable ? 'Wat-als van deze sessie: Enter en het rekent direct mee. Vastleggen doe je aan het eind, met Afronden.'
                  : 'Deze regel volgt haar combinatie of activiteit; de norm staat daar.',
         `<div class="fte-ins-row">
             <label>Operators per draaiuur</label>
@@ -15075,8 +15308,8 @@ function _fteInspectorRender() {
     }
 
     body.innerHTML = html;
-    // Wat-als van deze sessie in de voet van het paneel (de zwevende lade
-    // blijft verborgen zolang het paneel open is: niets overlapt elkaar).
+    // De wijzigingen van deze sessie in de voet van het paneel: hoeveel het er
+    // zijn, met de weg naar Afronden.
     document.getElementById('fteDockFoot').innerHTML = _fteWhatIfFootHtml()
         + '<p>Norm, doorzet en combinaties = wat-als van deze sessie (reizen mee in een scenario). Tarief = masterdata: geldt na opslaan voor alle instanties; de werkbank ververst meteen. Esc sluit.</p>';
     if (_fteInspector.section) {
@@ -15115,7 +15348,7 @@ async function _fteInspectorSaveRate(fg) {
     if (!saved) { _fteInspector.labor = fresh; _fteInspectorRender(); return; }
     _fteInspector.draft.rate = null;
     _fteInspector.labor = await _fteMasterGet('labor_rates').catch(() => fresh);
-    await _fteRefreshWorkbench();
+    await _fteRefreshWorkbench({ flash: true });
     notify(`Tarief voor "${fg}" opgeslagen (masterdata versie ${saved.version}); werkbank ververst.`, 'success', 4500);
 }
 
@@ -15197,11 +15430,17 @@ async function _fteInspectorApplyThroughput(code) {
 async function _fteInspectorResetThroughput(code) {
     const m = _fteMachineInfo(code);
     const meta = m && m.edit_meta && m.edit_meta.oee;
-    if (!meta) return;
-    await _fteInspectorPostOee(code, Number(meta.original) / 100, { reset: true });
+    if (!meta) return true;                      // niets terug te zetten
+    return _fteInspectorPostOee(code, Number(meta.original) / 100, { reset: true });
+}
+// Een terugzetting mag niet stil vervallen omdat er nog een doorzet-verzoek
+// loopt: wacht tot dat klaar is.
+async function _fteWaitTpIdle() {
+    for (let n = 0; n < 900 && _fteTpBusy; n++) await new Promise(resolve => setTimeout(resolve, 100));
+    return !_fteTpBusy;
 }
 async function _fteInspectorPostOee(code, oee, { from, to, reset = false } = {}) {
-    if (_fteTpBusy) return;   // dubbelklik of Enter+klik: één verzoek tegelijk
+    if (_fteTpBusy) return false;   // dubbelklik of Enter+klik: één verzoek tegelijk
     _fteTpBusy = true;
     _fteNoteAction(reset ? `Doorzet ${code} terug naar origineel` : `Doorzet ${code}: ${_fmtNlNum(from, 1)} → ${_fmtNlNum(to, 1)} t/u`);
     const m = _fteMachineInfo(code);
@@ -15213,7 +15452,7 @@ async function _fteInspectorPostOee(code, oee, { from, to, reset = false } = {})
             body: JSON.stringify({ machine: code, field: 'oee', value: oee }),
         });
         const out = await res.json();
-        if (!res.ok || out.error) { notify(out.error || 'Doorzet toepassen mislukt.', 'error', 5000); return; }
+        if (!res.ok || out.error) { notify(out.error || 'Doorzet toepassen mislukt.', 'error', 5000); return false; }
         if (typeof _machinesUndoDepth !== 'undefined') { _machinesUndoDepth = out.undo_depth || 0; _machinesRedoDepth = out.redo_depth || 0; }
         if (before && m && typeof _buildMachineDeltaSummary === 'function') {
             _buildMachineDeltaSummary(before, out, [{
@@ -15225,14 +15464,16 @@ async function _fteInspectorPostOee(code, oee, { from, to, reset = false } = {})
         try { await _applyServerPayload(out, { deltaSource: 'plan', skipDeltaRecording: true, skipDashboard: true }); }
         catch (e) { console.warn('applyServerPayload na doorzet-edit:', e); }
         await loadMachinesData();
-        await loadFteWorkbench();
+        await loadFteWorkbench({ flash: true });
         const after = _fteEffScope(_fteMachineInfo(code));
         notify(reset
             ? `Doorzet ${code} terug naar origineel (OEE ${_fmtNlNum(oee * 100, 1)} %). Planning, bezetting en werkbank zijn meegerekend.`
             : `Doorzet ${code}: ${_fmtNlNum(from, 1)} → ${_fmtNlNum(after ?? to, 1)} t/u (OEE ${_fmtNlNum(oee * 100, 1)} %). Planning, bezetting en werkbank zijn meegerekend; ongedaan maken kan hier of op de Machines-tab.`,
             'success', 6000);
+        return true;
     } catch (err) {
         notify('Doorzet toepassen mislukt: ' + err, 'error', 5000);
+        return false;
     } finally {
         _fteTpBusy = false;
         if (typeof setBusy === 'function') setBusy(false);
@@ -15762,6 +16003,18 @@ async function _fteCombinationDelete(id) {
 
 // Eén rij van de werkbanktabel. Gedeeld door groeps-, machine- en indirecte
 // regels zodat kolommen nooit uit de pas lopen.
+// Onder een wat-als-norm staat wat ze was, zodat oud en nieuw op de regel zelf staan.
+function _fteWasHtml(line) {
+    if (line.operators_source !== 'wat-als') return '';
+    const spec = (_fteState.overrides || {})[line.key];
+    const base = _fteState.overrideBase[line.key] ?? (spec ? spec.was : undefined);
+    return base === undefined ? '' : `<span class="fte-was" data-fte-was>was ${_fmtNlNum(base, 2)}</span>`;
+}
+// De sleutel staat achter de naam; is de naam de sleutel, dan één keer.
+function _fteKeyHtml(line) {
+    return String(line.label) === String(line.key) ? '' : `<span class="text-slate-500"> · ${escapeHtml(line.key)}</span>`;
+}
+
 function _fteRowHtml(line, { indent = false, hidden = false, chevron = '' } = {}) {
     const hours = _fteAgg(line.hours);
     const available = _fteAgg(line.available_hours);
@@ -15783,7 +16036,7 @@ function _fteRowHtml(line, { indent = false, hidden = false, chevron = '' } = {}
         ? `<input type="text" value="${escapeHtml(_fteInputNum(operators, 2))}"
              class="bg-slate-700 rounded px-2 py-0.5 w-20 text-right ${dirty ? 'ring-1 ring-amber-400' : ''} ${line.operators_source === 'wat-als' ? 'fte-dirty' : ''}"
              data-fte-cat="${escapeHtml(line.category)}" data-fte-key="${escapeHtml(line.key)}"
-             onclick="event.stopPropagation()" onchange="onFteNormEdit(this)">`
+             onclick="event.stopPropagation()" onchange="onFteNormEdit(this)">${_fteWasHtml(line)}`
         : _fmtNlNum(operators, 3);
 
     // Bron als chip. 'default' is geen etiket maar een uitnodiging: de motor
@@ -15849,9 +16102,9 @@ function _fteRowHtml(line, { indent = false, hidden = false, chevron = '' } = {}
 
     const labelCell = chevron
         ? `<button class="text-left w-full" onclick="event.stopPropagation();toggleFteGroup('${_jsArg(line.key)}')">${chevron}
-             ${escapeHtml(line.label)}<span class="text-slate-500"> · ${escapeHtml(line.key)}</span></button>${labelExtra}`
+             ${escapeHtml(line.label)}${_fteKeyHtml(line)}</button>${labelExtra}`
         : `${combining && line.category === 'machine' ? _fteCombineBoxHtml(line) : (indent ? '<span class="inline-block w-4"></span>' : '')}${escapeHtml(line.label)}
-           <span class="text-slate-500"> · ${escapeHtml(line.key)}</span>${labelExtra}`;
+           ${_fteKeyHtml(line)}${labelExtra}`;
 
     // Een groep waarvan álle machines in een actieve combinatie zitten heeft
     // haar bemensing daarheen verhuisd: de nul is geen fout maar een verwijzing.
@@ -15944,6 +16197,19 @@ function _renderFteTable(showMachines) {
 
     body.innerHTML = html.join('')
         || '<tr><td colspan="9" class="text-center p-4 text-slate-500">Geen regels</td></tr>';
+
+    // Wat door de laatste wijziging veranderde, licht even op: uren,
+    // benutting, FTE en loonkosten per regel. Alleen na een bewerking; een
+    // ander bereik of een andere maand kiezen laat niets oplichten.
+    const cols = [3, 5, 6, 7];
+    const sig = {};
+    body.querySelectorAll('tr[data-fte-row]').forEach(tr => {
+        const now = cols.map(i => (tr.children[i] ? tr.children[i].textContent.trim() : ''));
+        const before = _fteState.flash && _fteState.rowSig ? _fteState.rowSig[tr.dataset.fteRow] : null;
+        if (before) now.forEach((value, n) => { if (value !== before[n]) tr.children[cols[n]].classList.add('fte-flash'); });
+        sig[tr.dataset.fteRow] = now;
+    });
+    _fteState.rowSig = sig;
 }
 
 async function onFteNormEdit(input) {
@@ -15953,6 +16219,7 @@ async function onFteNormEdit(input) {
     // expliciete keuze: opslaan in de masterdata of bewaren als scenario.
     const category = input.dataset.fteCat;
     const key = input.dataset.fteKey;
+    const inDock = !!(input.closest && input.closest('#fteDock'));
     const parsed = parseLocaleNumber(String(input.value).trim());
     if (Number.isNaN(parsed) || parsed < 0) {
         notify('Operators per uur moet een getal ≥ 0 zijn.', 'error', 4000);
@@ -15961,31 +16228,43 @@ async function onFteNormEdit(input) {
     }
     const line = (_fteState.data.lines || []).find(l => l.category === category && l.key === key);
     if (!line) return;
-    _fteNoteAction(`Norm ${line.label}: ${_fmtNlNum(line.operators_per_hour, 2)} → ${_fmtNlNum(parsed, 2)}`);
-    // Basiswaarde vastleggen vóór de eerste override, zodat het paneel
-    // 'oud → nieuw' kan tonen en terug-naar-oud de override opruimt.
-    if (!(key in _fteState.overrideBase) && line.operators_source !== 'wat-als') {
-        _fteState.overrideBase[key] = line.operators_per_hour;
-    }
-    const base = _fteState.overrideBase[key]
-        ?? (_fteState.overrides[key] ? _fteState.overrides[key].was : undefined);
-    const send = () => {
-        const next = { ..._fteState.overrides };
-        if (base !== undefined && Math.abs(parsed - base) < 1e-9) {
-            delete next[key];
-        } else {
-            next[key] = { operators_per_hour: parsed,
-                          scope: category === 'machine' ? 'machine' : 'group',
-                          // 'was' reist mee zodat het paneel na een herlaad
-                          // nog steeds oud → nieuw kan tonen en terugtypen
-                          // van de oude waarde de override opruimt.
-                          ...(base !== undefined ? { was: base } : {}) };
+    const label = `Norm ${line.label}: ${_fmtNlNum(line.operators_per_hour, 2)} → ${_fmtNlNum(parsed, 2)}`;
+    const sent = await _fteMutate(() => {
+        // Wat de norm WAS hoort bij de stand op het moment dat deze stap aan de
+        // beurt is: een opslag ervóór kan de basis hebben verlegd. Vastleggen
+        // vóór de eerste override, zodat het paneel 'oud → nieuw' kan tonen en
+        // terugtypen van de oude waarde de override opruimt.
+        const current = (_fteState.data.lines || []).find(l => l.category === category && l.key === key);
+        if (!(key in _fteState.overrideBase) && current && current.operators_source !== 'wat-als') {
+            _fteState.overrideBase[key] = current.operators_per_hour;
         }
+        const base = _fteState.overrideBase[key]
+            ?? (_fteState.overrides[key] ? _fteState.overrides[key].was : undefined);
+        // Altijd de getypte waarde versturen, ook als ze gelijk lijkt aan de
+        // oude: de server vergelijkt met de norm uit de masterdata en laat een
+        // wat-als die niets verandert vallen. De basis hier kan verouderd zijn
+        // (na een opslag of een verloren antwoord); weggooien op grond daarvan
+        // liet de motor dan met een andere norm rekenen dan de planner typte.
+        const next = { ..._fteState.overrides };
+        next[key] = { operators_per_hour: parsed,
+                      scope: category === 'machine' ? 'machine' : 'group',
+                      // Voor een norm zonder masterdata-waarde is dit de basis.
+                      ...(base !== undefined ? { was: base } : {}) };
+        _fteNoteAction(label);
         return _postFteNormOverridesNow(next);
-    };
-    const chained = _fteNormPostChain.then(send, send);
-    _fteNormPostChain = chained.catch(() => {});
-    await chained;
+    });
+    // Niet verstuurd (een andere instantie staat open, of de stand van de
+    // server is onbekend): het veld mag geen waarde tonen die nergens staat.
+    if (sent === false) renderFteWorkbench();
+    // De tabel (en het paneel) zijn opnieuw getekend: zet de cursor terug in
+    // het veld waar de planner zat, zodat hij met het toetsenbord kan blijven
+    // doorspelen. Alleen als hij intussen nergens anders is gaan staan.
+    if (!document.activeElement || document.activeElement === document.body) {
+        const scope = inDock ? '#fteDock' : '#fteWbBody';
+        const again = [...document.querySelectorAll(`${scope} input[data-fte-key]`)]
+            .find(el => el.dataset.fteKey === key && el.dataset.fteCat === category);
+        if (again) { again.focus(); again.select(); }
+    }
     // Eerlijkheid op machinerijen: die zijn detail (MAX-groepen) en tellen
     // niet mee in de totalen — dat mag geen stille verrassing zijn.
     if (category === 'machine' && _fteState.overrides[key]) {
@@ -15995,26 +16274,36 @@ async function onFteNormEdit(input) {
     }
 }
 
-// POSTs serialiseren: twee snelle bewerkingen bouwden allebei op de oude
-// client-kopie en de tweede overschreef de eerste (lost update). De keten
-// zorgt dat elke POST pas vertrekt als de vorige is geland.
-let _fteNormPostChain = Promise.resolve();
-
+// Een vaste set wat-als-normen sturen, op zijn beurt in de wachtrij.
 function _postFteNormOverrides(overrides) {
-    const send = () => _postFteNormOverridesNow(overrides);
-    const next = _fteNormPostChain.then(send, send);
-    _fteNormPostChain = next.catch(() => {});
-    return next;
+    return _fteMutate(() => _postFteNormOverridesNow(overrides));
 }
 
+// Een wijziging OP de wat-als-normen: `change` krijgt de stand zoals de server
+// hem het laatst bevestigde, niet de stand van het moment waarop de gebruiker
+// klikte. Zo kan een terugzetting of een opslag een norm die er intussen bij
+// kwam niet meer wegvegen.
+function _fteNormMutate(change) {
+    return _fteMutate(() => {
+        const next = change({ ..._fteState.overrides });
+        for (const code of Object.keys(_fteState.overrideBase)) {
+            if (!(code in next)) delete _fteState.overrideBase[code];
+        }
+        return _postFteNormOverridesNow(next);
+    });
+}
+
+// Het verzoek zelf. Alleen vanuit een stap in de wachtrij.
 async function _postFteNormOverridesNow(overrides) {
+    const sid = state.activeSessionId;
     try {
-        const res = await fetch('/api/fte/norm_overrides', {
+        const { res, data } = await _fteRequest('/api/fte/norm_overrides', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ overrides }),
         });
-        const data = await res.json();
+        if (state.activeSessionId !== sid) return false;
         if (!res.ok || data.error) {
+            // Geweigerd vóór er iets veranderde: de stand van de pagina klopt nog.
             notify(data.error || 'Wat-als doorrekenen mislukt.', 'error', 5000);
             renderFteWorkbench();
             return false;
@@ -16024,127 +16313,475 @@ async function _postFteNormOverridesNow(overrides) {
         for (const code of Object.keys(_fteState.overrideBase)) {
             if (!(code in _fteState.overrides)) delete _fteState.overrideBase[code];
         }
+        // De basis die de server bepaalde (de norm uit de masterdata) gaat voor.
+        for (const [code, spec] of Object.entries(_fteState.overrides)) {
+            if (spec && spec.was !== undefined) _fteState.overrideBase[code] = spec.was;
+        }
+        _fteState.flash = true;
         renderFteWorkbench();
         return true;
     } catch (err) {
         notify('Wat-als doorrekenen mislukt: ' + err, 'error', 5000);
+        // Het antwoord is zoek; de server kan de wijziging wél hebben verwerkt.
+        // Eerst zijn stand ophalen, dan pas de volgende stap.
+        await _fteRecover();
         return false;
     }
 }
 
-// Het wat-als-paneel rechtsonder: houdt bij wat er in het experiment is
-// veranderd (oud → nieuw) en biedt de twee uitgangen — vastleggen in de
-// masterdata, of alles terugzetten. Scenario's nemen de stand vanzelf mee.
-function _renderFteWhatIfTray() {
-    const tray = document.getElementById('fteWhatIfTray');
-    if (!tray) return;
-    const entries = Object.entries(_fteState.overrides);
-    tray.classList.toggle('hidden', entries.length === 0);
-    if (!entries.length) return;
-    const lines = _fteState.data ? (_fteState.data.lines || []) : [];
-    const label = (code) => {
-        const line = lines.find(l => String(l.key) === String(code));
-        return line ? line.label : code;
-    };
-    document.getElementById('fteWhatIfList').innerHTML = entries.map(([code, spec]) => {
-        const base = _fteState.overrideBase[code] ?? (spec ? spec.was : undefined);
-        const from = base === undefined ? '' : `${_fmtNlNum(base, 2)} → `;
-        return `<div class="flex justify-between gap-3">
-            <span class="text-slate-300 truncate">${escapeHtml(label(code))}</span>
-            <span class="font-mono text-amber-300 whitespace-nowrap">${from}${_fmtNlNum(spec.operators_per_hour, 2)}</span>
-        </div>`;
-    }).join('');
+// ── De wijzigingen van deze sessie: één plek, afronden aan het eind ──────
+// Alles wat in de werkbank een wat-als van deze instantie is, staat in één
+// balk onderaan het tabblad: de bemensingsnormen, de combinaties die aanstaan
+// en de doorzet-aanpassingen. Een wijziging rekent meteen mee en blijft staan;
+// wat ermee gebeurt, kies je aan het eind (Afronden): vastleggen in de
+// masterdata, bewaren als scenario of terugzetten.
+const _fteChangesUi = { open: false };
+
+function _fteChangeList() {
+    const out = [];
+    const lines = (_fteState.data && _fteState.data.lines) || [];
+    const nameOf = code => (lines.find(l => String(l.key) === String(code)) || {}).label || code;
+    for (const [code, spec] of Object.entries(_fteState.overrides || {})) {
+        if (!spec) continue;
+        const base = _fteState.overrideBase[code] ?? spec.was;
+        out.push({ id: 'norm:' + code, kind: 'norm', key: code, what: 'Bemensing', name: nameOf(code),
+                   from: base === undefined ? '' : _fmtNlNum(base, 2), to: _fmtNlNum(spec.operators_per_hour, 2),
+                   raw: Number(spec.operators_per_hour), unit: 'operators/uur', master: true });
+    }
+    for (const id of _fteState.active || []) {
+        const combo = _fteComboById(id);
+        out.push({ id: 'combo:' + id, kind: 'combo', key: id, what: 'Combinatie',
+                   name: (combo && combo.name) || id, from: 'uit', to: 'aan', raw: 'aan', unit: '', master: false });
+    }
+    const machines = (typeof _machinesData !== 'undefined' && _machinesData && _machinesData.machines) || [];
+    for (const m of machines) {
+        const meta = m.edit_meta && m.edit_meta.oee;
+        if (!meta) continue;
+        out.push({ id: 'oee:' + m.code, kind: 'oee', key: String(m.code), what: 'Doorzet',
+                   name: `${m.code}${m.name ? ' — ' + m.name : ''}`,
+                   from: 'OEE ' + meta.original_display, to: 'OEE ' + meta.new_display, raw: Number(m.oee), unit: '', master: false });
+    }
+    // Een vinkje in Afronden geldt voor déze waarde, niet voor de sleutel: de
+    // waarde zoals ze meerekent, niet zoals ze afgerond op het scherm staat.
+    for (const change of out) change.sig = change.id + '\u0001' + String(change.raw);
+    return out;
 }
 
+// Het effect van alles samen: de huidige stand tegen het nulpunt van het
+// wijzigingslog (zelfde cijfers als 'Totaal' in het waardepaneel).
+function _fteCumulativeHtml() {
+    _fteLogLoad();
+    const now = _fteSnapshot();
+    const tare = _fteLog.tare;
+    if (!now || !tare) return '';
+    const money = v => (v >= 0 ? '+€ ' : '−€ ') + _fmtNlNum(Math.abs(v), 0);
+    const part = (label, v, fmt, thr, hib) => `${label} ${Math.abs(v) < thr
+        ? '<span class="text-slate-500">&asymp; 0</span>'
+        : `<span class="${_fteDeltaClass(v, hib, thr)}">${fmt(v)}</span>`}`;
+    const parts = [
+        part('FTE', now.fte - tare.fte, v => (v >= 0 ? '+' : '−') + _fmtNlNum(Math.abs(v), 2), _FTE_MATERIALITY.fte_avg, false),
+        part('loonkosten', now.cost - tare.cost, money, _FTE_MATERIALITY.labor_cost_total, false),
+    ];
+    if (now.ebit !== null && tare.ebit !== null) parts.push(part('EBIT', now.ebit - tare.ebit, money, _FTE_MATERIALITY.ebitda_total, true));
+    const time = new Date(tare.at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+    return `<span title="Huidige stand tegen het nulpunt van ${time} (hele horizon). Het nulpunt verzet je met Tarra, onder Doorwerking in de waardeketen.">
+        effect sinds ${time}: ${parts.join(' &middot; ')}</span>`;
+}
+
+// De balk staat vast onderaan het venster, precies onder de inhoud van het
+// tabblad (de zijbalk kan open of dicht staan). De inhoud krijgt onderaan
+// ruimte, zodat de laatste regels niet achter de balk blijven.
+function _fteChangesPlace() {
+    const host = document.getElementById('fteChanges');
+    const body = document.getElementById('fteBody');
+    if (!host || !body) return;
+    if (host.classList.contains('hidden')) { body.style.paddingBottom = ''; return; }
+    const r = body.getBoundingClientRect();
+    if (!r.width) return;                        // tabblad niet in beeld
+    host.style.left = Math.round(r.left) + 'px';
+    host.style.width = Math.round(r.width) + 'px';
+    body.style.paddingBottom = (host.offsetHeight + 16) + 'px';
+}
+window.addEventListener('resize', _fteChangesPlace);
+if (typeof ResizeObserver !== 'undefined') {
+    document.addEventListener('DOMContentLoaded', () => {
+        const body = document.getElementById('fteBody');
+        if (body) new ResizeObserver(() => { _fteChangesPlace(); _fteDockPlace(); }).observe(body);
+    });
+}
+
+function _renderFteChanges() {
+    const host = document.getElementById('fteChanges');
+    if (!host) return;
+    const changes = _fteChangeList();
+    host.classList.toggle('hidden', changes.length === 0);
+    if (!changes.length) { _fteChangesUi.open = false; _fteChangesPlace(); _fteFinishRefresh(); return; }
+    document.getElementById('fteChangesToggle').innerHTML =
+        `${changes.length} ${changes.length === 1 ? 'wijziging' : 'wijzigingen'} in deze sessie <span class="text-slate-400">${_fteChangesUi.open ? '&#9662;' : '&#9652;'}</span>`;
+    document.getElementById('fteChangesToggle').setAttribute('aria-expanded', String(_fteChangesUi.open));
+    document.getElementById('fteChangesEffect').innerHTML = _fteCumulativeHtml();
+    const list = document.getElementById('fteChangesList');
+    list.classList.toggle('hidden', !_fteChangesUi.open);
+    list.innerHTML = !_fteChangesUi.open ? '' : changes.map(c => `<div class="fte-change-row" data-fte-change="${escapeHtml(c.id)}">
+            <span class="fte-change-what">${c.what}</span>
+            <span class="fte-change-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span>
+            <span class="fte-change-val">${c.from ? escapeHtml(c.from) + ' &rarr; ' : ''}${escapeHtml(c.to)}${c.unit ? ` <span class="text-slate-500">${c.unit}</span>` : ''}</span>
+            <span class="fte-change-scope">${c.master ? 'kan naar de masterdata' : 'wat-als van deze instantie'}</span>
+            <button type="button" class="fte-btn" onclick="revertFteChange('${_jsArg(c.id)}')" title="Zet deze wijziging terug">terugzetten</button>
+        </div>`).join('');
+    _fteChangesPlace();
+    _fteDockPlace();
+    _fteFinishRefresh();
+}
+
+function toggleFteChanges() {
+    _fteChangesUi.open = !_fteChangesUi.open;
+    _renderFteChanges();
+}
+
+// Eén wijziging terug: de norm verdwijnt uit de wat-als, de combinatie gaat
+// uit, de doorzet gaat terug naar de oorspronkelijke OEE.
+async function revertFteChange(id) {
+    return revertFteChanges([id]);
+}
+
+// Alles (of een selectie) terug. De normen en de combinaties gaan elk in één
+// verzoek; de doorzet per machine, want elke terugzetting rekent de hele
+// planning door.
+async function revertFteChanges(ids = null) {
+    const all = _fteChangeList();
+    const chosen = ids ? all.filter(c => ids.includes(c.id)) : all;
+    if (!chosen.length) return;
+    if (!ids && !confirm(`${chosen.length} ${chosen.length === 1 ? 'wijziging' : 'wijzigingen'} van deze sessie terugzetten?`)) return;
+    // Alles hieronder hoort bij deze instantie: staat er intussen een andere
+    // open, dan vervalt de rest (de routes kennen geen sessie).
+    const sid = state.activeSessionId;
+    const norms = chosen.filter(c => c.kind === 'norm').map(c => c.key);
+    const combos = chosen.filter(c => c.kind === 'combo').map(c => c.key);
+    const oees = chosen.filter(c => c.kind === 'oee').map(c => c.key);
+    if (norms.length) {
+        const label = norms.length === 1 ? `Bemensing ${norms[0]} teruggezet` : `${norms.length} bemensingsnormen teruggezet`;
+        await _fteMutate(() => {
+            const next = { ..._fteState.overrides };
+            for (const key of norms) { delete next[key]; delete _fteState.overrideBase[key]; }
+            _fteNoteAction(label);
+            return _postFteNormOverridesNow(next);
+        }, sid);
+    }
+    if (combos.length) await _fteSetCombinations(active => active.filter(id => !combos.includes(id)),
+                                                 combos.length === 1 ? `Combinatie ${combos[0]} uit` : `${combos.length} combinaties uit`, sid);
+    const failed = [];
+    for (const code of oees) {
+        if (state.activeSessionId !== sid) return;
+        await _fteWaitTpIdle();
+        if (state.activeSessionId !== sid) return;
+        if ((await _fteInspectorResetThroughput(code)) === false) failed.push(code);
+    }
+    if (failed.length) notify(`Doorzet terugzetten is niet gelukt voor ${failed.join(', ')}. De wijziging staat nog in de balk.`, 'error', 8000);
+}
+// Alle wat-als-normen terug, zonder vraag (ook het pad van de tests).
 function revertFteNorms() {
-    _fteNoteAction('Wat-als normen teruggezet');
-    _fteState.overrideBase = {};
-    _postFteNormOverrides({});
+    return _fteMutate(() => {
+        _fteState.overrideBase = {};
+        _fteNoteAction('Wat-als normen teruggezet');
+        return _postFteNormOverridesNow({});
+    });
 }
 
-async function saveFteNorms() {
-    const edits = Object.entries(_fteState.overrides);
-    if (!edits.length) return;
-    _fteNoteAction('Bemensingsnormen opgeslagen in masterdata');
+// ── Afronden: wat doe je met de wijzigingen? ─────────────────────────────
+// Eén venster aan het eind van het werk. Per wijziging een vinkje; de keuzes
+// gelden voor de selectie. Naar de masterdata kan alleen wat masterdata ís
+// (de bemensingsnormen); combinaties aan/uit en doorzet zijn een stand van
+// deze instantie en gaan mee in een scenario.
+const _fteFinish = { picked: null, busy: false, run: 0, sessionId: null, opener: null };
+
+function openFteFinish() {
+    if (!_fteChangeList().length) return;
+    _fteFinish.picked = null;
+    _fteFinish.sessionId = state.activeSessionId;
+    _fteFinish.opener = document.activeElement;
+    let modal = document.getElementById('fteFinishModal');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.id = 'fteFinishModal';
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+        modal.setAttribute('aria-labelledby', 'fteFinishTitle');
+        modal.style.cssText = 'position:fixed;inset:0;z-index:9200;background:rgba(2,6,23,0.80);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:56px 16px';
+        modal.addEventListener('mousedown', e => { if (e.target === modal) closeFteFinish(); });
+        document.body.appendChild(modal);
+    }
+    modal.style.display = 'flex';
+    _fteFinishRefresh();
+    modal.querySelector('[data-fte-finish-action="close"]')?.focus();
+}
+
+function closeFteFinish() {
+    if (_fteFinish.busy) return;
+    const modal = document.getElementById('fteFinishModal');
+    if (!modal || modal.style.display === 'none') return;
+    modal.style.display = 'none';
+    const opener = _fteFinish.opener;
+    _fteFinish.opener = null;
+    if (opener && document.contains(opener) && typeof opener.focus === 'function') opener.focus();
+}
+
+// De vinkjes gelden voor een wijziging MET haar waarde (change.sig). Verandert
+// de waarde (een geladen scenario, een nieuwe invoer), dan is het een nieuwe
+// regel zonder vinkje: wat de planner niet zag, gaat niet naar de masterdata.
+function _fteFinishPicked(changes) {
+    if (_fteFinish.picked === null) _fteFinish.picked = new Set(changes.map(c => c.sig));
+    const sigs = new Set(changes.map(c => c.sig));
+    for (const sig of [..._fteFinish.picked]) if (!sigs.has(sig)) _fteFinish.picked.delete(sig);
+    return _fteFinish.picked;
+}
+
+function fteFinishPick(id, on) {
+    const change = _fteChangeList().find(c => c.id === id);
+    if (!change) return;
+    const picked = _fteFinishPicked(_fteChangeList());
+    if (on) picked.add(change.sig); else picked.delete(change.sig);
+    _fteFinishRefresh();
+    // Het venster is opnieuw getekend: de cursor terug op het vinkje.
+    const row = [...document.querySelectorAll('#fteFinishModal [data-fte-finish-row]')].find(el => el.dataset.fteFinishRow === id);
+    row?.querySelector('input')?.focus();
+}
+
+function _fteFinishRefresh() {
+    const modal = document.getElementById('fteFinishModal');
+    if (!modal || modal.style.display === 'none') return;
+    const changes = _fteChangeList();
+    // Een andere instantie, of niets meer te kiezen: het venster hoort er niet meer.
+    if (!changes.length || _fteFinish.sessionId !== state.activeSessionId) {
+        _fteFinish.busy = false;
+        _fteFinish.run++;              // een actie die nog loopt, hoort niet meer bij dit venster
+        closeFteFinish();
+        return;
+    }
+    const picked = _fteFinishPicked(changes);
+    const chosen = changes.filter(c => picked.has(c.sig));
+    const toMaster = chosen.filter(c => c.master);
+    const off = _fteFinish.busy ? ' disabled' : '';
+    modal.innerHTML = `<div class="card rounded-xl p-6" style="width:min(820px,100%);background:#0f172a" data-fte-finish>
+        <div class="flex justify-between items-start gap-3 mb-1">
+            <h3 class="font-semibold" id="fteFinishTitle">Afronden</h3>
+            <button type="button" onclick="closeFteFinish()" class="fte-x" title="Sluiten (Esc)" aria-label="Sluiten">&times;</button>
+        </div>
+        <p class="text-xs text-slate-400 mb-3">Deze wijzigingen rekenen al mee in deze instantie. Ze blijven staan tot je ze terugzet;
+            een nieuwe berekening (Calculate) of Reset All wist ze ook. Vink uit wat je buiten opslaan of terugzetten wilt houden.</p>
+        <div class="text-xs mb-3" style="max-height:42vh;overflow-y:auto;border:1px solid #334155;border-radius:8px;padding:6px 10px">
+            ${changes.map(c => `<label class="fte-change-row" style="cursor:pointer" data-fte-finish-row="${escapeHtml(c.id)}">
+                <input type="checkbox" ${picked.has(c.sig) ? 'checked' : ''}${off} onchange="fteFinishPick('${_jsArg(c.id)}', this.checked)">
+                <span class="fte-change-what">${c.what}</span>
+                <span class="fte-change-name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span>
+                <span class="fte-change-val">${c.from ? escapeHtml(c.from) + ' &rarr; ' : ''}${escapeHtml(c.to)}${c.unit ? ` <span class="text-slate-500">${c.unit}</span>` : ''}</span>
+                <span class="fte-change-scope">${c.master ? 'kan naar de masterdata' : 'alleen in deze instantie of een scenario'}</span>
+            </label>`).join('')}
+        </div>
+        <p class="text-xs text-slate-300 mb-4">${_fteCumulativeHtml()}</p>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class="fte-btn-primary" data-fte-finish-action="master" onclick="fteFinishMaster()"${toMaster.length && !_fteFinish.busy ? '' : ' disabled'}
+                title="Schrijft de aangevinkte bemensingsnormen naar de masterdata: ze gelden dan voor alle instanties.">Opslaan in masterdata (${toMaster.length})</button>
+            <button type="button" class="fte-btn" data-fte-finish-action="revert" onclick="fteFinishRevert()"${chosen.length && !_fteFinish.busy ? '' : ' disabled'}>Selectie terugzetten (${chosen.length})</button>
+            <button type="button" class="fte-btn" data-fte-finish-action="scenario" onclick="fteFinishScenario()"${off}
+                title="Bewaart de hele stand van deze instantie onder een naam: alle wijzigingen, los van de vinkjes.">Hele stand bewaren als scenario&hellip;</button>
+            <span style="flex:1 1 auto"></span>
+            <button type="button" class="fte-btn" data-fte-finish-action="close" onclick="closeFteFinish()"${off}>Verder werken</button>
+        </div>
+        <p class="fte-ins-note" style="margin-top:12px">Masterdata geldt voor alle instanties en krijgt een nieuwe versie. Een scenario bewaart altijd de hele stand
+            van deze instantie, ook de combinaties en de doorzet. Verder werken laat alles staan zoals het is.</p>
+    </div>`;
+}
+
+// Eén actie tegelijk in het venster. Sluit het venster intussen (een andere
+// instantie), dan geeft de oude actie bij afloop niets meer vrij: anders
+// ontgrendelde zij de knoppen van een nieuw venster waarin nog iets loopt.
+async function _fteFinishDo(work) {
+    if (_fteFinish.busy) return;
+    const run = ++_fteFinish.run;
+    _fteFinish.busy = true; _fteFinishRefresh();
+    try { await work(); }
+    finally { if (_fteFinish.run === run) { _fteFinish.busy = false; _fteFinishRefresh(); } }
+}
+
+async function fteFinishMaster() {
+    const picked = _fteFinishPicked(_fteChangeList());
+    // Wat er NU aangevinkt staat, met de waarde die de planner zag.
+    const chosen = _fteChangeList().filter(c => c.master && c.kind === 'norm' && picked.has(c.sig));
+    if (!chosen.length) return;
+    await _fteFinishDo(() => saveFteNorms(chosen.map(c => c.key), Object.fromEntries(chosen.map(c => [c.key, c.raw]))));
+}
+
+async function fteFinishRevert() {
+    const picked = _fteFinishPicked(_fteChangeList());
+    const ids = _fteChangeList().filter(c => picked.has(c.sig)).map(c => c.id);
+    if (!ids.length) return;
+    await _fteFinishDo(() => revertFteChanges(ids));
+}
+
+async function fteFinishScenario() {
+    if (_fteFinish.busy) return;
+    if (typeof promptSaveScenario === 'function') await promptSaveScenario();
+}
+
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById('fteFinishModal');
+    if (e.key === 'Escape' && modal && modal.style.display === 'flex') { e.stopImmediatePropagation(); closeFteFinish(); }
+}, true);
+
+// Bemensingsnormen opslaan in de masterdata. Zonder `keys`: alle wat-als-normen.
+// Met: alleen die (de selectie van Afronden).
+//
+// De hele opslag is ÉÉN stap van de wachtrij: lezen, schrijven, de draaiende
+// engine laten inlezen en de opgeslagen normen uit de wat-als halen. Wat de
+// planner intussen typt of terugzet, wacht tot dat klaar is en vertrekt dan
+// vanaf de opgeslagen norm. Zo kan een invoer tijdens het opslaan niet op de
+// oude basis rekenen, en kan een verversing tussendoor de versie niet
+// verleggen onder een document dat al gelezen was.
+// `expected`: per sleutel de waarde die de planner aanvinkte. Wordt de norm
+// intussen gewijzigd (een invoer die nog in de rij stond), dan gaat de nieuwe
+// waarde niet ongezien naar de masterdata.
+function saveFteNorms(keys = null, expected = null) {
+    return _fteMutate(() => _fteSaveNormsNow(keys, expected));
+}
+
+async function _fteSaveNormsNow(keys, expected = null) {
+    const sid = state.activeSessionId;
+    const here = () => state.activeSessionId === sid;
+    let edits = Object.entries(_fteState.overrides).filter(([key, spec]) => spec && (!keys || keys.includes(key)));
+    if (expected) {
+        // Exact vergelijken: het vinkje gold voor precies deze waarde.
+        const moved = edits.filter(([key, spec]) => key in expected
+            && Number(spec.operators_per_hour) !== Number(expected[key])).map(([key]) => key);
+        if (moved.length) {
+            notify(`${moved.join(', ')}: intussen gewijzigd en dus niet opgeslagen. Kijk in Afronden opnieuw wat je wilt vastleggen.`, 'warning', 9000);
+            edits = edits.filter(([key]) => !moved.includes(key));
+        }
+    }
+    if (!edits.length) return false;
+    // De versie waarop de GETOONDE normen stoelen. Het document dat we
+    // terugschrijven en de versie waartegen de server het controleert horen
+    // bij elkaar.
+    const shownVersion = _fteState.masterVersion ?? null;
+    // Een ander heeft de masterdata gewijzigd: de nieuwe stand tonen en de
+    // getypte normen laten staan (die zijn nog steeds wat de planner wil).
+    const conflict = async () => {
+        // NIET de gewone lading: die haalt de versie uit de DRAAIENDE engine,
+        // en juist die is verouderd — dat was een gesloten lus waarin elke
+        // volgende poging opnieuw 409 gaf tot de sessie herberekend werd.
+        // /api/fte/refresh leest de store opnieuw in en stempelt de actuele
+        // versie, dus daarna kun je gewoon opslaan.
+        const shown = await _fteRefreshNow({ quiet: true });
+        if (!here()) return;
+        notify(shown
+            ? 'Iemand anders heeft de bemensingsnormen gewijzigd. De werkbank toont nu die versie; jouw wijzigingen staan er nog. Controleer ze en sla opnieuw op.'
+            : 'Iemand anders heeft de bemensingsnormen gewijzigd en de werkbank kon niet worden ververst. Er is niets opgeslagen; open het tabblad opnieuw en probeer het dan nog eens.',
+            'warning', 9000);
+    };
+    let patchSent = false;
     try {
-        const res = await fetch('/api/master_data/staffing_norms');
-        const current = await res.json();
-        if (!res.ok || current.error) { notify(current.error || 'Bemensingsnormen laden mislukt.', 'error', 5000); return; }
+        const { res, data: current } = await _fteRequest('/api/master_data/staffing_norms');
+        if (!here()) return false;
+        if (!res.ok || current.error) { notify(current.error || 'Bemensingsnormen laden mislukt.', 'error', 5000); return false; }
+        if (shownVersion !== null && current.version !== undefined && current.version !== null && current.version !== shownVersion) {
+            await conflict();
+            return false;
+        }
         const value = { ...(current.value || {}) };
         for (const [key, spec] of edits) {
             value[key] = { ...(value[key] || {}), code: key, scope: spec.scope,
                            operators_per_hour: spec.operators_per_hour };
         }
-        const patch = await fetch('/api/master_data/staffing_norms', {
+        patchSent = true;
+        const { res: patch, data: saved } = await _fteRequest('/api/master_data/staffing_norms', {
             method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-            // base_version is de versie waarop de GETOONDE normen stoelen, niet
-            // die van de GET hierboven: als iemand anders sinds het openen van
-            // de werkbank een norm heeft gewijzigd, moet dit een 409 geven in
-            // plaats van zijn wijziging stil onder de onze te begraven.
-            body: JSON.stringify({ value, base_version: _fteState.masterVersion ?? undefined }),
+            // base_version is de versie waarop de GETOONDE normen stoelen: als
+            // iemand anders sinds het openen van de werkbank een norm heeft
+            // gewijzigd, moet dit een 409 geven in plaats van zijn wijziging
+            // stil onder de onze te begraven.
+            body: JSON.stringify({ value, base_version: shownVersion ?? undefined }),
         });
-        const saved = await patch.json();
-        if (patch.status === 409) {
-            // NIET loadFteWorkbench: die haalt de versie uit de DRAAIENDE
-            // engine, en juist die is verouderd — dat was een gesloten lus
-            // waarin elke volgende poging opnieuw 409 gaf tot de sessie
-            // herberekend werd. /api/fte/refresh leest de store opnieuw in en
-            // stempelt de actuele versie, dus daarna kun je gewoon opslaan.
-            // De getypte normen blijven staan: die zijn nog steeds wat de
-            // gebruiker wil, alleen de basis eronder is verschoven.
-            const recovered = await fetch('/api/fte/refresh', { method: 'POST' });
-            const fresh = await recovered.json();
-            if (recovered.ok && fresh.fte) {
-                _fteState.data = fresh.fte;
-                _fteState.combinations = fresh.combinations || _fteState.combinations;
-                _fteState.masterVersion = fresh.master_version ?? _fteState.masterVersion;
-                renderFteWorkbench();
-            }
-            notify('Iemand anders heeft de bemensingsnormen gewijzigd. De werkbank toont nu '
-                   + 'die versie; jouw wijzigingen staan er nog. Controleer ze en sla opnieuw op.',
-                   'warning', 9000);
-            return;
-        }
-        if (!patch.ok || saved.error) { notify(saved.error || 'Opslaan mislukt.', 'error', 6000); return; }
-        // De draaiende engine houdt de datasets vast waarmee hij gebouwd is;
-        // deze refresh leest ze opnieuw uit de store zodat de werkbank meteen
+        if (patch.status === 409) { if (here()) await conflict(); return false; }
+        if (!patch.ok || saved.error) { if (here()) notify(saved.error || 'Opslaan mislukt.', 'error', 6000); return false; }
+
+        // Vanaf hier staan de normen in de masterdata, wat er verder ook gebeurt.
+        const done = `Bemensingsnormen opgeslagen (masterdata versie ${saved.version}).`;
+        // Staat er intussen een andere instantie open: niets meer versturen,
+        // wel zeggen dat het opslaan gelukt is.
+        const elsewhere = () => {
+            notify(done + ' De instantie waarin je ze opsloeg staat niet meer open; kijk daar in de balk of ze er nog als wijziging staan.', 'success', 9000);
+            return true;
+        };
+        if (!here()) return elsewhere();
+        // De draaiende engine houdt de datasets vast waarmee hij gebouwd is:
+        // eerst laten inlezen wat er nu in de store staat, zodat de werkbank
         // de opgeslagen norm toont in plaats van pas na een herberekening.
-        const refreshed = await fetch('/api/fte/refresh', { method: 'POST' });
-        const data = await refreshed.json();
-        if (refreshed.ok && data.fte) {
-            _fteState.data = data.fte;
-            _fteState.combinations = data.combinations || _fteState.combinations;
-        } else {
+        const refreshed = await _fteRefreshNow({ quiet: true });
+        if (!here()) return elsewhere();
+        if (!refreshed) {
             // De PATCH is wél gelukt; alleen het doorduwen naar de draaiende
             // engine niet. Dat eerlijk melden in plaats van 'opslaan mislukt'
-            // (dat zou de gebruiker een tweede keer laten opslaan).
+            // (dat zou de gebruiker een tweede keer laten opslaan). De wat-als
+            // blijft staan: anders rekent de sessie op de OUDE normen terwijl
+            // de masterdata al nieuw is. Meebewegen met de opgeslagen versie,
+            // anders geeft de VOLGENDE bewerking een 409 tegen onze eigen wijziging.
+            _fteState.masterVersion = saved.version ?? _fteState.masterVersion;
+            _fteState.dirtyNorms = {};
+            renderFteWorkbench();
             notify('Opgeslagen in de masterdata, maar de werkbank kon niet worden '
                    + 'ververst — herbereken de sessie om de nieuwe norm te zien.',
                    'warning', 7000);
+            return true;
         }
-        // Meebewegen met de zojuist opgeslagen versie, anders geeft de VOLGENDE
-        // bewerking een 409 tegen onze eigen wijziging.
-        _fteState.masterVersion = (refreshed.ok ? data.master_version : undefined) ?? saved.version
-                                  ?? _fteState.masterVersion;
-        // De normen staan nu in de masterdata; de sessie-wat-als gaat pas
-        // uit als de engine de nieuwe normen ook echt heeft (refresh ok).
-        // Anders zou de terugval de sessie op de OUDE normen zetten terwijl
-        // de masterdata al nieuw is — wat-als laten staan is dan eerlijker.
-        if (refreshed.ok && data.fte) {
-            _fteState.overrideBase = {};
-            await _postFteNormOverrides({});
+        // De opgeslagen normen verlaten de wat-als. Er kon niets tussen komen:
+        // de waarden zijn nog die van het begin van deze stap.
+        const clean = () => {
+            const next = { ..._fteState.overrides };
+            for (const [key] of edits) delete next[key];
+            return next;
+        };
+        _fteNoteAction('Bemensingsnormen opgeslagen in masterdata');
+        let cleaned = await _postFteNormOverridesNow(clean());
+        // Nog één keer, vanaf de stand van de server.
+        if (!cleaned && here() && await _fteLoadNow({ own: true }) && here()) cleaned = await _postFteNormOverridesNow(clean());
+        if (!here()) return elsewhere();
+        if (!cleaned) {
+            // De norm staat in de masterdata maar ook nog als wat-als. Haar
+            // basis is nu de opgeslagen waarde: wie daarna de oude waarde
+            // intypt, wil die oude waarde, niet de norm uit de masterdata.
+            for (const [key, spec] of edits) {
+                if (!_fteState.overrides[key]) continue;
+                const value = Number(spec.operators_per_hour);
+                _fteState.overrides[key] = { ..._fteState.overrides[key], was: value };
+                _fteState.overrideBase[key] = value;
+            }
         }
         _fteState.dirtyNorms = {};
         renderFteWorkbench();
-        // Alleen juichen als de werkbank ook echt bijgewerkt is; anders staat
-        // de waarschuwing hierboven al en zou een 'opgeslagen'-toast die
-        // meteen overschrijven.
-        if (refreshed.ok && data.fte) {
-            notify(`Bemensingsnormen opgeslagen (masterdata versie ${saved.version}).`,
-                   'success', 4000);
-        }
+        notify(cleaned ? done
+            : done + ' De wijziging kon niet uit de lijst onderaan worden gehaald: zet ze daar terug, de norm blijft opgeslagen.',
+            cleaned ? 'success' : 'warning', cleaned ? 4000 : 10000);
+        return true;
     } catch (err) {
+        if (!here()) {
+            if (patchSent) {
+                notify('Het antwoord op het opslaan bleef uit en de instantie waarin je opsloeg staat niet meer open. '
+                       + 'Kijk in de masterdata of de bemensingsnorm is opgeslagen.', 'warning', 10000);
+            }
+            return false;
+        }
+        if (patchSent) {
+            // Het antwoord op de PATCH bleef uit: of de masterdata is bijgewerkt,
+            // is niet bekend. De werkbank haalt de stand op; de wat-als blijft staan.
+            const shown = await _fteRefreshNow({ quiet: true });
+            notify(shown
+                ? 'Het antwoord op het opslaan bleef uit. De werkbank toont nu de stand van de masterdata; kijk of de norm erin staat voor je opnieuw opslaat.'
+                : 'Het antwoord op het opslaan bleef uit en de werkbank kon niet worden ververst. Herbereken de sessie en kijk dan of de norm in de masterdata staat.',
+                'warning', 10000);
+            return false;
+        }
         notify('Opslaan mislukt: ' + err, 'error', 6000);
+        return false;
     }
 }
 

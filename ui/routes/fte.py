@@ -98,6 +98,11 @@ def create_fte_blueprint(
         raw = body.get('overrides')
         if not isinstance(raw, dict):
             return jsonify({'error': 'Verwacht een object "overrides".'}), 400
+        # De norm die de motor ZONDER wat-als gebruikt: de masterdata waarmee
+        # deze engine rekent. Daarmee bepaalt de server zelf wat een wat-als
+        # 'was' en of ze nog iets verandert; de pagina kan na een opslag of
+        # een verloren antwoord een verouderde basis hebben.
+        master_norms = getattr(getattr(engine, 'data', None), 'staffing_norms', None) or {}
         overrides = {}
         for code, spec in raw.items():
             if not isinstance(spec, dict):
@@ -111,12 +116,23 @@ def create_fte_blueprint(
             if scope not in ('group', 'machine'):
                 return jsonify({'error': f'Override "{code}": onbekend bereik "{scope}".'}), 400
             entry = {'operators_per_hour': operators, 'scope': scope}
-            # 'was' is weergave-metadata (oud -> nieuw in het paneel, en het
-            # terugzetten-door-oude-waarde-typen na een paginaherlaad). De
-            # motor negeert het; ongeldig = gewoon weglaten, geen 400.
-            was = finite_float(spec.get('was'))
-            if was is not None:
-                entry['was'] = was
+            # 'was' is weergave-metadata (oud -> nieuw in het paneel). De motor
+            # negeert het. Staat de norm in de masterdata, dan is dat de basis:
+            # een wat-als gelijk aan de masterdata verandert niets en vervalt.
+            # Zonder masterdata-norm geldt wat de pagina meestuurt; ongeldig =
+            # gewoon weglaten, geen 400.
+            master = master_norms.get(str(code))
+            # Alleen een masterdata-norm met hetzelfde bereik is de basis: een
+            # machine-wat-als is niet gelijk aan een groepsnorm met die code.
+            if master is not None and str(getattr(master, 'scope', '') or 'group') != scope:
+                master = None
+            base = finite_float(getattr(master, 'operators_per_hour', None)) if master is not None else None
+            if base is None:
+                base = finite_float(spec.get('was'))
+            if base is not None:
+                if abs(operators - base) < 1e-9:
+                    continue
+                entry['was'] = base
             overrides[str(code)] = entry
 
         engine.recalculate_fte(norm_overrides=overrides)
