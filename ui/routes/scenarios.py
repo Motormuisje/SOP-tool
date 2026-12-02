@@ -9,6 +9,7 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request, send_file
 
+from ui.changeover_sequences import copy_month_sequences
 from ui.serializers import row_payload
 from modules.models import LineType
 from ui.replay import recalculate_fte_results
@@ -174,7 +175,7 @@ _LOAD_SESSION_KEYS = (
     'pending_edits', 'value_aux_overrides', 'capacity_overrides', 'inventory_overrides',
     'undo_stack', 'redo_stack', 'machine_undo', 'machine_redo', 'machine_overrides',
     'active_combinations', 'fte_norm_overrides', 'changeover_overrides', 'changeover_sequences',
-    'purchased_and_produced',
+    'changeover_month_sequences', 'purchased_and_produced',
 )
 
 
@@ -276,6 +277,7 @@ def create_scenarios_blueprint(
             'fte_workbench': workbench_snapshot(current_engine),
             'changeover_overrides': dict(active_session.get('changeover_overrides') or {}),
             'changeover_sequences': {k: list(v) for k, v in (active_session.get('changeover_sequences') or {}).items()},
+            'changeover_month_sequences': copy_month_sequences(active_session.get('changeover_month_sequences')),
             # Dynamic products active at save time (Fase 3). Loading does NOT
             # restore them (that would be a structural rebuild) — the list is
             # recorded so load can WARN when it no longer matches the session.
@@ -397,6 +399,9 @@ def create_scenarios_blueprint(
         sess['fte_norm_overrides'] = dict(sc.get('fte_norm_overrides') or {})
         sess['changeover_overrides'] = dict(sc.get('changeover_overrides') or {})
         sess['changeover_sequences'] = {k: list(v) for k, v in (sc.get('changeover_sequences') or {}).items()}
+        # Een scenario van vóór de volgorde per maand heeft het veld niet:
+        # dan gelden er geen maandafwijkingen, zoals toen het bewaard werd.
+        sess['changeover_month_sequences'] = copy_month_sequences(sc.get('changeover_month_sequences'))
 
         sc_vp = sc.get('valuation_params')
         restored_vp = None

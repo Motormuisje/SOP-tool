@@ -1,12 +1,15 @@
 """
 S&OP Planning Engine - De volgorde met de minste omsteltijd.
 
-Het machine-inzetbord kent per machine één volgorde van producten. In een maand
-draaien de producten van die maand in die volgorde, en tussen twee
-opeenvolgende producten zit één wissel. Heeft een overgang een eigen omsteltijd
-(``modules/changeover_matrix.py``), dan hangt het totaal van de volgorde af. Dit
-blok zoekt de volgorde met het laagste totaal, zodat het bord kan tonen hoeveel
-de gekozen volgorde daarboven ligt.
+Op het machine-inzetbord draaien de producten van een maand in een volgorde, en
+tussen twee opeenvolgende producten zit één wissel. Heeft een overgang een
+eigen omsteltijd (``modules/changeover_matrix.py``), dan hangt het totaal van
+de volgorde af. Dit blok zoekt de volgorde met het laagste totaal, zodat het
+bord kan tonen hoeveel de gekozen volgorde daarboven ligt.
+
+Het bord vraagt de beste volgorde per maand (één maand per aanroep: maanden
+staan op zichzelf). De functies hieronder kunnen ook één gemeenschappelijke
+volgorde over meerdere maanden zoeken; dat is het algemene vraagstuk.
 
     maanden = [(1.0, {'A', 'B', 'C'}), (1.0, {'A', 'C'})]
     volgorde, uren, bewezen = best_order(['A', 'B', 'C'], maanden, tijd)
@@ -42,7 +45,9 @@ EXTRA_STARTS = 3
 MAX_BLOCK = 8
 
 _cache: Dict[tuple, Tuple[List[str], float, bool]] = {}
-_CACHE_SIZE = 256
+# Een bord vraagt per machine en per maand een volgorde; ruim genoeg om een heel
+# bord te onthouden, zodat alleen een gewijzigde maand opnieuw gezocht wordt.
+_CACHE_SIZE = 1024
 
 
 def order_hours(order: Sequence[str], months: Iterable[Month],
@@ -343,7 +348,8 @@ def best_order(start: Sequence[str], months: Iterable[Month],
     order, best, proven = _prove(problem, order, best, budget)
 
     result = ([products[i] for i in order], best, proven)
-    if len(_cache) >= _CACHE_SIZE:
-        _cache.clear()
+    while len(_cache) >= _CACHE_SIZE:
+        # De oudste eruit; alles wissen zou bij een vol bord elke maand opnieuw laten zoeken.
+        _cache.pop(next(iter(_cache)))
     _cache[key] = result
     return list(result[0]), result[1], result[2]

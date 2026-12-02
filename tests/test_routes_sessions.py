@@ -641,6 +641,7 @@ def test_snapshot_kopieert_omstel_wat_als_diep(session_route_app, planning_engin
         reset_baseline=None,
         changeover_overrides={"MA|2025-12": 3},
         changeover_sequences={"MA": ["PB", "PA"]},
+        changeover_month_sequences={"MA": {"2025-12": ["PA", "PB"]}},
     )
     session_route_app.set_active_session_id("session-a")
     response = session_route_app.client.post("/api/sessions/snapshot", json={"name": "Kopie"})
@@ -649,7 +650,10 @@ def test_snapshot_kopieert_omstel_wat_als_diep(session_route_app, planning_engin
     kopie = session_route_app.sessions[new_id]
     assert kopie["changeover_overrides"] == {"MA|2025-12": 3}
     assert kopie["changeover_sequences"] == {"MA": ["PB", "PA"]}
+    assert kopie["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
     origineel = session_route_app.sessions["session-a"]
+    origineel["changeover_month_sequences"]["MA"]["2025-12"].append("PX")
+    assert kopie["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
     origineel["changeover_sequences"]["MA"].append("PX")
     origineel["changeover_overrides"]["MA|2025-12"] = 8
     assert kopie["changeover_sequences"] == {"MA": ["PB", "PA"]}

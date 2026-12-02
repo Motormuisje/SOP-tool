@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from ui.changeover_sequences import copy_month_sequences
 from ui.parsers import format_purchased_and_produced
 
 
@@ -93,6 +94,7 @@ def save_sessions_to_disk(
             # geen motorveld — de sessie is de enige bron.
             'changeover_overrides': dict(sess.get('changeover_overrides') or {}),
             'changeover_sequences': {k: list(v) for k, v in (sess.get('changeover_sequences') or {}).items()},
+            'changeover_month_sequences': copy_month_sequences(sess.get('changeover_month_sequences')),
             # L4 starting stock (Dict[str, float]) and L7/L9/L11/L12 capacity
             # (Dict[str, Dict[str, Dict[str, float]]]) — both JSON-safe.
             'inventory_overrides': sess.get('inventory_overrides', {}),
@@ -199,6 +201,8 @@ def load_sessions_from_disk(sessions_store: Path) -> tuple[dict, str | None]:
                 'fte_norm_overrides': data.get('fte_norm_overrides') or {},
                 'changeover_overrides': data.get('changeover_overrides') or {},
                 'changeover_sequences': data.get('changeover_sequences') or {},
+                # {} voor storebestanden van vóór de volgorde per maand.
+                'changeover_month_sequences': copy_month_sequences(data.get('changeover_month_sequences')),
                 # Default to {} (not None) for sessions written before these
                 # fields existed — downstream code uses dict.setdefault and
                 # would crash on None.

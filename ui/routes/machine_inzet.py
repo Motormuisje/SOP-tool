@@ -45,6 +45,20 @@ machine draaien vallen weg, nieuwe hangen er in standaardvolgorde achter,
 en een POST met een verouderde entry (machine of product weg) wordt niet
 geweigerd maar gesnoeid, met een waarschuwing in het antwoord — één
 spookproduct mag nooit alle volgorde-acties blokkeren.
+
+Volgorde per maand: naast de basisvolgorde van een machine
+(``changeover_sequences``) kan elke maand een eigen volgorde hebben
+(``changeover_month_sequences``, zie ``ui/changeover_sequences.py``). Een maand
+met een eigen lijst draait in die volgorde, een maand zonder volgt de basis.
+Maanden staan op zichzelf (geen wissel over de maandgrens), dus de ideale
+volgorde wordt per maand gezocht en het ideaal van de machine is de som
+daarvan.
+
+Het bord toont per blok ook waar de voorraad van dat product tekortschiet
+(onder nul, of onder de doelvoorraad): dat leest het uit lijn 04 en 05 van het
+plan. Een blok naar een andere maand slepen is geen weergave maar een
+wijziging van het productieplan; die loopt via ``/api/move_production``
+(``ui/routes/edits.py``).
 """
 
 import math
@@ -53,6 +67,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from flask import Blueprint, jsonify, request
 
 from modules import changeover_matrix, changeover_order
+from ui.changeover_sequences import BASE, copy_month_sequences, is_period, sequence_error
+from ui.serializers import stock_flags as _stock_flags
 from modules.models import LineType
 from modules.placeholder_data import (
     apply_placeholders,
@@ -213,6 +229,55 @@ def _prune_sequences(sequences: dict, usage: dict) -> Tuple[Dict[str, List[str]]
     return clean, warnings
 
 
+def _prune_month_sequences(month_sequences: dict, usage: dict
+                           ) -> Tuple[Dict[str, Dict[str, List[str]]], List[str]]:
+    """Maandvolgordes snoeien tegen wat er in die maand draait.
+
+    Een maandlijst mag alleen producten bevatten die in die maand op de
+    machine draaien; de rest valt weg met een waarschuwing. Een maand buiten
+    de horizon, een onbekende machine en een leeggesnoeide lijst vallen weg:
+    die maand volgt dan weer de basisvolgorde.
+    """
+    clean: Dict[str, Dict[str, List[str]]] = {}
+    warnings: List[str] = []
+    machines = usage.get('machines') or {}
+    periods = set(usage.get('periods') or [])
+    for code, months in copy_month_sequences(month_sequences).items():
+        info = machines.get(code)
+        if info is None:
+            warnings.append(f'Volgorde "{code}": machinecode bestaat niet (meer) in de masterdata — weggelaten.')
+            continue
+        kept_months = {}
+        for period, sequence in months.items():
+            if period not in periods:
+                warnings.append(f'Volgorde "{code}", {period}: die maand ligt buiten de horizon — weggelaten.')
+                continue
+            running = set(info['per_period'][period]['products'])
+            kept = [m for m in sequence if m in running]
+            gone = [m for m in sequence if m not in running]
+            if gone:
+                warnings.append(f'Volgorde "{code}", {period}: {", ".join(gone)} draait in die maand '
+                                f'niet (meer) op deze machine — weggelaten.')
+            if kept:
+                kept_months[period] = kept
+        if kept_months:
+            clean[code] = kept_months
+    return clean, warnings
+
+
+def _month_sequence(own: Optional[List[str]], base: List[str], running: set) -> Tuple[List[str], bool]:
+    """(volgorde van de maand, heeft de maand een eigen volgorde?).
+
+    De eigen lijst van de maand eerst; producten die er niet in staan (nieuw
+    in de maand) hangen er in basisvolgorde achter. Zonder eigen lijst is het
+    de basisvolgorde, beperkt tot wat in de maand draait.
+    """
+    kept = [m for m in (own or []) if m in running]
+    if not kept:
+        return [m for m in base if m in running], False
+    return kept + [m for m in base if m in running and m not in kept], True
+
+
 def _changeover_rates(engine, changeovers: dict,
                       machine_costs_live: Optional[Dict[str, float]] = None) -> Dict[str, dict]:
     """Tarief per machine: omsteltijd-masterdata wint, anders machinetarief.
@@ -238,14 +303,19 @@ def _changeover_rates(engine, changeovers: dict,
     return rates
 
 
-def _ideal_sequence(code: str, sequence: List[str], default: List[str], months: dict,
-                    hours_per: Optional[float], transitions: Optional[dict]) -> Optional[dict]:
-    """De volgorde met de minste omsteluren voor één machine, of None wanneer
-    de volgorde er niet toe doet (geen machinetijd, geen eigen tijden, of in
+def _ideal_months(code: str, default: List[str], months: dict,
+                  hours_per: Optional[float], transitions: Optional[dict]) -> Optional[dict]:
+    """De volgorde met de minste omsteluren, per maand, of None wanneer de
+    volgorde er nergens toe doet (geen machinetijd, geen eigen tijden, of in
     geen enkele maand een wissel die meer of minder kost dan een andere).
 
+    ``months`` is ``{periode: (gewicht, volgorde van die maand)}``. Maanden
+    staan op zichzelf, dus elke maand is een eigen, klein vraagstuk over
+    alleen de producten van die maand; het ideaal van de machine is de som.
     De zoektocht vertrekt van de standaardvolgorde en hangt niet af van de
     volgorde die nu op het bord staat: slepen verandert het ideaal dus niet.
+    Het gewicht (een handmatig aantal wissels) schaalt de uren van de maand
+    en verandert haar beste volgorde niet.
     """
     if hours_per is None or not months or not (transitions or {}).get(code):
         return None
@@ -254,24 +324,32 @@ def _ideal_sequence(code: str, sequence: List[str], default: List[str], months: 
         own = changeover_matrix.hours_for(transitions, code, source, target)
         return own if own is not None else hours_per
 
-    weighted = list(months.values())
-    if not changeover_order.order_matters(weighted, hours):
+    best_by_period, extra_by_period = {}, {}
+    proven_all = True
+    for period, (weight, ordered) in months.items():
+        month = [(1.0, ordered)]
+        if weight <= 0 or not changeover_order.order_matters(month, hours):
+            continue        # nul wissels, of elke volgorde kost evenveel
+        start = [m for m in default if m in set(ordered)]
+        best, best_hours, proven = changeover_order.best_order(start, month, hours)
+        current_hours = changeover_order.order_hours(list(ordered), month, hours)
+        if current_hours < best_hours - changeover_order.EPSILON:
+            # Alleen mogelijk wanneer de zoektocht is afgebroken: dan is de
+            # volgorde op het bord de beste die bekend is.
+            best, best_hours = list(ordered), current_hours
+        extra = weight * max(0.0, current_hours - best_hours)
+        best_by_period[period] = best
+        extra_by_period[period] = extra if extra > changeover_order.EPSILON else 0.0
+        proven_all = proven_all and proven
+    if not best_by_period:
         return None
-    best, best_hours, proven = changeover_order.best_order(default, weighted, hours)
-    current_hours = changeover_order.order_hours(sequence, weighted, hours)
-    if current_hours < best_hours - changeover_order.EPSILON:
-        # Alleen mogelijk wanneer de zoektocht is afgebroken: dan is de
-        # volgorde op het bord de beste die bekend is.
-        best, best_hours = list(sequence), current_hours
-    extra = max(0.0, current_hours - best_hours)
+    total = sum(extra_by_period.values())
     return {
-        'sequence': best,
-        'proven': proven,
-        'is_ideal': extra <= changeover_order.EPSILON,
-        'extra_raw': extra if extra > changeover_order.EPSILON else 0.0,
-        'by_period': {p: changeover_order.order_hours(sequence, [month], hours)
-                         - changeover_order.order_hours(best, [month], hours)
-                      for p, month in months.items()},
+        'months': best_by_period,
+        'proven': proven_all,
+        'is_ideal': total <= changeover_order.EPSILON,
+        'extra_raw': total if total > changeover_order.EPSILON else 0.0,
+        'by_period': extra_by_period,
     }
 
 
@@ -286,10 +364,17 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
     Met een handmatig aantal rekent de maand met de gemiddelde tijd van haar
     wissels: welke wissels erbij komen of wegvallen is dan niet bekend.
 
+    Elke maand draait in haar eigen volgorde als ze er een heeft
+    (``changeover_month_sequences``), anders in de basisvolgorde van de
+    machine; ``per_period[p].sequence`` is de volgorde die geldt en
+    ``sequence_source`` zegt waar ze vandaan komt ('maand', 'basis' of
+    'standaard'). ``identity_order`` is de standaardvolgorde: daar hangen
+    kleur en nummer van een product aan, zodat die niet meeschuiven.
+
     Hangt het totaal van de volgorde af, dan staat per machine onder ``ideal``
-    de volgorde met de minste omsteluren (``modules/changeover_order.py``) en
-    hoeveel de getoonde volgorde daarboven ligt; per maand staat het verschil
-    in ``vs_ideal_hours``.
+    per maand de volgorde met de minste omsteluren
+    (``modules/changeover_order.py``) en hoeveel de getoonde volgordes daar
+    samen boven liggen; per maand staat het verschil in ``vs_ideal_hours``.
 
     Alle rekenwerk staat hier (niet in de browser) zodat de getallen die de
     klant ziet in een unittest vast te pinnen zijn. Kosten en venster-aandeel
@@ -300,7 +385,10 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
     periods = usage['periods']
     overrides = dict((sess or {}).get('changeover_overrides') or {})
     sequences, _ = _prune_sequences((sess or {}).get('changeover_sequences') or {}, usage)
+    month_sequences, _ = _prune_month_sequences(
+        (sess or {}).get('changeover_month_sequences') or {}, usage)
     rates = _changeover_rates(engine, changeovers, machine_costs_live)
+    stock_flags = _stock_flags(engine)
 
     totals_by_period = {p: {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0}
                         for p in periods}
@@ -314,6 +402,8 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             hours_per = 0.0
         rate = rates.get(code, {'rate': 0.0, 'source': None})
         sequence, seq_source = _effective_sequence(sequences.get(code), info['product_hours'])
+        own_months = month_sequences.get(code) or {}
+        default = _default_sequence(info['product_hours'])
         per_period = {}
         machine_total = {'changeovers': 0, 'changeover_hours': 0.0, 'cost': 0.0,
                          'run_hours': 0.0, 'tonnes': 0.0}
@@ -325,7 +415,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             is_override = key in overrides
             count = int(overrides[key]) if is_override else estimate
             running = set(cel['products'])
-            ordered = [m for m in sequence if m in running]
+            ordered, own_order = _month_sequence(own_months.get(p), sequence, running)
             pairs = []
             if hours_per is not None:
                 for source, target in zip(ordered, ordered[1:]):
@@ -351,6 +441,9 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
                 'estimate': estimate,
                 'changeovers': count,
                 'is_override': is_override,
+                'sequence': ordered,
+                'sequence_source': ('maand' if own_order
+                                    else 'basis' if seq_source == 'wat-als' else 'standaard'),
                 'transitions': pairs,
                 'specific': specific,
                 'vs_ideal_hours': 0.0,
@@ -368,8 +461,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             if raw_cost is not None:
                 machine_total['cost'] += raw_cost
                 totals_by_period[p]['cost'] += raw_cost
-        ideal = _ideal_sequence(code, sequence, _default_sequence(info['product_hours']),
-                                months, hours_per, transitions)
+        ideal = _ideal_months(code, default, months, hours_per, transitions)
         if ideal is not None:
             extra = ideal.pop('extra_raw')
             for p, delta in ideal.pop('by_period').items():
@@ -396,7 +488,13 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
             'rate': rate['rate'],
             'rate_source': rate['source'],
             'sequence': sequence,
-            'sequence_source': seq_source,
+            # 'wat-als' zodra de planner iets koos: een basisvolgorde of een
+            # maand met een eigen volgorde.
+            'sequence_source': 'wat-als' if (seq_source == 'wat-als' or own_months) else 'standaard',
+            'base_source': seq_source,
+            'own_months': sorted(own_months),
+            'identity_order': default,
+            'stock_flags': {m: stock_flags[m] for m in info['product_hours'] if m in stock_flags},
             'specific_times': changeover_matrix.count({code: (transitions or {}).get(code)}),
             'ideal': ideal,
             'product_hours': info['product_hours'],
@@ -419,6 +517,7 @@ def build_machine_inzet(engine, sess: dict, changeovers: dict,
         'changeover_times': changeovers,
         'overrides': overrides,
         'sequences': sequences,
+        'month_sequences': month_sequences,
     }
 
 
@@ -615,32 +714,102 @@ def create_machine_inzet_blueprint(
 
     @bp.route('/api/machine_inzet/sequences', methods=['POST'])
     def set_sequences():
-        """Weergave-wat-als op de PRODUCTVOLGORDE per machine.
+        """Weergave-wat-als op de PRODUCTVOLGORDE per machine, en per maand.
 
-        Volledige set per POST: {MACHINE: [materiaal, ...]}. Een machine
-        weglaten (of een lege lijst) = terug naar de standaardvolgorde.
-        Structurele fouten (geen object, geen lijst, geen tekst, dubbel
-        product) geven 400; verouderde entries (machine of product draait
-        niet meer) worden gesnoeid en gemeld in ``warnings`` — zo kan één
+        Eén wijziging aan één machine:
+
+            {"machine": "MA", "set": {"2026-08": ["P2", "P1"]}}       die maand
+            {"machine": "MA", "set": {"2026-08": null}}               maand volgt weer de basis
+            {"machine": "MA", "set": {"*": ["P2", "P1"]}}             de basisvolgorde
+            {"machine": "MA", "replace": true, "set": {"*": [...]}}   vaste volgorde: alle maanden
+            {"machine": "MA", "replace": true, "set": {}}             terug naar de standaard
+
+        ``set`` wordt samengevoegd met wat er staat; ``replace`` wist eerst de
+        basis en alle maandvolgordes van die machine. Alleen wat in ``set``
+        staat, wordt gesnoeid en bewaard: wat er voor andere machines en
+        andere maanden bewaard is, blijft letterlijk staan, ook als het nu
+        niet toepasbaar is (een product dat even niet draait). Het bord snoeit
+        dat bij het tonen; komt het product terug, dan staat de keuze er nog.
+
+        De oudere vorm ``{"sequences": {MACHINE: [materiaal, ...]}}`` blijft
+        gelden en vervangt de basisvolgordes van ALLE machines (een machine
+        weglaten of een lege lijst = standaardvolgorde); maandvolgordes raakt
+        ze niet. Een verzoek met een ``session_id`` van een andere instantie
+        dan de open wordt geweigerd (een ander venster wisselde intussen).
+
+        Structurele fouten (geen lijst, geen tekst, dubbel product, geen
+        maand) geven 400; verouderde entries (machine of product draait niet
+        meer) worden gesnoeid en gemeld in ``warnings`` — zo kan één
         spookproduct nooit alle andere volgorde-acties blokkeren.
         """
         sess, engine, err = _guard()
         if err:
             return err
         body = request.get_json(silent=True) or {}
-        raw = body.get('sequences')
-        if not isinstance(raw, dict):
-            return jsonify({'error': 'Verwacht een object "sequences".'}), 400
-        for machine, seq in raw.items():
-            code = str(machine)
-            if not isinstance(seq, list) or not all(isinstance(m, str) for m in seq):
-                return jsonify({'error': f'Volgorde "{code}": verwacht een lijst materiaalnummers.'}), 400
-            if len(set(seq)) != len(seq):
-                return jsonify({'error': f'Volgorde "{code}": een product staat er dubbel in.'}), 400
-        sequences, warnings = _prune_sequences(raw, _machine_usage(engine))
-        sess['changeover_sequences'] = sequences
+        wanted = body.get('session_id')
+        if wanted and wanted != (sess or {}).get('id'):
+            return jsonify({'error': 'Intussen is in een ander venster een andere instantie '
+                                     'geopend. Er is niets gedaan; herlaad de pagina.',
+                            'session_changed': True}), 409
+        usage = _machine_usage(engine)
+        base = {k: list(v) for k, v in (sess.get('changeover_sequences') or {}).items()}
+        months = copy_month_sequences(sess.get('changeover_month_sequences'))
+        warnings: List[str] = []
+
+        if 'machine' in body:
+            code = body.get('machine')
+            change = body.get('set')
+            if not isinstance(code, str) or not code:
+                return jsonify({'error': 'Verwacht een machinecode in "machine".'}), 400
+            if not isinstance(change, dict):
+                return jsonify({'error': 'Verwacht een object "set".'}), 400
+            for key, seq in change.items():
+                if key != BASE and not is_period(key):
+                    return jsonify({'error': f'Volgorde "{code}": "{key}" is geen maand (verwacht jjjj-mm of "*").'}), 400
+                if seq is not None:
+                    problem = sequence_error(code if key == BASE else f'{code}, {key}', seq)
+                    if problem:
+                        return jsonify({'error': problem}), 400
+            if body.get('replace'):
+                base.pop(code, None)
+                months.pop(code, None)
+            for key, seq in change.items():
+                if key == BASE:
+                    kept, notes = _prune_sequences({code: list(seq)}, usage) if seq else ({}, [])
+                    warnings += notes
+                    if kept.get(code):
+                        base[code] = kept[code]
+                    else:
+                        base.pop(code, None)
+                else:
+                    kept, notes = (_prune_month_sequences({code: {key: list(seq)}}, usage)
+                                   if seq else ({}, []))
+                    warnings += notes
+                    own = (kept.get(code) or {}).get(key)
+                    if own:
+                        months.setdefault(code, {})[key] = own
+                    elif code in months:
+                        months[code].pop(key, None)
+                        if not months[code]:
+                            del months[code]
+            sess['changeover_month_sequences'] = months
+        else:
+            raw = body.get('sequences')
+            if not isinstance(raw, dict):
+                return jsonify({'error': 'Verwacht een object "sequences".'}), 400
+            for machine, seq in raw.items():
+                problem = sequence_error(str(machine), seq)
+                if problem:
+                    return jsonify({'error': problem}), 400
+            base, warnings = _prune_sequences(raw, usage)
+
+        sess['changeover_sequences'] = base
         save_sessions_to_disk()
-        return jsonify({'success': True, 'sequences': sequences, 'warnings': warnings})
+        # Het antwoord toont wat het bord toont: gesnoeid tegen wat er nu draait.
+        return jsonify({'success': True,
+                        'sequences': _prune_sequences(base, usage)[0],
+                        'month_sequences': _prune_month_sequences(months, usage)[0],
+                        'warnings': warnings})
 
     # -- Omsteltijden per overgang (van product naar product) ----------------
     # Masterdata: geen instantie nodig om ze te bekijken of te bewaren.

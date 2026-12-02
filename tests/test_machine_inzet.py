@@ -292,6 +292,245 @@ class TestTonnen:
         assert ma['per_period'][PERIOD]['tonnes'] == 0.0
 
 
+class TestVolgordePerMaand:
+    """Een maand kan een eigen volgorde hebben; de andere maanden volgen de
+    basisvolgorde van de machine. De afwijkingen staan in een eigen sessieveld
+    (``changeover_month_sequences``), zodat bewaarde sessies en scenario's van
+    vóór dit veld zonder omzetting blijven kloppen."""
+
+    @staticmethod
+    def _client(sess, engine, saved=None):
+        app = Flask(__name__)
+        app.config['TESTING'] = True
+        app.register_blueprint(create_machine_inzet_blueprint(
+            lambda: (sess, engine), lambda: (saved.append(True) if saved is not None else None)))
+        return app.test_client()
+
+    def test_een_maandvolgorde_geldt_alleen_voor_die_maand(self):
+        engine, sess, build = _env2(sess_extra={'changeover_month_sequences': {'MA': {PERIOD: ['PB', 'PA']}}})
+        out = build()
+        ma = out['machines']['MA']
+        periods = out['periods']
+        assert len(periods) > 1
+        assert ma['per_period'][PERIOD]['sequence'] == ['PB', 'PA']
+        assert ma['per_period'][PERIOD]['sequence_source'] == 'maand'
+        for other in periods:
+            if other != PERIOD:
+                assert ma['per_period'][other]['sequence'] == ['PA', 'PB']
+                assert ma['per_period'][other]['sequence_source'] == 'standaard'
+        # De basisvolgorde van de machine is niet aangeraakt, maar de machine
+        # heet wat-als zodra de planner iets koos.
+        assert ma['sequence'] == ['PA', 'PB'] and ma['base_source'] == 'standaard'
+        assert ma['sequence_source'] == 'wat-als' and ma['own_months'] == [PERIOD]
+        assert out['month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}} and out['sequences'] == {}
+        # Kleur en nummer hangen aan de standaardvolgorde en schuiven niet mee.
+        assert ma['identity_order'] == ['PA', 'PB']
+
+    def test_basis_en_maand_samen(self):
+        from ui.routes.machine_inzet import _month_sequence
+        # Eigen lijst eerst; een product dat nieuw is in de maand hangt er in basisvolgorde achter.
+        assert _month_sequence(['PC', 'PA'], ['PB', 'PA', 'PC'], {'PA', 'PB', 'PC'}) == (['PC', 'PA', 'PB'], True)
+        # Zonder bruikbare eigen lijst: de basis, beperkt tot wat in de maand draait.
+        assert _month_sequence(None, ['PB', 'PA', 'PC'], {'PA', 'PC'}) == (['PA', 'PC'], False)
+        assert _month_sequence(['SPOOK'], ['PB', 'PA'], {'PA', 'PB'}) == (['PB', 'PA'], False)
+        engine, sess, build = _env2(sess_extra={
+            'changeover_sequences': {'MA': ['PB', 'PA']},
+            'changeover_month_sequences': {'MA': {PERIOD: ['PA', 'PB']}}})
+        ma = build()['machines']['MA']
+        assert ma['per_period'][PERIOD]['sequence'] == ['PA', 'PB']
+        others = [p for p in ma['per_period'] if p != PERIOD]
+        assert all(ma['per_period'][p]['sequence'] == ['PB', 'PA'] for p in others)
+        assert all(ma['per_period'][p]['sequence_source'] == 'basis' for p in others)
+
+    def test_snoeien_per_maand(self):
+        from ui.routes.machine_inzet import _prune_month_sequences
+        engine, _, _ = _env2()
+        usage = _machine_usage(engine)
+        clean, warnings = _prune_month_sequences({
+            'MA': {PERIOD: ['PX', 'PB', 'PA'], '2099-01': ['PA'], 'geen-maand': ['PA']},
+            'WEG': {PERIOD: ['PA']},
+            'MB': {PERIOD: ['PA']},          # MB staat stil: PA draait er niet
+        }, usage)
+        assert clean == {'MA': {PERIOD: ['PB', 'PA']}}
+        assert any('PX' in w for w in warnings) and any('2099-01' in w for w in warnings)
+        assert any('WEG' in w for w in warnings) and any('"MB"' in w for w in warnings)
+        # Onleesbare vormen uit een bewaard bestand geven geen fout, alleen niets.
+        for rommel in (None, [], 'tekst', {'MA': ['PB', 'PA']}, {'MA': {PERIOD: 'PA'}}, {'MA': {PERIOD: ['PA', 'PA']}}):
+            assert _prune_month_sequences(rommel, usage) == ({}, [])
+
+    def test_route_wijzigt_een_ding_per_aanroep(self):
+        engine, sess, _ = _env2()
+        saved = []
+        client = self._client(sess, engine, saved)
+        periods = list(engine.data.periods)
+        post = lambda body: client.post('/api/machine_inzet/sequences', json=body)
+
+        r = post({'machine': 'MA', 'set': {PERIOD: ['PB', 'PA']}})
+        assert r.status_code == 200, r.get_json()
+        assert r.get_json()['month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+        assert sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}} and saved
+        assert sess['changeover_sequences'] == {}
+
+        # Een tweede maand komt erbij; de eerste blijft staan.
+        post({'machine': 'MA', 'set': {periods[1]: ['PB', 'PA']}})
+        assert set(sess['changeover_month_sequences']['MA']) == {PERIOD, periods[1]}
+        # null: die maand volgt weer de basis.
+        post({'machine': 'MA', 'set': {PERIOD: None}})
+        assert set(sess['changeover_month_sequences']['MA']) == {periods[1]}
+        # De basis zetten laat de maandvolgordes staan.
+        post({'machine': 'MA', 'set': {'*': ['PB', 'PA']}})
+        assert sess['changeover_sequences'] == {'MA': ['PB', 'PA']}
+        assert set(sess['changeover_month_sequences']['MA']) == {periods[1]}
+        # replace: één vaste volgorde, alle maandvolgordes weg.
+        post({'machine': 'MA', 'replace': True, 'set': {'*': ['PA', 'PB']}})
+        assert sess['changeover_sequences'] == {'MA': ['PA', 'PB']}
+        assert sess['changeover_month_sequences'] == {}
+        # replace met niets: terug naar de standaard.
+        post({'machine': 'MA', 'set': {PERIOD: ['PB', 'PA']}})
+        r = post({'machine': 'MA', 'replace': True, 'set': {}})
+        assert r.get_json()['sequences'] == {} and r.get_json()['month_sequences'] == {}
+        assert sess['changeover_sequences'] == {} and sess['changeover_month_sequences'] == {}
+
+    def test_route_weigert_wat_geen_volgorde_is_en_snoeit_wat_verouderd_is(self):
+        engine, sess, _ = _env2()
+        client = self._client(sess, engine)
+        for body, fragment in [
+            ({'machine': '', 'set': {PERIOD: ['PA']}}, 'machinecode'),
+            ({'machine': 'MA'}, '"set"'),
+            ({'machine': 'MA', 'set': {'augustus': ['PA']}}, 'geen maand'),
+            ({'machine': 'MA', 'set': {PERIOD: 'PA,PB'}}, 'lijst'),
+            ({'machine': 'MA', 'set': {PERIOD: ['PA', 'PA']}}, 'dubbel'),
+            ({'machine': 'MA', 'set': {'*': [1, 2]}}, 'lijst'),
+        ]:
+            resp = client.post('/api/machine_inzet/sequences', json=body)
+            assert resp.status_code == 400, body
+            assert fragment in resp.get_json()['error'], resp.get_json()
+        assert not sess.get('changeover_month_sequences') and not sess.get('changeover_sequences')
+
+        resp = client.post('/api/machine_inzet/sequences', json={
+            'machine': 'MA', 'set': {PERIOD: ['PX', 'PB', 'PA'], '2099-01': ['PA']}})
+        body = resp.get_json()
+        assert resp.status_code == 200, body
+        assert body['month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+        assert any('PX' in w for w in body['warnings']) and any('2099-01' in w for w in body['warnings'])
+
+    def test_een_wijziging_aan_een_machine_laat_de_andere_staan(self):
+        """De pagina stuurt alleen haar ene wijziging; wat er voor andere
+        machines bewaard is (ook wat nu niet toepasbaar is op het scherm) mag
+        daar niet door verdwijnen of veranderen."""
+        engine, sess, _ = _env2(sess_extra={'changeover_sequences': {'MA': ['PB', 'PA']}})
+        client = self._client(sess, engine)
+        client.post('/api/machine_inzet/sequences', json={'machine': 'MB', 'replace': True, 'set': {}})
+        assert sess['changeover_sequences'] == {'MA': ['PB', 'PA']}
+        # De oudere volledige-set-vorm vervangt alleen de basisvolgordes.
+        sess['changeover_month_sequences'] = {'MA': {PERIOD: ['PA', 'PB']}}
+        client.post('/api/machine_inzet/sequences', json={'sequences': {}})
+        assert sess['changeover_sequences'] == {}
+        assert sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PA', 'PB']}}
+
+    def test_een_wijziging_snoeit_alleen_wat_ze_zelf_zet(self):
+        """Wat er voor een andere machine of een andere maand bewaard is, blijft
+        letterlijk staan, ook als het nu niet toepasbaar is (een product dat
+        even niet draait). Anders wist een versleping op de ene machine een
+        keuze op de andere, en komt het product na 'ongedaan maken' van de
+        planwijziging achteraan terug in plaats van op zijn plaats."""
+        engine, sess, build = _env2()
+        client = self._client(sess, engine)
+        periods = list(engine.data.periods)
+        bewaard_basis = {'MA': ['PX', 'PB', 'PA'], 'WEG': ['PA']}
+        bewaard_maanden = {'MA': {PERIOD: ['PX', 'PB', 'PA'], periods[1]: ['PB', 'PX', 'PA']}}
+        sess['changeover_sequences'] = {k: list(v) for k, v in bewaard_basis.items()}
+        sess['changeover_month_sequences'] = {m: {p: list(s) for p, s in d.items()} for m, d in bewaard_maanden.items()}
+
+        # Een wijziging aan MB: MA blijft staan zoals bewaard, met PX erin.
+        r = client.post('/api/machine_inzet/sequences', json={'machine': 'MB', 'replace': True, 'set': {}})
+        assert r.status_code == 200 and r.get_json()['warnings'] == []
+        assert sess['changeover_sequences'] == bewaard_basis
+        assert sess['changeover_month_sequences'] == bewaard_maanden
+        # Het antwoord en het bord tonen wel de gesnoeide stand.
+        assert r.get_json()['sequences'] == {'MA': ['PB', 'PA']}
+        assert r.get_json()['month_sequences'] == {'MA': {PERIOD: ['PB', 'PA'], periods[1]: ['PB', 'PA']}}
+        assert build()['machines']['MA']['per_period'][PERIOD]['sequence'] == ['PB', 'PA']
+
+        # Een wijziging aan één maand van MA: de andere maand en de basis blijven letterlijk staan.
+        r = client.post('/api/machine_inzet/sequences', json={'machine': 'MA', 'set': {PERIOD: ['PA', 'PB']}})
+        assert r.status_code == 200
+        assert sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PA', 'PB'], periods[1]: ['PB', 'PX', 'PA']}}
+        assert sess['changeover_sequences'] == bewaard_basis
+
+        # De oudere volledige-set-vorm raakt de maandvolgordes niet, ook de niet-toepasbare.
+        r = client.post('/api/machine_inzet/sequences', json={'sequences': {'MA': ['PB', 'PA']}})
+        assert r.status_code == 200
+        assert sess['changeover_sequences'] == {'MA': ['PB', 'PA']}
+        assert sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PA', 'PB'], periods[1]: ['PB', 'PX', 'PA']}}
+
+    def test_een_verzoek_van_een_andere_instantie_wordt_geweigerd(self):
+        engine, sess, _ = _env2()
+        client = self._client(sess, engine)
+        r = client.post('/api/machine_inzet/sequences', json={
+            'machine': 'MA', 'set': {PERIOD: ['PB', 'PA']}, 'session_id': 'een-andere'})
+        assert r.status_code == 409 and r.get_json()['session_changed'] is True
+        assert not sess.get('changeover_month_sequences')
+        r = client.post('/api/machine_inzet/sequences', json={
+            'machine': 'MA', 'set': {PERIOD: ['PB', 'PA']}, 'session_id': 's1'})
+        assert r.status_code == 200 and sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+
+    def test_maandvolgorde_reist_door_sessiestore_en_reset(self, tmp_path):
+        data, results = _twee_producten_op_ma()
+        engine = _Engine(data, results)
+        months = {'MA': {PERIOD: ['PB', 'PA']}}
+        sess = {'id': 's1', 'engine': engine, 'pending_edits': {}, 'machine_overrides': {},
+                'changeover_overrides': {}, 'changeover_sequences': {},
+                'changeover_month_sequences': months}
+        store = tmp_path / 'sessions_store.json'
+        save_sessions_to_disk({'s1': sess}, 's1', store, lambda s, e: {})
+        loaded, _ = load_sessions_from_disk(store)
+        assert loaded['s1']['changeover_month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+        # Een eigen kopie: wat geladen is, verandert niet mee met de sessie.
+        months['MA'][PERIOD].append('PX')
+        assert loaded['s1']['changeover_month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+        months['MA'][PERIOD].remove('PX')
+
+        # Store van vóór dit veld: leeg, geen KeyError. Een lijst op de plaats
+        # van de maanden (een verkeerd gelezen vorm) geeft niets, geen lijst sleutels.
+        for bewaard in ({}, {'changeover_month_sequences': {'MA': ['PB', 'PA']}}):
+            store.write_text(json.dumps({'active_session_id': 's1', 'sessions': {
+                's1': {'id': 's1', 'file_path': '', 'parameters': {}, **bewaard}}}), encoding='utf-8')
+            assert load_sessions_from_disk(store)[0]['s1']['changeover_month_sequences'] == {}
+
+        # Reset zet de maandvolgordes uit; een configwijziging laat ze staan.
+        install_clean_engine_baseline(sess, engine, lambda m, d: 0.0, clear_machine_overrides=True)
+        assert sess['changeover_month_sequences'] == {}
+        sess['changeover_month_sequences'] = {'MA': {PERIOD: ['PB', 'PA']}}
+        install_clean_engine_baseline(sess, engine, lambda m, d: 0.0, clear_machine_overrides=False)
+        assert sess['changeover_month_sequences'] == {'MA': {PERIOD: ['PB', 'PA']}}
+
+    def test_voorraadvlaggen_op_het_bord(self):
+        """Een product van de machine waarvan de voorraad tekortschiet, draagt
+        een vlag in die maand; een ander product niet."""
+        from modules.models import PlanningRow
+        engine, _, build = _env2()
+        periods = list(engine.data.periods)
+
+        def row(line, material, values):
+            return PlanningRow(material_number=material, material_name=material, product_type='',
+                               product_family='', spc_product='', product_cluster='', product_name='',
+                               line_type=line, values=dict(values))
+
+        engine.results[LineType.INVENTORY.value] = [
+            row(LineType.INVENTORY.value, 'PA', {**dict.fromkeys(periods, 50.0), PERIOD: -5.0, periods[1]: 20.0}),
+            row(LineType.INVENTORY.value, 'PB', dict.fromkeys(periods, 50.0)),
+            row(LineType.INVENTORY.value, 'ELDERS', dict.fromkeys(periods, -9.0)),
+        ]
+        engine.results[LineType.MIN_TARGET_STOCK.value] = [
+            row(LineType.MIN_TARGET_STOCK.value, 'PA', dict.fromkeys(periods, 30.0)),
+            row(LineType.MIN_TARGET_STOCK.value, 'PB', dict.fromkeys(periods, 50.0)),
+        ]
+        flags = build()['machines']['MA']['stock_flags']
+        assert flags == {'PA': {PERIOD: {'level': 'tekort', 'stock': -5.0, 'target': 30.0},
+                                periods[1]: {'level': 'onder_doel', 'stock': 20.0, 'target': 30.0}}}
+
+
 class TestVolgorde:
     def test_standaardvolgorde_is_grootste_run_eerst(self):
         _, _, build = _env2()

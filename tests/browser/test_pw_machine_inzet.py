@@ -266,6 +266,28 @@ def _zet_sequences(base_url, sequences):
     return res.json()
 
 
+def _wis_volgordes(base_url, code):
+    """Vaste volgorde en alle maandvolgordes van één machine weg."""
+    res = requests.post(base_url + "/api/machine_inzet/sequences",
+                        json={"machine": code, "replace": True, "set": {}}, timeout=60)
+    assert res.ok, res.text
+    return res.json()
+
+
+def _maand_met_minstens(api, code, n_producten):
+    """Eerste maand waarin de machine ≥ n producten draait."""
+    for periode in api["periods"]:
+        if len(api["machines"][code]["per_period"][periode]["sequence"]) >= n_producten:
+            return periode
+    return None
+
+
+def _maandvolgordes(page, code):
+    return page.evaluate(
+        "(c) => Object.fromEntries(_inzetState.data.periods.map(p => [p, _inzetState.data.machines[c].per_period[p].sequence]))",
+        code)
+
+
 def _zet_overrides(base_url, overrides):
     res = requests.post(base_url + "/api/machine_inzet/overrides", json={"overrides": overrides}, timeout=60)
     assert res.ok, res.text
@@ -386,11 +408,12 @@ def test_bordgaten_volgen_het_aantal_ook_bij_wat_als(browser_page, golden_fixtur
         _verwijder_record(base_url, code)
 
 
-def test_volgorde_is_wat_als_en_overleeft_herlaad(browser_page):
-    """De volgordechips volgen de API (standaard: grootste run eerst). Een
-    verplaatsing (programmatisch én via de drop-handler) is sessie-wat-als: de API draagt de
-    volgorde, hij overleeft een herlaad, de blokken op het bord volgen, en
-    'Terug naar standaard' ruimt hem op. Het aantal verandert niet."""
+def test_volgorde_per_maand_is_wat_als_en_overleeft_herlaad(browser_page):
+    """Een blok verplaatsen binnen zijn maand (via de drop-handler) geeft die
+    ene maand een eigen volgorde: de andere maanden blijven staan, de API
+    draagt de volgorde, ze overleeft een herlaad en de blokken op het bord
+    volgen. ⇉ maakt er de vaste volgorde van, ↺ en 'Terug naar standaard'
+    ruimen op. Het aantal wissels verandert niet."""
     page = browser_page
     _open_inzet(page)
     base_url = page.server["base_url"]
@@ -398,90 +421,239 @@ def test_volgorde_is_wat_als_en_overleeft_herlaad(browser_page):
     code = _machine_met_minstens(api, 2)
     if code is None:
         pytest.skip("geen machine met twee producten in deze fixture")
-    verwacht = api["machines"][code]["sequence"]
+    periode = _maand_met_minstens(api, code, 2)
+    if periode is None:
+        pytest.skip("geen maand met twee producten op die machine")
+    standaard = api["machines"][code]["sequence"]
     assert api["machines"][code]["sequence_source"] == "standaard"
     _select(page, code)
 
     def _blokvolgorde():
         """Per maandregel de productvolgorde van de blokken (materiaalnummers)."""
-        return page.evaluate(
+        return dict(page.evaluate(
             "() => [...document.querySelectorAll('#inzetBoard [data-inzet-month]')].map(r =>"
-            " [r.dataset.inzetMonth, [...r.querySelectorAll('[data-inzet-mat]')].map(b => b.dataset.inzetMat)])")
+            " [r.dataset.inzetMonth, [...r.querySelectorAll('[data-inzet-mat]')].map(b => b.dataset.inzetMat)])"))
 
-    def _check_blokken(seq):
-        for maand, blokken in _blokvolgorde():
-            assert blokken == [m for m in seq if m in blokken], (maand, blokken, seq)
-            assert len(blokken) == len(api["machines"][code]["per_period"][maand]["products"])
-    _check_blokken(verwacht)
+    def _check_blokken():
+        """Het bord toont per maand precies de volgorde die de server geeft."""
+        verwacht = _maandvolgordes(page, code)
+        assert _blokvolgorde() == verwacht
+        return verwacht
 
-    # Eerste product ná het tweede zetten (de drop-handler, zonder muis).
-    with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
-        page.evaluate("([c, s]) => _inzetDropProduct(c, s[0], s[1], true)", [code, verwacht])
-    page.wait_for_function(
-        "(c) => _inzetState.data.machines[c].sequence_source === 'wat-als' && _inzetState.selected === c",
-        arg=code, timeout=15000)
-    nieuw = page.evaluate("(c) => _inzetState.data.machines[c].sequence", code)
-    assert nieuw[:2] == [verwacht[1], verwacht[0]] and nieuw[2:] == verwacht[2:]
+    voor = _check_blokken()
+    try:
+        # Eerste product van de maand ná het tweede zetten (de drop-handler, zonder muis).
+        maand = voor[periode]
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok) as resp:
+            page.evaluate("([c, p, s]) => _inzetDropProduct(c, p, s[0], s[1], true)", [code, periode, maand])
+        # De pagina stuurt alleen haar ene wijziging: deze machine, deze maand.
+        verstuurd = resp.value.request.post_data_json
+        assert verstuurd["machine"] == code and set(verstuurd["set"]) == {periode}
+        page.wait_for_function(
+            "([c, p]) => _inzetState.data.machines[c].per_period[p].sequence_source === 'maand' && _inzetState.selected === c",
+            arg=[code, periode], timeout=15000)
+        na = _check_blokken()
+        assert na[periode][:2] == [maand[1], maand[0]] and na[periode][2:] == maand[2:]
+        # Alleen die maand: elke andere maand staat zoals daarvoor.
+        assert {p: s for p, s in na.items() if p != periode} == {p: s for p, s in voor.items() if p != periode}
+        assert page.evaluate("(c) => _inzetState.data.machines[c].own_months", code) == [periode]
+        assert page.locator("#inzetBoard [data-inzet-own]").count() == 1
+        assert page.locator(f'#inzetBoard [data-inzet-own="{periode}"]').count() == 1
+        # Kleur en nummer hangen aan de standaardvolgorde, niet aan de volgorde op het bord.
+        assert page.evaluate("(c) => _inzetState.data.machines[c].identity_order", code) == standaard
+        assert page.evaluate("(c) => document.querySelectorAll(`#inzetBoard [data-inzet-legend=\"${c}\"] span[title]`).length", code) == len(standaard)
 
-    # No-op-drops doen géén POST: op zichzelf, direct vóór/na de buur, op een
-    # onbekend product.
-    posts = []
-    page.on("request", lambda r: posts.append(r.url) if "/api/machine_inzet/sequences" in r.url else None)
-    page.evaluate("""([c, s]) => {
-        _inzetDropProduct(c, s[0], s[0], true);
-        _inzetDropProduct(c, s[1], s[0], true);
-        _inzetDropProduct(c, s[0], s[1], false);
-        _inzetDropProduct(c, s[0], 'SPOOK', false);
-        _inzetDropProduct(c, 'SPOOK', s[0], false);
-    }""", [code, nieuw])
-    page.wait_for_timeout(400)
-    assert posts == [], posts
-    _check_blokken(nieuw)
-    na = _api(base_url)
-    assert na["machines"][code]["total"]["changeovers"] == api["machines"][code]["total"]["changeovers"]
+        # No-op-drops doen géén POST: op zichzelf, direct vóór/na de buur, op een
+        # onbekend product, in een maand waar het product niet draait.
+        posts = []
+        page.on("request", lambda r: posts.append(r.url) if "/api/machine_inzet/sequences" in r.url else None)
+        page.evaluate("""([c, p, s]) => {
+            _inzetDropProduct(c, p, s[0], s[0], true);
+            _inzetDropProduct(c, p, s[1], s[0], true);
+            _inzetDropProduct(c, p, s[0], s[1], false);
+            _inzetDropProduct(c, p, s[0], 'SPOOK', false);
+            _inzetDropProduct(c, p, 'SPOOK', s[0], false);
+            _inzetDropProduct(c, '1999-01', s[0], s[1], true);
+        }""", [code, periode, na[periode]])
+        page.wait_for_timeout(400)
+        assert posts == [], posts
+        zelfde = _api(base_url)
+        assert zelfde["machines"][code]["total"]["changeovers"] == api["machines"][code]["total"]["changeovers"]
+        # Elk blok heeft een handvat (minimaal 20 px; in een smal venster krimpt dat tot minimaal 8 px) en de balk blijft binnen zijn regel.
+        assert page.evaluate("() => document.querySelectorAll('#inzetBoard .inzet-block[draggable=\"true\"]').length > 0")
+        assert page.evaluate("() => [...document.querySelectorAll('#inzetBoard .inzet-block')].every(b => b.getBoundingClientRect().width >= 8)")
+        assert page.evaluate("() => [...document.querySelectorAll('#inzetBoard [data-inzet-month]')].every(r => { const first = r.querySelector('[data-inzet-mat]'); if (!first) return true; const bar = first.parentElement; return [...bar.children].reduce((a, k) => a + k.getBoundingClientRect().width, 0) <= bar.getBoundingClientRect().width + 1; })")
 
-    # Slepen naar het einde: het eerste product ná het laatste zetten.
-    with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
-        page.evaluate("([c, s]) => _inzetDropProduct(c, s[0], s[s.length - 1], true)", [code, nieuw])
-    page.wait_for_function(
-        "([c, last]) => _inzetState.data.machines[c].sequence[_inzetState.data.machines[c].sequence.length - 1] === last",
-        arg=[code, nieuw[0]], timeout=15000)
-    gesleept = page.evaluate("(c) => _inzetState.data.machines[c].sequence", code)
-    assert gesleept == nieuw[1:] + nieuw[:1], (gesleept, nieuw)
-    assert page.evaluate("() => document.querySelectorAll('#inzetBoard .inzet-block[draggable=\"true\"]').length > 0")
-    # Elk blok heeft een handvat (minimaal 20 px; in een smal venster krimpt dat tot minimaal 8 px) en de balk blijft binnen zijn regel.
-    assert page.evaluate("() => [...document.querySelectorAll('#inzetBoard .inzet-block')].every(b => b.getBoundingClientRect().width >= 8)")
-    assert page.evaluate("() => [...document.querySelectorAll('#inzetBoard [data-inzet-month]')].every(r => { const first = r.querySelector('[data-inzet-mat]'); if (!first) return true; const bar = first.parentElement; return [...bar.children].reduce((a, k) => a + k.getBoundingClientRect().width, 0) <= bar.getBoundingClientRect().width + 1; })")
-    assert page.evaluate("(c) => document.querySelectorAll(`#inzetBoard [data-inzet-legend=\"${c}\"] span[title]`).length", code) == len(gesleept)
-    _check_blokken(gesleept)
-    nieuw = gesleept
+        # Twee verslepingen vlak na elkaar: de tweede rekent haar volgorde uit
+        # wanneer ze aan de beurt is, op het bord van ná de eerste. Vooraf
+        # uitgerekend zou ze de eerste terugdraaien.
+        if len(na[periode]) >= 4:
+            s = na[periode]
+            with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+                page.evaluate("""([c, p, s]) => {
+                    _inzetDropProduct(c, p, s[0], s[1], true);
+                    _inzetDropProduct(c, p, s[2], s[3], true);
+                }""", [code, periode, s])
+            page.wait_for_function(
+                "([c, p, w]) => JSON.stringify(_inzetState.data.machines[c].per_period[p].sequence) === JSON.stringify(w)",
+                arg=[code, periode, [s[1], s[0], s[3], s[2]] + s[4:]], timeout=20000)
+            na = _check_blokken()
 
+        # De maandvolgorde overleeft een herlaad van de pagina.
+        _open_inzet(page)
+        assert page.evaluate("([c, p]) => _inzetState.monthSequences[c][p]", [code, periode]) == na[periode]
+        _select(page, code)
+        assert _check_blokken() == na
+
+        # Snoeien: een POST met een product dat niet draait slaagt, de server
+        # snoeit, en de gebruiker ZIET de waarschuwing (notify).
+        page.evaluate(
+            """() => {
+                window.__notes = [];
+                const original = window.notify;
+                window.notify = (msg, ...rest) => { window.__notes.push(String(msg)); return original(msg, ...rest); };
+            }""")
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+            page.evaluate("([c, p, s]) => _postInzetSequence(c, { [p]: ['ZZ_SPOOK', ...s] })", [code, periode, na[periode]])
+        page.wait_for_function("() => window.__notes.some(n => n.includes('ZZ_SPOOK'))", timeout=15000)
+        assert requests.get(base_url + "/api/machine_inzet", timeout=60).json()["month_sequences"] == {code: {periode: na[periode]}}
+
+        # ⇉: de volgorde van deze maand wordt de vaste volgorde van de machine.
+        _select(page, code)
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+            page.click(f'#inzetBoard [data-inzet-month-all="{periode}"]')
+        page.wait_for_function(
+            "(c) => _inzetState.data.machines[c].own_months.length === 0 && _inzetState.data.machines[c].base_source === 'wat-als'",
+            arg=code, timeout=15000)
+        vast = page.evaluate("(c) => _inzetState.data.machines[c].sequence", code)
+        assert vast[:len(na[periode])] == na[periode] and sorted(vast) == sorted(standaard)
+        overal = _check_blokken()
+        assert all(volgorde == [m for m in vast if m in volgorde] for volgorde in overal.values())
+        assert page.locator("#inzetBoard [data-inzet-own]").count() == 0
+
+        # ↺: een maand met een eigen volgorde volgt daarna weer de basis.
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+            page.evaluate("([c, p, s]) => _inzetDropProduct(c, p, s[0], s[1], true)", [code, periode, overal[periode]])
+        page.wait_for_function(
+            "([c, p]) => _inzetState.data.machines[c].per_period[p].sequence_source === 'maand'",
+            arg=[code, periode], timeout=15000)
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+            page.click(f'#inzetBoard [data-inzet-month-reset="{periode}"]')
+        page.wait_for_function(
+            "([c, p]) => _inzetState.data.machines[c].per_period[p].sequence_source === 'basis'",
+            arg=[code, periode], timeout=15000)
+        assert _check_blokken() == overal
+
+        # Terug naar standaard: de vaste volgorde en alle maandvolgordes weg.
+        with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
+            page.click('#inzetBoard button:has-text("Terug naar standaard")')
+        page.wait_for_function(
+            "(c) => _inzetState.sequences[c] === undefined && _inzetState.data.machines[c].sequence_source === 'standaard'",
+            arg=code, timeout=15000)
+        assert _check_blokken() == voor
+        eind = requests.get(base_url + "/api/machine_inzet", timeout=60).json()
+        assert eind["sequences"] == {} and eind["month_sequences"] == {}
+    finally:
+        _wis_volgordes(base_url, code)
+    assert page.js_errors == []
+
+
+def test_blok_naar_andere_maand_verplaatst_productie(browser_page):
+    """Een blok naar een andere maandregel slepen opent het venster (de echte
+    sleepbeweging); verplaatsen wijzigt het productieplan van beide maanden,
+    legt ze vast, toont de melding met de voorraad, en de knop in de melding
+    maakt alles in één stap ongedaan."""
+    page = browser_page
     _open_inzet(page)
-    assert page.evaluate("(c) => _inzetState.sequences[c]", code) == nieuw
-    _select(page, code)
+    base_url = page.server["base_url"]
+    api = _api(base_url)
+    periods = api["periods"]
 
-    # Snoei via de UI-route: een POST met een verouderde entry slaagt, de
-    # server snoeit, en de gebruiker ZIET de waarschuwing (notify).
-    page.evaluate(
-        """() => {
-            window.__notes = [];
-            const original = window.notify;
-            window.notify = (msg, ...rest) => { window.__notes.push(String(msg)); return original(msg, ...rest); };
-        }""")
-    with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
-        page.evaluate("([c, s]) => _postInzetSequences({ [c]: s, ZZ_SPOOK: ['X'] })", [code, nieuw])
-    page.wait_for_function(
-        "(c) => _inzetState.data && _inzetState.sequences[c] !== undefined && !('ZZ_SPOOK' in _inzetState.sequences)",
-        arg=code, timeout=15000)
-    assert any("ZZ_SPOOK" in n for n in page.evaluate("() => window.__notes")), "snoei-waarschuwing niet getoond"
+    def _plan(materiaal):
+        rijen = requests.get(base_url + "/api/results", timeout=120).json()["results"]["06. Production plan"]
+        return next(r for r in rijen if str(r["material_number"]) == materiaal)
+
+    keuze = None
+    for code in sorted(api["machines"]):
+        tonnen = api["machines"][code]["product_tonnes"]
+        for materiaal, per_maand in tonnen.items():
+            for a, b in zip(periods, periods[1:]):
+                if per_maand.get(a, 0) > 0 and per_maand.get(b, 0) > 0 and not _plan(materiaal).get("manual_edits"):
+                    keuze = (code, materiaal, a, b)
+                    break
+            if keuze:
+                break
+        if keuze:
+            break
+    if keuze is None:
+        pytest.skip("geen product met productie in twee opeenvolgende maanden")
+    code, materiaal, eerste, tweede = keuze
+    voor = _plan(materiaal)["values"]
     _select(page, code)
-    with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok):
-        page.click('#inzetBoard button:has-text("Terug naar standaard")')
-    page.wait_for_function(
-        "(c) => _inzetState.sequences[c] === undefined && _inzetState.data.machines[c].sequence_source === 'standaard'",
-        arg=code, timeout=15000)
-    assert page.evaluate("(c) => _inzetState.data.machines[c].sequence", code) == verwacht
-    assert requests.get(base_url + "/api/machine_inzet", timeout=60).json()["sequences"] == {}
+    try:
+        # De echte sleepbeweging: het blok van de eerste maand op de regel van de tweede.
+        bron = page.locator(f'#inzetBoard [data-inzet-month="{eerste}"] .inzet-block[data-inzet-mat="{materiaal}"]')
+        doel = page.locator(f'#inzetBoard [data-inzet-bar="{tweede}"]')
+        bron.drag_to(doel)
+        expect(page.locator("#inzetMoveDialog")).to_be_visible(timeout=10000)
+        tekst = page.locator("#inzetMoveDialog").inner_text()
+        assert materiaal in tekst and eerste in tekst and tweede in tekst
+        # Annuleren doet niets, ook met Enter op de knop: Enter bevestigt alleen
+        # vanuit het invoerveld.
+        verplaatsingen = []
+        page.on("request", lambda r: verplaatsingen.append(r.url) if "/api/move_production" in r.url else None)
+        page.locator('#inzetMoveDialog button:has-text("Annuleren")').focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#inzetMoveDialog")).to_have_count(0)
+        page.wait_for_timeout(400)
+        assert verplaatsingen == [] and _plan(materiaal)["values"] == voor
+
+        # Een ongeldige hoeveelheid blijft in het venster staan, zonder verzoek.
+        bron.drag_to(doel)
+        expect(page.locator("#inzetMoveDialog")).to_be_visible(timeout=10000)
+        page.fill("#inzetMoveQty", "nul")
+        page.click("#inzetMoveConfirm")
+        expect(page.locator("#inzetMoveError")).to_contain_text("groter dan nul")
+        # Het veld terug op het hele blok: alles verplaatsen.
+        page.fill("#inzetMoveQty", page.evaluate("() => _inzetMove.wholeText"))
+        with page.expect_response(lambda r: "/api/move_production" in r.url and r.ok) as resp:
+            page.click("#inzetMoveConfirm")
+        actief = requests.get(base_url + "/api/sessions", timeout=60).json()["active_session_id"]
+        assert resp.value.request.post_data_json == {
+            "material": materiaal, "from_period": eerste, "to_period": tweede, "quantity": None,
+            "session_id": actief}
+        page.wait_for_selector("#inzetBoard [data-inzet-move]", timeout=60000)
+
+        rij = _plan(materiaal)
+        assert rij["values"][eerste] == 0
+        assert rij["values"][tweede] == pytest.approx(voor[eerste] + voor[tweede])
+        assert set(rij["manual_edits"]) == {eerste, tweede}
+        melding = page.locator("#inzetBoard [data-inzet-move]").inner_text()
+        assert materiaal in melding and eerste in melding and tweede in melding
+        assert page.locator("#inzetBoard [data-inzet-move-flag]").count() >= 1
+        # Het bord volgt het plan: het product draait niet meer in de eerste maand.
+        na = _api(base_url)
+        assert materiaal not in na["machines"][code]["per_period"][eerste]["products"]
+        # De vlag van de melding is de vlag van het bord (dezelfde bron: het plan).
+        vlaggen = requests.get(base_url + "/api/results", timeout=120).json()
+        voorraad = next(r for r in vlaggen["results"]["04. Inventory"] if str(r["material_number"]) == materiaal)["values"]
+        if voorraad[eerste] < 0:
+            assert page.locator('#inzetBoard [data-inzet-move-flag="tekort"]').count() == 1
+            if materiaal in na["machines"][code]["product_hours"]:
+                assert na["machines"][code]["stock_flags"][materiaal][eerste]["level"] == "tekort"
+                assert page.locator(f'#inzetBoard [data-inzet-month="{eerste}"] [data-inzet-month-flag="tekort"]').count() == 1
+
+        # Ongedaan maken vanuit de melding: het plan van daarvoor, niets meer vast.
+        # De knop noemt de groep van de verplaatsing.
+        with page.expect_response(lambda r: "/api/undo" in r.url and r.ok) as ongedaan:
+            page.click("#inzetBoard [data-inzet-move-undo]")
+        assert ongedaan.value.request.post_data_json["expect_group_id"]
+        page.wait_for_function("() => !document.querySelector('#inzetBoard [data-inzet-move]')", timeout=30000)
+        terug = _plan(materiaal)
+        assert terug["values"] == pytest.approx(voor) and not terug.get("manual_edits")
+    finally:
+        if _plan(materiaal).get("manual_edits"):
+            requests.post(base_url + "/api/undo", json={}, timeout=120)
     assert page.js_errors == []
 
 
@@ -512,14 +684,21 @@ def test_bord_ververst_na_reset_en_wist_geen_serverstate(browser_page):
             "(c) => _inzetState.data && _inzetState.data.machines[c].sequence_source === 'standaard' && Object.keys(_inzetState.overrides).length === 0",
             arg=code, timeout=15000)
         _select(page, code)
-        # Een nieuwe volgorde-actie stuurt alleen déze machine, niet de oude kopie.
+        # Een nieuwe volgorde-actie stuurt alleen haar ene wijziging (deze
+        # machine, die maand), niet de oude kopie.
+        maand = _maand_met_minstens(_api(base_url), code, 2)
+        volgorde = _maandvolgordes(page, code)[maand]
         with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok) as resp:
-            page.evaluate("([c, s]) => _inzetDropProduct(c, s[0], s[1], true)", [code, seq])
-        assert set(resp.value.request.post_data_json["sequences"]) == {code}
+            page.evaluate("([c, p, s]) => _inzetDropProduct(c, p, s[0], s[1], true)", [code, maand, volgorde])
+        verstuurd = resp.value.request.post_data_json
+        assert verstuurd["machine"] == code and set(verstuurd["set"]) == {maand} and "sequences" not in verstuurd
         na = requests.get(base_url + "/api/machine_inzet", timeout=60).json()
-        assert na["overrides"] == {} and set(na["sequences"]) == {code}
+        # De gewiste vaste volgorde komt niet terug; er is alleen die ene maand.
+        assert na["overrides"] == {} and na["sequences"] == {}
+        assert na["month_sequences"] == {code: {maand: [volgorde[1], volgorde[0]] + volgorde[2:]}}
     finally:
         _zet_sequences(base_url, {})
+        _wis_volgordes(base_url, code)
         _zet_overrides(base_url, {})
     assert page.js_errors == []
 
@@ -954,9 +1133,13 @@ def test_reset_ververst_het_bord_via_het_echte_pad(browser_page):
         assert requests.get(base_url + "/api/machine_inzet", timeout=60).json()["sequences"] == {}
         # Volgende actie stuurt alleen de eigen wijziging (kopie is vers).
         _select(page, code)
+        maand = _maand_met_minstens(_api(base_url), code, 2)
+        volgorde = _maandvolgordes(page, code)[maand]
         with page.expect_response(lambda r: "/api/machine_inzet/sequences" in r.url and r.ok) as resp:
-            page.evaluate("([c, s]) => _inzetDropProduct(c, s[0], s[1], true)", [code, seq])
-        assert set(resp.value.request.post_data_json["sequences"]) == {code}
+            page.evaluate("([c, p, s]) => _inzetDropProduct(c, p, s[0], s[1], true)", [code, maand, volgorde])
+        verstuurd = resp.value.request.post_data_json
+        assert verstuurd["machine"] == code and set(verstuurd["set"]) == {maand}
+        assert requests.get(base_url + "/api/machine_inzet", timeout=60).json()["sequences"] == {}
         # Wissel naar de al-actieve sessie: géén onnodige herlaad van het bord.
         actief = requests.get(base_url + "/api/sessions", timeout=60).json()["active_session_id"]
         gets = []
@@ -966,6 +1149,7 @@ def test_reset_ververst_het_bord_via_het_echte_pad(browser_page):
         assert gets == [], gets
     finally:
         _zet_sequences(base_url, {})
+        _wis_volgordes(base_url, code)
         _open_inzet(page)
     assert page.js_errors == []
 

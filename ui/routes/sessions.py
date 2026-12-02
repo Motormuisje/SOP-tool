@@ -9,6 +9,7 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request
 
+from ui.changeover_sequences import copy_month_sequences
 from ui.locks import serialized_with_rebuilds
 from ui.parsers import format_purchased_and_produced
 
@@ -180,6 +181,7 @@ def create_sessions_blueprint(
             ),
             'changeover_overrides': dict(sess.get('changeover_overrides') or {}),
             'changeover_sequences': {k: list(v) for k, v in (sess.get('changeover_sequences') or {}).items()},
+            'changeover_month_sequences': copy_month_sequences(sess.get('changeover_month_sequences')),
             'reset_baseline': copy.deepcopy(sess.get('reset_baseline')),
             'forecast_defaults': copy.deepcopy(
                 (getattr(sess.get('engine'), 'config_overrides', None) or {}).get('forecast_defaults')

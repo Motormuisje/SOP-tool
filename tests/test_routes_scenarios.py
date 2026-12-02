@@ -634,22 +634,31 @@ def test_scenario_roundtrip_bewaart_omstel_wat_als(scenarios_route_app):
     sess = scenarios_route_app.sessions["session-a"]
     sess["changeover_overrides"] = {"MA|2025-12": 4}
     sess["changeover_sequences"] = {"MA": ["PB", "PA"]}
+    sess["changeover_month_sequences"] = {"MA": {"2025-12": ["PA", "PB"]}}
     saved = scenarios_route_app.client.post("/api/scenarios/save", json={"name": "Omstel"})
     assert saved.status_code == 200, saved.get_json(silent=True)
     scenario_id = next(i for i, sc in scenarios_route_app.scenarios.items() if sc["name"] == "Omstel")
     sc = scenarios_route_app.scenarios[scenario_id]
     assert sc["changeover_overrides"] == {"MA|2025-12": 4}
     assert sc["changeover_sequences"] == {"MA": ["PB", "PA"]}
+    assert sc["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
 
     # Sessie wijzigt daarna; het scenario mag niet meebewegen (diepe kopie).
     sess["changeover_sequences"]["MA"].append("PX")
+    sess["changeover_month_sequences"]["MA"]["2025-12"].append("PX")
+    sess["changeover_month_sequences"]["MA"]["2026-01"] = ["PB", "PA"]
     sess["changeover_overrides"]["MA|2025-12"] = 9
     assert sc["changeover_sequences"] == {"MA": ["PB", "PA"]}
+    assert sc["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
 
     loaded = scenarios_route_app.client.post("/api/scenarios/load", json={"scenario_id": scenario_id})
     assert loaded.status_code == 200, loaded.get_json(silent=True)
     assert sess["changeover_overrides"] == {"MA|2025-12": 4}
     assert sess["changeover_sequences"] == {"MA": ["PB", "PA"]}
+    assert sess["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
+    # Ook hier een eigen kopie: de sessie na het laden deelt niets met het scenario.
+    sess["changeover_month_sequences"]["MA"]["2025-12"].append("PY")
+    assert sc["changeover_month_sequences"] == {"MA": {"2025-12": ["PA", "PB"]}}
 
 
 def test_scenario_van_voor_fase_1b_zet_de_omstel_wat_als_leeg(scenarios_route_app):
@@ -659,11 +668,14 @@ def test_scenario_van_voor_fase_1b_zet_de_omstel_wat_als_leeg(scenarios_route_ap
     sess = scenarios_route_app.sessions["session-a"]
     sess["changeover_overrides"] = {"MA|2025-12": 4}
     sess["changeover_sequences"] = {"MA": ["PB", "PA"]}
+    sess["changeover_month_sequences"] = {"MA": {"2025-12": ["PA", "PB"]}}
     scenarios_route_app.scenarios["legacy"] = _scenario("session-a", "Legacy")
     assert "changeover_sequences" not in scenarios_route_app.scenarios["legacy"]
     loaded = scenarios_route_app.client.post("/api/scenarios/load", json={"scenario_id": "legacy"})
     assert loaded.status_code == 200, loaded.get_json(silent=True)
     assert sess["changeover_overrides"] == {} and sess["changeover_sequences"] == {}
+    # Een scenario van vóór de volgorde per maand kent geen maandafwijkingen.
+    assert sess["changeover_month_sequences"] == {}
 
 
 # ── The workbench block a scenario records ───────────────────────────────────

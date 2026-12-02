@@ -1719,10 +1719,11 @@
                     <div class="flex flex-wrap items-center justify-between gap-3 mb-1">
                         <h3 class="font-semibold">Omstellingen per machine</h3>
                         <span class="text-xs px-2 py-0.5 rounded" style="background:rgba(245,158,11,0.15);color:#fbbf24"
-                              title="Fase 2 laat de omsteluren het beschikbaarheidsvenster verlagen; tot die tijd is dit overzicht informatief.">rekent nog niet door in de planning</span>
+                              title="De volgorde en het aantal omstellingen rekenen niet door in capaciteit of kosten van het plan. Een blok naar een andere maand slepen wijzigt het productieplan (lijn 06) en rekent wel overal door.">volgorde en omstelaantallen zijn een wat-als &middot; productie verplaatsen wijzigt het plan</span>
                     </div>
                     <p class="text-xs text-slate-500 mb-3">Productiegetallen komen uit de planning (Line 07). Kies links een machine; rechts zie je per maand
-                        welke producten erop draaien, in welke <b>volgorde</b> (sleep een blok = wat-als van deze sessie) en waar de wissels zitten. Het aantal
+                        welke producten erop draaien, in welke <b>volgorde</b> en waar de wissels zitten. Sleep een blok <b>binnen zijn maand</b> om de volgorde van die maand te wijzigen (wat-als van deze sessie);
+                        sleep het <b>naar een andere maand</b> om productie te verplaatsen (dat wijzigt het plan). Een rode of amber streep onder een blok: de voorraad van dat product schiet die maand tekort. Het aantal
                         omstellingen is een <b>schatting</b>: producten per maand min &eacute;&eacute;n &mdash; klik het getal rechts om het te overschrijven.
                         Omsteltijd en tarief zijn masterdata (gelden overal); zonder eigen tarief rekent het bord met het machinetarief uit de machinekosten.
                         Kosten = omstellingen &times; omsteltijd &times; tarief. Een overgang met een eigen tijd (<i>per overgang</i> op het bord, of Geavanceerd in Config &rarr; Omsteltijden) rekent met die tijd.</p>
@@ -11310,6 +11311,7 @@ async function redoEdit() {
 }
 
 async function _applyVolumeChangeResult(data) {
+    if (typeof _inzetState !== 'undefined') _inzetState.lastMove = null;
     state.results = data.results;
     state.valueResults = data.value_results;
     _computeDemandTurnoverDeltas();
@@ -17029,8 +17031,8 @@ function _renderFteComparison(variants) {
 // maand de rekening. De server rekent (build_machine_inzet); dit blok toont
 // en stuurt alleen. Ontwerpkeuze (klant 2026-08-26): niet alle machines als
 // tijdlijn onder elkaar — dat schaalt niet.
-let _inzetState = { data: null, overrides: {}, sequences: {}, selected: null,
-                    sort: 'cost', query: '' };
+let _inzetState = { data: null, overrides: {}, sequences: {}, monthSequences: {}, selected: null,
+                    sort: 'cost', query: '', lastMove: null };
 
 async function loadMachineInzet({ withFte = true } = {}) {
     // De combinatiekaart op dit tabblad deelt _fteState met de werkbank —
@@ -17056,6 +17058,7 @@ async function loadMachineInzet({ withFte = true } = {}) {
         _inzetState.data = data;
         _inzetState.overrides = data.overrides || {};
         _inzetState.sequences = data.sequences || {};
+        _inzetState.monthSequences = data.month_sequences || {};
         document.getElementById('inzetEmpty').classList.add('hidden');
         document.getElementById('inzetBody').classList.remove('hidden');
         renderMachineInzet();
@@ -17668,11 +17671,15 @@ function _inzetOriginChip(origin) {
 // tabblad open staat.
 let _inzetSuppressChange = false;   // change-events tijdens een re-render zijn geen gebruikersinvoer
 let _inzetLoadSeq = 0;              // antwoorden ouder dan het laatst gestarte verzoek negeren
+let _inzetGeneration = 0;           // omhoog bij elke invalidatie: een actie van vóór Reset, een berekening of een andere instantie vervalt
 
 function _invalidateInzet() {
+    _inzetGeneration += 1;
+    _inzetState.lastMove = null;        // de melding hoort bij het plan van daarvoor
     _inzetState.data = null;
     _inzetState.overrides = {};
     _inzetState.sequences = {};
+    _inzetState.monthSequences = {};
     // Selectie bewust bewaren: na Bereken/Reset wil de planner dezelfde
     // machine terugzien; bestaat ze niet meer, dan kiest de render opnieuw.
     // Het oude bord mag niet klikbaar blijven: een klik erop zou in de
@@ -17953,6 +17960,13 @@ function _renderInzetBoard(code) {
     const machine = data.machines[code];
     const periods = data.periods || [];
     const seq = machine.sequence || [];
+    // Kleur en nummer van een product hangen aan de standaardvolgorde, niet aan
+    // de volgorde op het bord: hetzelfde product ziet er in elke maand hetzelfde
+    // uit, ook als de maanden een andere volgorde hebben.
+    const ident = machine.identity_order || seq;
+    const ownMonths = machine.own_months || [];
+    const flags = machine.stock_flags || {};
+    const idealMonths = (machine.ideal || {}).months || {};
     const names = machine.product_names || {};
     const hours = machine.product_hours || {};
     const tonnes = machine.product_tonnes || {};
@@ -17961,8 +17975,8 @@ function _renderInzetBoard(code) {
     const axis = _inzetAxisMax(machine, periods);
     const palette = ['#2563eb', '#3b82f6', '#60a5fa', '#1d4ed8', '#38bdf8', '#0ea5e9'];
     const colorOf = {};
-    seq.forEach((mat, i) => { colorOf[mat] = hoursPer === null ? (i % 2 ? '#475569' : '#64748b') : palette[i % palette.length]; });
-    const labels = _inzetLabels(seq, names);
+    ident.forEach((mat, i) => { colorOf[mat] = hoursPer === null ? (i % 2 ? '#475569' : '#64748b') : palette[i % palette.length]; });
+    const labels = _inzetLabels(ident, names);
     const shortName = mat => labels[mat] || mat;
     // Korte code voor krappe blokken: het laatste woord van de basisnaam
     // ("Chalk B38 · 800" → "B38·800", "Glass Fibre GL3B" → "GL3B").
@@ -17978,13 +17992,14 @@ function _renderInzetBoard(code) {
     const rateSource = machine.rate_source === 'omsteltijden' ? 'eigen tarief'
         : machine.rate_source === 'machinetarief' ? 'machinetarief' : 'geen tarief';
     const seqBadge = machine.sequence_source === 'wat-als'
-        ? `<span class="text-xs text-amber-300 border border-amber-400/40 rounded-full px-2" title="Volgorde is een wat-als van deze sessie">volgorde: wat-als</span>
-           <button class="text-xs text-blue-300 hover:underline" onclick="resetInzetSequence('${_jsArg(code)}')">Terug naar standaard</button>`
+        ? `<span class="text-xs text-amber-300 border border-amber-400/40 rounded-full px-2" data-inzet-badge="wat-als" title="Volgorde is een wat-als van deze sessie">volgorde: wat-als${ownMonths.length ? ` &middot; ${ownMonths.length} maand(en) met een eigen volgorde` : ''}</span>
+           <button class="text-xs text-blue-300 hover:underline" data-inzet-reset="${escapeHtml(code)}" onclick="resetInzetSequence('${_jsArg(code)}')"
+               title="Wist de vaste volgorde en de eigen volgordes van alle maanden van deze machine">Terug naar standaard</button>`
         : '<span class="text-xs text-slate-500" title="Grootste run over de horizon eerst">volgorde: standaard</span>';
     const pct = total.run_hours > 0 && total.changeover_hours > 0
         ? ` &middot; ${_fmtNlNum(total.changeover_hours / total.run_hours * 100, 1)}% van ${_fmtNlNum(total.run_hours, 0)} draaiuren` : '';
 
-    const header = `
+    const header = _inzetMoveBanner() + `
         <div class="flex flex-wrap justify-between items-start gap-3 mb-2">
             <div>
                 <div class="flex flex-wrap items-baseline gap-2">
@@ -18019,44 +18034,62 @@ function _renderInzetBoard(code) {
     const sideW = machine.ideal ? '19.5rem' : '15.5rem';
     const ticks = [0, 0.25, 0.5, 0.75, 1].map(f => `<span>${_fmtNlNum(axis * f, 0)}${f === 1 ? ' u' : ''}</span>`).join('');
     const axisRow = `<div class="flex gap-2 items-end text-xs text-slate-500">
-        <div style="flex:0 0 4rem"></div>
+        <div style="flex:0 0 4.6rem"></div>
         <div class="flex-1 flex justify-between border-b border-slate-700 pb-0.5">${ticks}</div>
         <div style="flex:0 0 ${sideW}" class="text-right whitespace-nowrap">ton &middot; wissels &middot; uren &middot; kosten${machine.ideal ? ' &middot; t.o.v. ideaal' : ''}</div></div>`;
 
     const rows = periods.map(p => {
         const { est, count, isOverride, info } = _inzetCount(code, p);
-        const active = seq.filter(mat => (hours[mat] || {})[p] > 0);
+        // De volgorde van DEZE maand: haar eigen volgorde als ze er een heeft,
+        // anders de basisvolgorde van de machine (de server beslist).
+        const active = (info.sequence || seq).filter(mat => (hours[mat] || {})[p] > 0);
+        const own = info.sequence_source === 'maand';
         const gapW = hoursPer !== null && hoursPer > 0 ? hoursPer / axis * 100 : 0;
-        // Elke wissel heeft zijn eigen breedte: de tijd van die overgang.
+        // Elke wissel heeft zijn eigen breedte: de tijd van die overgang. Met
+        // een handmatig aantal én eigen overgangstijden rekent de server met
+        // de gemiddelde tijd per wissel: elke overgang krijgt dan haar aandeel
+        // (aantal / overgangen), zodat de stroken samen het getal rechts geven.
         const pairs = info.transitions || [];
+        const weighted = isOverride && info.specific > 0 && pairs.length > 0;
+        const share = weighted ? count / pairs.length : 1;
         const pairW = i => {
             const pair = pairs[i];
             if (hoursPer === null) return 0;
-            return pair ? Math.max(0, pair.hours) / axis * 100 : gapW;
+            return pair ? Math.max(0, pair.hours) * share / axis * 100 : gapW;
         };
         const pairTitle = i => {
             const pair = pairs[i];
             if (!pair) return `omstelling ${_fmtNlNum(hoursPer, 1)} u`;
-            return `omstelling ${pair.from} naar ${pair.to}: ${_fmtNlNum(pair.hours, 2)} u (${pair.specific ? 'eigen tijd van deze overgang' : 'omsteltijd van de machine'})`;
+            const kind = pair.specific ? 'eigen tijd van deze overgang' : 'omsteltijd van de machine';
+            return `omstelling ${pair.from} naar ${pair.to}: ${_fmtNlNum(pair.hours, 2)} u (${kind})`
+                + (weighted ? `; telt hier voor ${_fmtNlNum(pair.hours * share, 2)} u: ${count} wissel(s) verdeeld over ${pairs.length} overgang(en)` : '');
         };
         // Wissels volgen het AANTAL (schatting of wat-als): bij een lager aantal
         // dan overgangen vallen de laatste gaten weg, bij een hoger aantal komt
         // het overschot als één breder gat achteraan. Zo tellen bord en getal
         // altijd hetzelfde.
         const overgangen = Math.max(0, active.length - 1);
-        const getekend = Math.min(count, overgangen);
-        const overschot = Math.max(0, count - overgangen);
+        const getekend = weighted ? overgangen : Math.min(count, overgangen);
+        const overschot = weighted ? 0 : Math.max(0, count - overgangen);
         const segs = active.map((mat, i) => {
             const h = hours[mat][p];
             const w = h / axis * 100;
             const label = escapeHtml(shortName(mat));
             const ton = (tonnes[mat] || {})[p] || 0;
-            const block = `<div class="inzet-block" draggable="true" data-label-full="${label}" data-label-short="${escapeHtml(shortCode(mat))}" data-label-index="${seq.indexOf(mat) + 1}" data-inzet-ton="${ton}"
-                style="flex:0 1 ${w.toFixed(2)}%;min-width:20px;box-sizing:border-box;background:${colorOf[mat]};overflow:hidden;white-space:nowrap;font-size:0.6875rem;line-height:1.25;padding:0 3px;text-align:center;cursor:grab;border-right:1px solid rgba(15,23,42,0.45);display:flex;flex-direction:column;justify-content:center"
-                data-inzet-mat="${escapeHtml(mat)}"
-                ondragstart="_inzetDragStart(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragover="_inzetDragOver(event)"
-                ondragleave="_inzetDragLeave(event)" ondrop="_inzetDrop(event, '${_jsArg(code)}', '${_jsArg(mat)}')" ondragend="_inzetDragEnd(event)"
-                title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')} — ${_fmtNlNum(ton, 1)} t — ${_fmtNlNum(h, 1)} u — sleep om de volgorde te wijzigen"><span class="inzet-name">${label}</span><span class="inzet-ton font-mono" style="opacity:0.9">${_fmtNlNum(ton, 0)} t</span></div>`;
+            // Voorraadvlag: een streep onder het blok waar de voorraad van dit
+            // product in deze maand tekortschiet (rood onder nul, amber onder de doelvoorraad).
+            const flag = (flags[mat] || {})[p];
+            const flagStyle = flag ? `border-bottom:4px solid ${flag.level === 'tekort' ? '#ef4444' : '#f59e0b'};` : '';
+            const flagTitle = flag
+                ? ` — ${flag.level === 'tekort' ? 'VOORRAAD ONDER NUL' : 'voorraad onder de doelvoorraad'}: ${_fmtNlNum(flag.stock, 1)} eind ${p}`
+                    + (flag.target !== null && flag.target !== undefined ? ` (doelvoorraad ${_fmtNlNum(flag.target, 1)})` : '')
+                : '';
+            const block = `<div class="inzet-block" draggable="true" data-label-full="${label}" data-label-short="${escapeHtml(shortCode(mat))}" data-label-index="${ident.indexOf(mat) + 1}" data-inzet-ton="${ton}"
+                style="flex:0 1 ${w.toFixed(2)}%;min-width:20px;box-sizing:border-box;background:${colorOf[mat]};overflow:hidden;white-space:nowrap;font-size:0.6875rem;line-height:1.25;padding:0 3px;text-align:center;cursor:grab;border-right:1px solid rgba(15,23,42,0.45);${flagStyle}display:flex;flex-direction:column;justify-content:center"
+                data-inzet-mat="${escapeHtml(mat)}" data-inzet-flag="${flag ? flag.level : ''}"
+                ondragstart="_inzetDragStart(event, '${_jsArg(code)}', '${_jsArg(mat)}', '${_jsArg(p)}')" ondragover="_inzetDragOver(event, '${_jsArg(code)}', '${_jsArg(p)}')"
+                ondragleave="_inzetDragLeave(event)" ondrop="_inzetDrop(event, '${_jsArg(code)}', '${_jsArg(mat)}', '${_jsArg(p)}')" ondragend="_inzetDragEnd(event)"
+                title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')} — ${_fmtNlNum(ton, 1)} t — ${_fmtNlNum(h, 1)} u${escapeHtml(flagTitle)} — sleep binnen de maand om de volgorde te wijzigen, naar een andere maand om productie te verplaatsen"><span class="inzet-name">${label}</span><span class="inzet-ton font-mono" style="opacity:0.9">${_fmtNlNum(ton, 0)} t</span></div>`;
             const gap = i < getekend && pairW(i) > 0
                 ? `<div class="inzet-gap" data-inzet-pair="${pairs[i] && pairs[i].specific ? 'eigen' : 'machine'}" style="flex:0 0 ${pairW(i).toFixed(2)}%;min-width:5px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px);${pairs[i] && pairs[i].specific ? 'box-shadow:inset 0 0 0 1px #fde68a;' : ''}" title="${escapeHtml(pairTitle(i))}"></div>` : '';
             return block + gap;
@@ -18067,35 +18100,67 @@ function _renderInzetBoard(code) {
             ? `<span class="${isOverride ? 'text-amber-300' : 'text-slate-500'}">${count}&times;</span> ${_fmtNlNum(uren, 1)} u &middot; <span class="font-semibold">${_inzetEur(info.cost || 0)}</span>`
             : `<span class="${isOverride ? 'text-amber-300' : 'text-slate-400'}">${count} omst.</span>`;
         const dIdeal = machine.ideal ? (info.vs_ideal_hours || 0) : 0;
+        // Boven het ideaal van de maand: het getal is een knop die de beste
+        // volgorde van die ene maand toepast.
         const vsIdeal = !machine.ideal ? ''
-            : `<span class="font-mono text-xs inline-block text-right" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:4.2rem;color:${dIdeal > 0.004 ? '#fbbf24' : dIdeal < -0.004 ? '#6ee7b7' : '#475569'}"
-                title="${dIdeal > 0.004 ? 'Deze maand kost in deze volgorde meer omsteltijd dan in de ' + _inzetIdealName(machine.ideal)
-                    : dIdeal < -0.004 ? 'Deze maand kost in deze volgorde minder dan in de ' + _inzetIdealName(machine.ideal) + '; over de hele horizon is die toch goedkoper'
-                    : 'Deze maand kost evenveel als in de ' + _inzetIdealName(machine.ideal)}">${Math.abs(dIdeal) > 0.004 ? _inzetSigned(dIdeal) + ' u' : '='}</span>`;
+            : (dIdeal > 0.004 && idealMonths[p]
+                ? `<button class="font-mono text-xs inline-block text-right hover:underline" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:4.2rem;color:#fbbf24"
+                    onclick="applyIdealMonth('${_jsArg(code)}','${_jsArg(p)}')"
+                    title="Deze maand kost in deze volgorde meer omsteltijd dan in de ${_inzetIdealName(machine.ideal)} van de maand. Klik om die volgorde in deze maand toe te passen.">${_inzetSigned(dIdeal)} u</button>`
+                : `<span class="font-mono text-xs inline-block text-right" data-inzet-vs-ideal="${escapeHtml(p)}" style="width:4.2rem;color:#475569"
+                    title="Deze maand kost evenveel als in de ${_inzetIdealName(machine.ideal)} van de maand">=</span>`);
+        const ownChip = own
+            ? `<div class="whitespace-nowrap" style="font-size:0.625rem;line-height:1.15">
+                <span class="text-amber-300" data-inzet-own="${escapeHtml(p)}" title="Deze maand heeft een eigen volgorde; de andere maanden volgen de basisvolgorde van de machine">eigen</span>
+                <button class="text-blue-300 hover:underline" data-inzet-month-reset="${escapeHtml(p)}" onclick="resetInzetMonth('${_jsArg(code)}','${_jsArg(p)}')"
+                    title="Terug naar de basisvolgorde van de machine">&#8634;</button>
+                <button class="text-blue-300 hover:underline" data-inzet-month-all="${escapeHtml(p)}" onclick="inzetMonthToAll('${_jsArg(code)}','${_jsArg(p)}')"
+                    title="Gebruik deze volgorde in alle maanden (wordt de vaste volgorde van de machine; de eigen volgordes van de andere maanden vervallen)">&#8649;</button></div>`
+            : '';
         const title = `${active.length} product(en) · ${_fmtNlNum(info.hours || 0, 0)} draaiuren`
             + (isOverride ? ` · wat-als (schatting was ${est})` : ' · schatting: producten − 1')
             + (info.specific ? ` · ${info.specific} overgang(en) met een eigen tijd` + (isOverride ? ' (bij een wat-als aantal: de gemiddelde tijd per wissel)' : '') : '')
             + (info.window_pct !== null && info.window_pct !== undefined ? ` · ${_fmtNlNum(info.window_pct, 1)}% van het groepsvenster (Line 11)` : '')
             + ' · klik om het aantal te overschrijven';
-        return `<div class="flex gap-2 items-center" data-inzet-month="${escapeHtml(p)}">
-            <div class="text-xs text-slate-300" style="flex:0 0 4rem">${escapeHtml(p)}</div>
-            <div class="flex-1 flex rounded overflow-hidden min-w-0" style="height:2.6rem;background:rgba(51,65,85,0.45)">${segs}</div>
+        // Vlag bij de maand: elk product van deze machine waarvan de voorraad in
+        // deze maand tekortschiet, ook als het die maand niet (meer) draait.
+        // Een blok dat naar een latere maand is verplaatst, laat zijn tekort in
+        // de maand achter waar het stond.
+        const short = ident.filter(mat => (flags[mat] || {})[p]);
+        const worst = short.some(mat => flags[mat][p].level === 'tekort') ? 'tekort' : 'onder_doel';
+        const monthFlag = short.length
+            ? ` <span data-inzet-month-flag="${worst}" style="color:${worst === 'tekort' ? '#ef4444' : '#f59e0b'};cursor:help"
+                title="${escapeHtml(short.map(mat => `${shortName(mat)}: voorraad ${_fmtNlNum(flags[mat][p].stock, 1)} eind ${p}`
+                    + (flags[mat][p].target !== null && flags[mat][p].target !== undefined ? ` (doelvoorraad ${_fmtNlNum(flags[mat][p].target, 1)})` : '')
+                    + (flags[mat][p].level === 'tekort' ? ', onder nul' : ', onder de doelvoorraad')).join('\n'))}">&#9873;</span>`
+            : '';
+        return `<div class="flex gap-2 items-center" data-inzet-month="${escapeHtml(p)}" data-inzet-order="${own ? 'maand' : 'basis'}">
+            <div class="text-xs text-slate-300" style="flex:0 0 4.6rem"><div class="whitespace-nowrap">${escapeHtml(p)}${monthFlag}</div>${ownChip}</div>
+            <div class="flex-1 flex rounded overflow-hidden min-w-0" data-inzet-bar="${escapeHtml(p)}" style="height:2.6rem;background:rgba(51,65,85,0.45)"
+                ondragover="_inzetRowDragOver(event, '${_jsArg(code)}', '${_jsArg(p)}')" ondragleave="_inzetRowDragLeave(event)"
+                ondrop="_inzetRowDrop(event, '${_jsArg(code)}', '${_jsArg(p)}')">${segs}</div>
             <div style="flex:0 0 ${sideW}" class="text-right whitespace-nowrap"><span class="font-mono text-xs text-slate-200" data-inzet-month-ton="${escapeHtml(p)}"
                 title="Geplande productie op deze machine in ${escapeHtml(p)} (productieplan, lijn 06)">${_fmtNlNum(info.tonnes || 0, 0)} t</span> <span class="text-slate-600">&middot;</span> <button class="font-mono text-xs hover:underline decoration-dotted" data-inzet-cell="${escapeHtml(p)}"
                 title="${escapeHtml(title)}" onclick="editInzetCell('${_jsArg(code)}','${_jsArg(p)}', this)">${label}</button>${vsIdeal}</div>
         </div>`;
     }).join('');
 
-    const legenda = seq.map((mat, i) => `<span class="whitespace-nowrap" title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')}"><span class="inline-block rounded-sm font-mono text-center" style="width:18px;background:${colorOf[mat]};color:#fff;font-size:0.625rem;line-height:15px;margin-right:3px">${i + 1}</span>${escapeHtml(shortName(mat))}</span>`).join('');
+    const legenda = ident.map((mat, i) => `<span class="whitespace-nowrap" title="${escapeHtml(mat)} — ${escapeHtml(names[mat] || '')}"><span class="inline-block rounded-sm font-mono text-center" style="width:18px;background:${colorOf[mat]};color:#fff;font-size:0.625rem;line-height:15px;margin-right:3px">${i + 1}</span>${escapeHtml(shortName(mat))}</span>`).join('');
     const footer = `<div class="text-[11px] text-slate-400 mt-2" style="display:flex;flex-wrap:wrap;gap:4px 12px" data-inzet-legend="${escapeHtml(code)}">${legenda}</div>
         <div class="text-[11px] text-slate-500 border-t border-slate-700 pt-2 mt-2">
-        <b class="text-slate-300">Volgorde wijzigen:</b> sleep een blok op het bord naar links of rechts van een ander product (in welke maand dan ook &mdash; de volgorde geldt voor de hele horizon).
+        <b class="text-slate-300">Volgorde wijzigen:</b> sleep een blok naar links of rechts van een ander product <b>in dezelfde maand</b>: alleen die maand krijgt die volgorde (merkje <span class="text-amber-300">eigen</span> onder de maand).
+        &#8634; zet de maand terug op de basisvolgorde van de machine; &#8649; maakt de volgorde van die maand de vaste volgorde voor alle maanden.
         De volgorde is een wat-als van deze sessie en gaat mee in het scenario; Reset en een nieuwe berekening zetten hem uit.
         De volgorde verandert het aantal wissels niet. Heeft een overgang een eigen omsteltijd (<i>per overgang</i>, hierboven), dan verandert de volgorde wel de uren en de kosten;
-        het bord toont dan hoeveel de volgorde boven de ideale ligt, in totaal en per maand.</div>`;
+        het bord toont dan per maand en in totaal hoeveel de volgorde boven de ideale ligt (klik het gele getal van een maand om haar beste volgorde toe te passen).
+        <br><b class="text-slate-300">Productie verplaatsen:</b> sleep een blok naar <b>een andere maand</b> en vul in hoeveel ton er verschuift. Dat wijzigt het productieplan (lijn 06) op elke machine waar het product langs komt;
+        beide maanden liggen daarna vast en de rest van het plan rekent opnieuw door. Ongedaan maken kan in &eacute;&eacute;n stap.</div>`;
     const legend = `<div class="text-[11px] text-slate-500 flex flex-wrap gap-4 mt-2">
         <span><span class="inline-block align-middle mr-1" style="width:14px;height:10px;background:repeating-linear-gradient(135deg,#fbbf24 0 3px,#b45309 3px 6px)"></span>omstelling${hoursPer !== null ? ` (${_fmtNlNum(hoursPer, 1)} u)` : ''}</span>
         <span><span class="inline-block align-middle mr-1 bg-blue-600" style="width:10px;height:10px"></span>product (breedte &asymp; draaiuren, met de geplande tonnen eronder; elk blok houdt een handvat &mdash; exacte tonnen en uren in de tooltip)</span>
+        <span><span class="inline-block align-middle mr-1" style="width:14px;height:4px;background:#ef4444"></span>voorraad onder nul</span>
+        <span><span class="inline-block align-middle mr-1" style="width:14px;height:4px;background:#f59e0b"></span>voorraad onder de doelvoorraad</span>
+        <span>&#9873; bij de maand: een product van deze machine komt die maand tekort (ook als het er die maand niet draait)</span>
         ${hoursPer === null ? '<span class="text-amber-300">Vul een omsteltijd in om wissels, uren en kosten te zien.</span>' : ''}</div>`;
 
     // Chromium vuurt 'change' op een gefocust, bewerkt input dat door de
@@ -18156,9 +18221,10 @@ function setInzetQuery(value) {
 }
 
 // ── Verschil met de ideale volgorde ────────────────────────────────────
-// De server zoekt per machine de volgorde met de minste omsteluren
-// (machine.ideal). 'Ideaal' heet ze alleen als bewezen is dat er niets beters
-// bestaat; anders is het de beste volgorde die gevonden is.
+// De server zoekt per machine en per maand de volgorde met de minste
+// omsteluren (machine.ideal.months). 'Ideaal' heet ze alleen als voor elke
+// maand bewezen is dat er niets beters bestaat; anders is het de beste
+// volgorde die gevonden is.
 function _inzetIdealName(ideal) {
     return ideal && ideal.proven ? 'ideale volgorde' : 'beste gevonden volgorde';
 }
@@ -18172,27 +18238,30 @@ function _inzetIdealLine(code, machine) {
     const ideal = machine.ideal;
     if (!ideal) return '';
     const name = _inzetIdealName(ideal);
-    const why = ideal.proven ? 'Geen enkele volgorde kost minder omsteltijd.'
-        : 'De zoektocht is afgebroken voordat alle volgordes waren uitgesloten: er kan een nog betere volgorde bestaan.';
+    const why = ideal.proven ? 'In geen enkele maand kost een andere volgorde minder omsteltijd.'
+        : 'De zoektocht is in minstens één maand afgebroken voordat alle volgordes waren uitgesloten: er kan een nog betere volgorde bestaan.';
     if (ideal.is_ideal) {
         return `<div class="text-xs mt-1" data-inzet-ideal="gelijk" style="color:#6ee7b7" title="${escapeHtml(why)}">
-            &#10003; Dit is de ${name}: ${_fmtNlNum(ideal.changeover_hours, 1)} u &middot; ${_inzetEur(ideal.cost)}.</div>`;
+            &#10003; Elke maand staat in de ${name}: ${_fmtNlNum(ideal.changeover_hours, 1)} u &middot; ${_inzetEur(ideal.cost)}.</div>`;
     }
     return `<div class="text-xs mt-1" style="display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px" data-inzet-ideal="boven">
-        <span class="text-amber-300 font-semibold" title="${escapeHtml(why)}">${_inzetSigned(ideal.extra_hours)} u &middot; +${_inzetEur(ideal.extra_cost)} boven de ${name}</span>
+        <span class="text-amber-300 font-semibold" title="${escapeHtml(why)}">${_inzetSigned(ideal.extra_hours)} u &middot; +${_inzetEur(ideal.extra_cost)} boven de ${name} per maand</span>
         <span class="text-slate-400">(die kost ${_fmtNlNum(ideal.changeover_hours, 1)} u &middot; ${_inzetEur(ideal.cost)})</span>
         <button class="text-blue-300 hover:underline" data-inzet-apply-ideal="${escapeHtml(code)}" onclick="applyIdealSequence('${_jsArg(code)}')"
-            title="Zet de producten van deze machine in de ${name}. Blijft een wat-als van deze sessie.">${ideal.proven ? 'Ideale' : 'Beste gevonden'} volgorde toepassen</button></div>`;
+            title="Zet elke maand van deze machine in haar ${name}. Blijft een wat-als van deze sessie.">${ideal.proven ? 'Ideale' : 'Beste gevonden'} volgorde toepassen</button></div>`;
 }
 
-// Na een verschuiving: wat veranderde er, en hoe ver ligt de nieuwe volgorde
+// Na een verschuiving: wat veranderde er, en hoe ver liggen de volgordes nu
 // van de ideale af. `before` is de stand van de machine vóór de wijziging.
-function _inzetReportMove(code, before) {
+function _inzetOrderSignature(machine) {
+    const periods = (_inzetState.data || {}).periods || [];
+    return JSON.stringify(periods.map(p => ((machine.per_period || {})[p] || {}).sequence || []));
+}
+
+function _inzetReportMove(code, before, what = 'Volgorde') {
     const machine = ((_inzetState.data || {}).machines || {})[code];
     if (!machine || !before) return;
-    const same = (machine.sequence || []).length === before.sequence.length
-        && (machine.sequence || []).every((m, i) => m === before.sequence[i]);
-    if (same) return;                       // de wijziging is niet doorgevoerd
+    if (_inzetOrderSignature(machine) === before.signature) return;   // de wijziging is niet doorgevoerd
     const ideal = machine.ideal;
     if (!ideal) return;                     // de volgorde doet er hier niet toe
     const total = machine.total || {};
@@ -18203,71 +18272,120 @@ function _inzetReportMove(code, before) {
         ? 'kost evenveel omsteltijd als daarvoor'
         : `${_inzetSigned(dHours)} u (${dCost < 0 ? '−' : '+'}${_inzetEur(Math.abs(dCost))}) ten opzichte van daarvoor`;
     const gap = ideal.is_ideal
-        ? `Dit is nu de ${name}.`
-        : `Nu ${_fmtNlNum(ideal.extra_hours, 1)} u (${_inzetEur(ideal.extra_cost)}) boven de ${name}.`;
-    notify(`Volgorde ${code}: ${change}. ${gap}`, ideal.is_ideal ? 'success' : (dHours > 0.005 ? 'warning' : 'info'), 7000);
+        ? `Elke maand staat nu in de ${name}.`
+        : `Nu ${_fmtNlNum(ideal.extra_hours, 1)} u (${_inzetEur(ideal.extra_cost)}) boven de ${name} per maand.`;
+    notify(`${what} ${code}: ${change}. ${gap}`, ideal.is_ideal ? 'success' : (dHours > 0.005 ? 'warning' : 'info'), 7000);
 }
 
 function _inzetMoveSnapshot(code) {
     const machine = ((_inzetState.data || {}).machines || {})[code];
     if (!machine) return null;
-    return { sequence: [...(machine.sequence || [])],
+    return { signature: _inzetOrderSignature(machine),
              hours: (machine.total || {}).changeover_hours || 0, cost: (machine.total || {}).cost || 0 };
 }
 
-async function applyIdealSequence(code) {
-    const machine = ((_inzetState.data || {}).machines || {})[code];
-    if (!machine || !machine.ideal) return;
-    const before = _inzetMoveSnapshot(code);
-    await _postInzetSequences(_inzetWatAlsSet({ [code]: [...machine.ideal.sequence] }));
-    _inzetReportMove(code, before);
+// Eén wijziging aan de volgorde van één machine. De server voegt samen, snoeit
+// en rekent; andere machines blijven zoals ze zijn.
+//
+// De acties lopen achter elkaar, en elke actie rekent haar wijziging uit
+// wanneer ze AAN DE BEURT is, op het bord van dat moment (`makeSet(machine)`
+// geeft {maand of '*': lijst of null}, of null als er niets te doen is). Een
+// lijst die vooraf is uitgerekend, zou bij twee snelle verslepingen de eerste
+// terugdraaien: de tweede vertrok dan nog van het bord van vóór de eerste.
+// Een actie van vóór een Reset, een nieuwe berekening of een wissel van
+// instantie vervalt: ze hoorde bij een ander bord.
+let _inzetSequenceChain = Promise.resolve();
+function _inzetChangeSequence(code, makeSet, replace, what) {
+    const generation = _inzetGeneration;
+    const session = state.activeSessionId || null;
+    const run = async () => {
+        if (generation !== _inzetGeneration || session !== (state.activeSessionId || null)) return false;
+        if (!_inzetState.data) { notify('Het bord wordt ververst — probeer zo opnieuw.', 'warning', 4000); return false; }
+        const machine = _inzetState.data.machines[code];
+        const set = machine ? makeSet(machine) : null;
+        if (!set) return false;
+        const before = _inzetMoveSnapshot(code);
+        const ok = await _postInzetSequenceNow(code, set, replace, session);
+        if (ok) _inzetReportMove(code, before, what);
+        return ok;
+    };
+    _inzetSequenceChain = _inzetSequenceChain.then(run, run);
+    return _inzetSequenceChain;
 }
 
-// De volledige set die de server verwacht, opgebouwd uit wat het bord NU
-// als wat-als toont (niet uit een ruwe clientkopie): machines met bron
-// 'wat-als' en hun effectieve volgorde, plus de wijziging.
-function _inzetWatAlsSet(change = {}) {
-    const set = {};
-    for (const [c, m] of Object.entries((_inzetState.data || {}).machines || {})) {
-        if (m.sequence_source === 'wat-als') set[c] = [...(m.sequence || [])];
-    }
-    for (const [c, seq] of Object.entries(change)) {
-        if (seq === null) delete set[c]; else set[c] = seq;
-    }
-    return set;
+// Een vaste wijziging (geen berekening op het bord nodig). Geeft true terug
+// als ze bewaard is.
+function _postInzetSequence(code, set, replace = false) {
+    return _inzetChangeSequence(code, () => set, replace, 'Volgorde');
 }
 
-async function _postInzetSequences(next) {
-    if (!_inzetState.data) { notify('Het bord wordt ververst — probeer zo opnieuw.', 'warning', 4000); return; }
+async function _postInzetSequenceNow(code, set, replace, session) {
     try {
         const res = await fetch('/api/machine_inzet/sequences', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sequences: next }),
+            body: JSON.stringify({ machine: code, set, replace: !!replace, session_id: session }),
         });
         const data = await res.json();
-        if (!res.ok || data.error) { notify(data.error || 'Volgorde opslaan mislukt.', 'error', 5000); return; }
+        if (!res.ok || data.error) { notify(data.error || 'Volgorde opslaan mislukt.', 'error', 5000); return false; }
         if (data.warnings && data.warnings.length) notify(data.warnings.join('  '), 'warning', 8000);
-    } catch (err) { notify('Volgorde opslaan mislukt: ' + err, 'error', 5000); return; }
+    } catch (err) { notify('Volgorde opslaan mislukt: ' + err, 'error', 5000); return false; }
     await loadMachineInzet({ withFte: false });   // server rekent; selectie en filters blijven staan
+    return true;
 }
 
-// Slepen: een blok in een maandregel verplaatsen naar vóór of ná een
-// ander product. De volgorde is één lijst
-// per machine, dus slepen in welke maand dan ook verplaatst het product in
-// die ene lijst; de drop-zijde (linker- of rechterhelft van het doel)
-// bepaalt vóór of ná.
-let _inzetDrag = null;
+function applyIdealSequence(code) {
+    return _inzetChangeSequence(code, machine => {
+        if (!machine.ideal || !machine.ideal.months) return null;
+        const set = {};
+        for (const [p, order] of Object.entries(machine.ideal.months)) set[p] = [...order];
+        return set;
+    }, false, 'Volgorde');
+}
 
-function _inzetDragStart(event, code, mat) {
-    _inzetDrag = { code, mat };
+function applyIdealMonth(code, period) {
+    return _inzetChangeSequence(code, machine => {
+        const order = machine.ideal && (machine.ideal.months || {})[period];
+        return order ? { [period]: [...order] } : null;
+    }, false, `Volgorde ${period}`);
+}
+
+function resetInzetSequence(code) {
+    return _inzetChangeSequence(code, () => ({}), true, 'Volgorde');
+}
+
+function resetInzetMonth(code, period) {
+    return _inzetChangeSequence(code, () => ({ [period]: null }), false, `Volgorde ${period}`);
+}
+
+// De volgorde van één maand wordt de vaste volgorde van de machine. Producten
+// die in die maand niet draaien, hangen er in hun huidige basisvolgorde achter.
+function inzetMonthToAll(code, period) {
+    return _inzetChangeSequence(code, machine => {
+        const month = [...(((machine.per_period || {})[period] || {}).sequence || [])];
+        if (!month.length) return null;
+        const rest = (machine.sequence || []).filter(m => !month.includes(m));
+        return { '*': [...month, ...rest] };
+    }, true, 'Volgorde');
+}
+
+// Slepen. Een blok binnen zijn eigen maand verplaatsen (vóór of ná een ander
+// product, de drop-zijde beslist) wijzigt de volgorde van DIE maand. Een blok
+// op een andere maandregel laten vallen verplaatst productie naar die maand:
+// dat is een wijziging van het plan en gaat via een venster.
+let _inzetDrag = null;      // { code, mat, period }
+
+function _inzetDragStart(event, code, mat, period) {
+    _inzetDrag = { code, mat, period };
     event.dataTransfer.effectAllowed = 'move';
     try { event.dataTransfer.setData('text/plain', mat); } catch (e) { /* oudere browsers */ }
     event.currentTarget.classList.add('opacity-50');
 }
 
-function _inzetDragOver(event) {
-    if (!_inzetDrag) return;
+function _inzetDragOver(event, code, period) {
+    if (!_inzetDrag || _inzetDrag.code !== code) return;
+    if (_inzetDrag.period !== period) return;        // andere maand: de maandregel is het doel
     event.preventDefault();
+    event.stopPropagation();
     event.dataTransfer.dropEffect = 'move';
     const el = event.currentTarget;
     const rect = el.getBoundingClientRect();
@@ -18282,41 +18400,229 @@ function _inzetDragLeave(event) {
 function _inzetDragEnd(event) {
     event.currentTarget.classList.remove('opacity-50');
     document.querySelectorAll('#inzetBoard .inzet-block').forEach(el => { el.style.boxShadow = ''; });
+    document.querySelectorAll('#inzetBoard [data-inzet-bar]').forEach(el => { el.style.outline = ''; });
     _inzetDrag = null;
 }
 
-function _inzetDrop(event, code, targetMat) {
-    event.preventDefault();
+function _inzetDrop(event, code, targetMat, period) {
     const el = event.currentTarget;
     el.style.boxShadow = '';
     if (!_inzetDrag || _inzetDrag.code !== code) return;
+    if (_inzetDrag.period !== period) return;        // andere maand: de maandregel handelt het af
+    event.preventDefault();
+    event.stopPropagation();
     const rect = el.getBoundingClientRect();
     const after = (event.clientX - rect.left) > rect.width / 2;
     const moving = _inzetDrag.mat;
     _inzetDrag = null;
-    _inzetDropProduct(code, moving, targetMat, after);
+    _inzetDropProduct(code, period, moving, targetMat, after);
 }
 
-// Zet `mat` vóór (after=false) of ná (after=true) `targetMat` in de
-// volgorde van de machine en sla dat op als sessie-wat-als.
-function _inzetDropProduct(code, mat, targetMat, after) {
-    if (!_inzetState.data || !_inzetState.data.machines[code]) return;
+// Zet `mat` vóór (after=false) of ná (after=true) `targetMat` in de volgorde
+// van die ene maand en sla dat op als sessie-wat-als.
+function _inzetDropProduct(code, period, mat, targetMat, after) {
     if (mat === targetMat) return;
-    const seq = [...(_inzetState.data.machines[code].sequence || [])];
-    const from = seq.indexOf(mat);
-    if (from < 0 || !seq.includes(targetMat)) return;
-    seq.splice(from, 1);
-    const to = seq.indexOf(targetMat) + (after ? 1 : 0);
-    seq.splice(to, 0, mat);
-    const huidig = _inzetState.data.machines[code].sequence || [];
-    if (seq.every((m, i) => m === huidig[i])) return;   // niets veranderd
-    const before = _inzetMoveSnapshot(code);
-    _postInzetSequences(_inzetWatAlsSet({ [code]: seq })).then(() => _inzetReportMove(code, before));
+    return _inzetChangeSequence(code, machine => {
+        const huidig = ((machine.per_period || {})[period] || {}).sequence || [];
+        const order = [...huidig];
+        const from = order.indexOf(mat);
+        if (from < 0 || !order.includes(targetMat)) return null;
+        order.splice(from, 1);
+        order.splice(order.indexOf(targetMat) + (after ? 1 : 0), 0, mat);
+        if (order.every((m, i) => m === huidig[i])) return null;   // niets veranderd
+        return { [period]: order };
+    }, false, `Volgorde ${period}`);
 }
 
-function resetInzetSequence(code) {
-    const before = _inzetMoveSnapshot(code);
-    _postInzetSequences(_inzetWatAlsSet({ [code]: null })).then(() => _inzetReportMove(code, before));
+function _inzetRowDragOver(event, code, period) {
+    if (!_inzetDrag || _inzetDrag.code !== code || _inzetDrag.period === period) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    event.currentTarget.style.outline = '2px dashed #fbbf24';
+}
+
+function _inzetRowDragLeave(event) {
+    event.currentTarget.style.outline = '';
+}
+
+function _inzetRowDrop(event, code, period) {
+    event.currentTarget.style.outline = '';
+    if (!_inzetDrag || _inzetDrag.code !== code || _inzetDrag.period === period) return;
+    event.preventDefault();
+    const drag = _inzetDrag;
+    _inzetDrag = null;
+    openInzetMoveDialog(code, drag.mat, drag.period, period);
+}
+
+// ── Productie naar een andere maand ──────────────────────────────────────
+// De planner vult zelf in hoeveel ton er verschuift. Het programma weigert
+// niets om de voorraad of de bezetting: na het verplaatsen zegt de melding op
+// het bord waar de voorraad tekortschiet, en de blokken dragen een vlag.
+let _inzetMove = null;      // { code, mat, fromPeriod, toPeriod, wholeText, busy }
+
+// Tijdens het verplaatsen blijft het venster staan: het antwoord hoort bij dit
+// venster, en wie het dan sluit en een nieuw opent, zou dat nieuwe zien
+// verdwijnen. `force` is voor het antwoord zelf.
+function closeInzetMoveDialog(force = false) {
+    if (_inzetMove && _inzetMove.busy && !force) return;
+    const el = document.getElementById('inzetMoveDialog');
+    if (el) el.remove();
+    _inzetMove = null;
+}
+
+function openInzetMoveDialog(code, mat, fromPeriod, toPeriod) {
+    const machine = ((_inzetState.data || {}).machines || {})[code];
+    if (!machine) return;
+    closeInzetMoveDialog();
+    const whole = ((machine.product_tonnes || {})[mat] || {})[fromPeriod] || 0;
+    const name = (machine.product_names || {})[mat] || '';
+    const wholeText = _fmtNlInput(whole, 2);
+    _inzetMove = { code, mat, fromPeriod, toPeriod, wholeText, busy: false, session: state.activeSessionId || null };
+    const overlay = document.createElement('div');
+    overlay.id = 'inzetMoveDialog';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9600;background:rgba(2,6,23,0.6);display:flex;align-items:center;justify-content:center';
+    overlay.innerHTML = `<div class="card rounded-xl p-5" style="width:min(540px,92vw);background:#1e293b" role="dialog" aria-label="Productie verplaatsen">
+        <h3 class="font-semibold mb-1">Productie verplaatsen</h3>
+        <p class="text-sm text-slate-300 mb-3"><span class="font-mono">${escapeHtml(mat)}</span> ${escapeHtml(name)}: van <b>${escapeHtml(fromPeriod)}</b> naar <b>${escapeHtml(toPeriod)}</b>.</p>
+        <label class="text-xs text-slate-400" for="inzetMoveQty">Hoeveelheid in ton (in ${escapeHtml(fromPeriod)} staat ${_fmtNlNum(whole, 1)} t)</label>
+        <input id="inzetMoveQty" type="text" inputmode="decimal" value="${escapeHtml(wholeText)}"
+            class="mt-1 w-full bg-slate-900 border border-slate-600 rounded px-2 py-1 text-sm text-slate-100 text-right">
+        <p class="text-xs text-slate-500 mt-2">Dit wijzigt het productieplan (lijn 06) op elke machine waar dit product langs komt. Beide maanden liggen daarna vast;
+            de rest van het plan rekent opnieuw door. Een hoeveelheid wordt naar boven afgerond op de batch. Het bord zegt daarna waar de voorraad tekortschiet.
+            Ongedaan maken kan in &eacute;&eacute;n stap.</p>
+        <div id="inzetMoveError" class="text-xs text-red-300 mt-2"></div>
+        <div class="flex justify-end gap-2 mt-4">
+            <button type="button" onclick="closeInzetMoveDialog()" class="px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm">Annuleren</button>
+            <button type="button" id="inzetMoveConfirm" onclick="confirmInzetMove()" class="btn-success text-white px-3 py-1 rounded text-sm">Verplaatsen</button>
+        </div></div>`;
+    overlay.addEventListener('mousedown', e => { if (e.target === overlay) closeInzetMoveDialog(); });
+    overlay.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.stopPropagation(); closeInzetMoveDialog(); }
+        // Enter bevestigt alleen vanuit het invoerveld: op een knop doet Enter
+        // wat die knop doet (op Annuleren dus annuleren).
+        else if (e.key === 'Enter' && e.target && e.target.id === 'inzetMoveQty') { e.preventDefault(); confirmInzetMove(); }
+    });
+    document.body.appendChild(overlay);
+    const input = document.getElementById('inzetMoveQty');
+    input.focus();
+    input.select();
+}
+
+async function confirmInzetMove() {
+    const move = _inzetMove;
+    if (!move || move.busy) return;
+    const errorBox = document.getElementById('inzetMoveError');
+    let raw = (document.getElementById('inzetMoveQty').value || '').trim();
+    // Onaangeroerd veld: alles verplaatsen, met de exacte hoeveelheid van de
+    // server (het bord toont haar afgerond).
+    let quantity = null;
+    if (raw !== move.wholeText) {
+        // '1.250' is nl-NL-groepering, geen 1,25: punten als duizendtal weglaten.
+        if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(raw)) raw = raw.replace(/\./g, '');
+        quantity = raw === '' ? NaN : parseLocaleNumber(raw);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+            errorBox.textContent = 'Vul een hoeveelheid groter dan nul in.';
+            return;
+        }
+    }
+    move.busy = true;
+    document.getElementById('inzetMoveConfirm').disabled = true;
+    try {
+        const res = await fetch('/api/move_production', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            // De instantie waarin het venster geopend is: wisselde een ander
+            // venster intussen, dan weigert de server.
+            body: JSON.stringify({ material: move.mat, from_period: move.fromPeriod, to_period: move.toPeriod,
+                                   quantity, session_id: move.session }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            move.busy = false;
+            if (_inzetMove === move) {
+                errorBox.textContent = data.error || 'Verplaatsen mislukt.';
+                document.getElementById('inzetMoveConfirm').disabled = false;
+            } else {
+                notify(data.error || 'Verplaatsen mislukt.', 'error', 7000);
+            }
+            return;
+        }
+        if (_inzetMove === move) closeInzetMoveDialog(true);
+        await _applyVolumeChangeResult(data);        // wist ook een vorige melding
+        _syncPendingEditsToServer();
+        _markAutoSaved();
+        _inzetState.lastMove = data.move ? { ...data.move, group_id: data.group_id, session: move.session } : null;
+        await loadMachineInzet({ withFte: false });
+    } catch (err) {
+        move.busy = false;
+        if (_inzetMove === move && document.getElementById('inzetMoveError')) {
+            errorBox.textContent = 'Verplaatsen mislukt: ' + err;
+            document.getElementById('inzetMoveConfirm').disabled = false;
+        } else {
+            notify('Verplaatsen mislukt: ' + err, 'error', 7000);
+        }
+    }
+}
+
+// Ongedaan maken vanuit de melding draait alleen DIE verplaatsing terug: de
+// server weigert als er intussen iets anders bewerkt is (dan is de
+// verplaatsing niet meer de laatste stap).
+async function undoInzetMove() {
+    const mv = _inzetState.lastMove;
+    if (!mv) return;
+    try {
+        const res = await fetch('/api/undo', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ session_id: mv.session || null, expect_group_id: mv.group_id || null }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            notify(data.error || 'Ongedaan maken mislukt.', 'warning', 8000);
+            if (data.not_last || data.session_changed) dismissInzetMove();
+            return;
+        }
+        await _applyVolumeChangeResult(data);        // wist de melding
+        _syncPendingEditsToServer();
+        _markAutoSaved();
+    } catch (err) { notify('Ongedaan maken mislukt: ' + err, 'error', 7000); return; }
+    await loadMachineInzet({ withFte: false });
+}
+
+function dismissInzetMove() {
+    _inzetState.lastMove = null;
+    renderMachineInzet();
+}
+
+// De melding boven het bord na een verplaatsing: wat er verschoven is, wat
+// de motor ervan maakte en waar de voorraad van dit product tekortschiet.
+function _inzetMoveBanner() {
+    const mv = _inzetState.lastMove;
+    if (!mv) return '';
+    if ((mv.session || null) !== (state.activeSessionId || null)) return '';    // melding van een andere instantie
+    const fmt = v => _fmtNlNum(v, 1);
+    const moved = (mv.source_before || 0) - (mv.source_after || 0);
+    const flags = Object.entries(mv.stock_flags || {}).sort(([a], [b]) => a.localeCompare(b));
+    const negative = flags.filter(([, f]) => f.level === 'tekort');
+    const below = flags.filter(([, f]) => f.level === 'onder_doel');
+    const list = items => items.map(([p, f]) => `${escapeHtml(p)} (${fmt(f.stock)})`).join(', ');
+    let stock = '';
+    if (negative.length) stock += ` <b style="color:#fca5a5" data-inzet-move-flag="tekort">&#9873; Voorraad onder nul in ${list(negative)}.</b>`;
+    if (below.length) stock += ` <span style="color:#fcd34d" data-inzet-move-flag="onder_doel">&#9873; Onder de doelvoorraad in ${list(below)}.</span>`;
+    if (!negative.length && !below.length) stock = ' <span style="color:#6ee7b7" data-inzet-move-flag="geen">Geen voorraadtekort voor dit product.</span>';
+    const notes = [];
+    if (mv.quantity !== null && mv.quantity !== undefined && Math.abs(moved - mv.quantity) > 0.005) {
+        notes.push(`gevraagd ${fmt(mv.quantity)}, afgerond op de batch van ${_fmtNlNum(mv.batch || 0, 2)}`);
+    }
+    if (!mv.source_fixed) notes.push(`${escapeHtml(mv.from_period)} ligt niet vast: het programma rekent die maand zelf uit`);
+    if (!mv.target_fixed) notes.push(`${escapeHtml(mv.to_period)} ligt niet vast: het programma rekent die maand zelf uit`);
+    const border = negative.length ? 'rgba(239,68,68,0.6)' : below.length ? 'rgba(245,158,11,0.6)' : 'rgba(110,231,183,0.5)';
+    return `<div class="text-xs mb-3 px-3 py-2 rounded" data-inzet-move="${escapeHtml(mv.material)}" style="background:rgba(15,23,42,0.6);border:1px solid ${border}">
+        <button type="button" onclick="dismissInzetMove()" title="Melding sluiten" aria-label="Melding sluiten"
+            style="float:right;margin-left:12px;font-size:1.1rem;line-height:1;background:transparent;border:none;color:inherit;cursor:pointer">&times;</button>
+        <b>Productie verplaatst:</b> <span class="font-mono">${escapeHtml(mv.material)}</span> ${escapeHtml(mv.material_name || '')},
+        ${escapeHtml(mv.from_period)} ${fmt(mv.source_before)} &rarr; ${fmt(mv.source_after)} t en
+        ${escapeHtml(mv.to_period)} ${fmt(mv.target_before)} &rarr; ${fmt(mv.target_after)} t${notes.length ? ' (' + notes.join('; ') + ')' : ''}.${stock}
+        <button type="button" class="ml-2 px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200" data-inzet-move-undo onclick="undoInzetMove()">Ongedaan maken</button>
+    </div>`;
 }
 
 // Omsteltijd en tarief = masterdata: write-through via de gewone PATCH met

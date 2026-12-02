@@ -465,13 +465,15 @@ def test_failed_bulk_redo_removes_a_store_the_step_created(edit_route_app):
     mat, aux, period, value = _forecast_cells(engine, count=1)[0]
     sess.pop("inventory_overrides", None)
     sess["undo_stack"] = []
-    # _pop_group takes the top entry first and redo replays in reverse, so the
-    # stack's bottom entry runs first: the starting stock, then the forecast.
+    # The redo stack as an undo leaves it: undo takes the last applied cell
+    # first, so the cell that was applied first sits on top. Redo takes the top
+    # entry first and so replays the original order: the starting stock, then
+    # the forecast.
     sess["redo_stack"] = [
-        {"line_type": LineType.INVENTORY.value, "material_number": material, "aux_column": "",
-         "period": "starting_stock", "old_value": original, "new_value": original + 500.0, "group_id": "g"},
         {"line_type": LineType.DEMAND_FORECAST.value, "material_number": mat, "aux_column": aux,
          "period": period, "old_value": value, "new_value": value + 100.0, "group_id": "g"},
+        {"line_type": LineType.INVENTORY.value, "material_number": material, "aux_column": "",
+         "period": "starting_stock", "old_value": original, "new_value": original + 500.0, "group_id": "g"},
     ]
     applied = []
     calls = {"n": 0}

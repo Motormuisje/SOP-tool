@@ -281,6 +281,7 @@ def install_clean_engine_baseline(
         engine.fte_norm_overrides = {}
         sess['changeover_overrides'] = {}
         sess['changeover_sequences'] = {}
+        sess['changeover_month_sequences'] = {}
         if hasattr(engine, 'recalculate_fte'):
             engine.recalculate_fte([], norm_overrides={})
     # inventory_overrides (L4 starting stock) and capacity_overrides

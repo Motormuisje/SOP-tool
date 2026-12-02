@@ -13,14 +13,18 @@ from typing import Callable
 
 from flask import Blueprint, jsonify, request, send_file
 
-from ui.serializers import row_payload
+from ui.serializers import row_payload, stock_flags
 from modules.models import LineType
 # A malformed, non-finite or overflowing number is refused with a 400.
 from modules.numeric import finite_float as _finite_number
 from ui.locks import serialized_with_rebuilds
 from ui.pending_edits import trim_stack_group_aware
 from ui.state_snapshot import snapshot_engine_state
-from ui.volume_change import SHIFT_HOURS_LOOKUP_FALLBACK, recalculate_capacity_and_values
+from ui.volume_change import (
+    SHIFT_HOURS_LOOKUP_FALLBACK,
+    recalculate_capacity_and_values,
+    restore_manual_edits_from_pending,
+)
 
 
 # apply_volume_change statuses that mean "this entry can never apply here".
@@ -76,6 +80,21 @@ def create_edits_blueprint(
     install_clean_engine_baseline: Callable[[dict, object], None],
 ) -> Blueprint:
     bp = Blueprint('edits', __name__)
+
+    def _recalculate_after_batch(current_engine, sess):
+        """De ene herberekening na een groep bewerkingen, met de markeringen terug.
+
+        De herberekening van capaciteit en waarde bouwt de regels van lijn 07,
+        09, 10, 11 en 12 opnieuw op, zonder ``manual_edits``. Bij één bewerking
+        hangt ``apply_volume_change`` ze daarna weer aan; bij een groep liep
+        die stap vóór de afsluitende herberekening en gingen ze verloren. Het
+        antwoord droeg dan geen markering meer op een bewerkte capaciteitscel,
+        de pagina bouwde haar lijst bewerkingen uit dat antwoord op en verving
+        daarmee de bewaarde lijst op de server: na een herstart was de
+        bewerking weg, terwijl de override zelf nog gold.
+        """
+        recalculate_capacity_and_values(current_engine, sess)
+        restore_manual_edits_from_pending(current_engine, sess)
 
     def _valuation_params_dict(engine):
         vp = getattr(getattr(engine, 'data', None), 'valuation_params', None)
@@ -268,7 +287,7 @@ def create_edits_blueprint(
                 first_refusal = first_refusal or response
             elif status >= 400:
                 return response, refused, response
-        recalculate_capacity_and_values(current_engine, sess)
+        _recalculate_after_batch(current_engine, sess)
         if len(refused) == len(entries):
             return first_refusal, refused, None
         extra = {'group_size': len(entries)}
@@ -295,7 +314,7 @@ def create_edits_blueprint(
                             'session_changed': True}), 409
         return None
 
-    def _move_group(sess, current_engine, from_stack, to_stack, value_key, forward):
+    def _move_group(sess, current_engine, from_stack, to_stack, value_key):
         """Undo or redo one step. The stacks follow the ENGINE: an entry moves
         to the opposite stack only once it has really been applied.
 
@@ -317,7 +336,16 @@ def create_edits_blueprint(
         snapshot = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
         saved_edit_state = _session_edit_state(sess)
         entries = _pop_group(from_stack)
-        ordered = list(reversed(entries)) if forward else entries
+        # De stapel geeft de groep al in de juiste volgorde terug. Ongedaan
+        # maken haalt de laatst toegepaste cel eerst van de undo-stapel en zet
+        # de groep in die (omgekeerde) volgorde op de redo-stapel; opnieuw doen
+        # haalt ze daar dus weer in de oorspronkelijke volgorde af. Die
+        # volgorde telt voor cellen die van elkaar afhangen: twee maanden van
+        # het productieplan van één product geven in de andere volgorde een
+        # ander plan (de eerste bewerking laat de motor de tweede maand al
+        # bijsturen). Hier stond eerder een omkering voor opnieuw doen, die de
+        # cellen juist in omgekeerde volgorde toepaste.
+        ordered = entries
 
         def _roll_back():
             restore_engine_state(current_engine, snapshot)
@@ -348,6 +376,14 @@ def create_edits_blueprint(
             return refused
         undo_stack = sess.get('undo_stack', [])
         redo_stack = sess.setdefault('redo_stack', [])
+        # Een knop die één bepaalde stap ongedaan wil maken (de melding na een
+        # verplaatsing) zegt welke. Is er intussen iets anders bewerkt, dan is
+        # die stap niet meer de laatste en mag de knop niet iets anders terugdraaien.
+        expected = (request.get_json(silent=True) or {}).get('expect_group_id')
+        if expected and (not undo_stack or undo_stack[-1].get('group_id') != expected):
+            return jsonify({'error': 'Deze stap is niet meer de laatste bewerking. Er is niets '
+                                     'ongedaan gemaakt; gebruik Ongedaan maken in Planning.',
+                            'not_last': True}), 409
         if not undo_stack:
             if sess.get('pending_edits'):
                 # De geschiedenis van ongedaan maken leeft alleen in het geheugen,
@@ -361,7 +397,7 @@ def create_edits_blueprint(
 
         # Reverting applies old_values in stack (reverse) order so cells that
         # share a material unwind to the true pre-bulk state.
-        return _move_group(sess, current_engine, undo_stack, redo_stack, 'old_value', forward=False)
+        return _move_group(sess, current_engine, undo_stack, redo_stack, 'old_value')
 
     @bp.route('/api/redo', methods=['POST'])
     @serialized_with_rebuilds
@@ -377,8 +413,8 @@ def create_edits_blueprint(
         if not redo_stack:
             return jsonify({'error': 'Er is niets om opnieuw te doen.'}), 400
 
-        # Reapply in forward (application) order.
-        return _move_group(sess, current_engine, redo_stack, undo_stack, 'new_value', forward=True)
+        # Reapply in the order of the original edit (see _move_group).
+        return _move_group(sess, current_engine, redo_stack, undo_stack, 'new_value')
 
     @bp.route('/api/update_volume_bulk', methods=['POST'])
     @serialized_with_rebuilds
@@ -443,12 +479,185 @@ def create_edits_blueprint(
 
         # One whole-plan capacity+value recalc for the entire batch (the
         # per-cell volume cascades already ran with defer_recalc=True).
-        recalculate_capacity_and_values(current_engine, sess)
+        _recalculate_after_batch(current_engine, sess)
         save_sessions_to_disk()
         return jsonify(_engine_state_response(current_engine, {
             'applied': applied,
             'failed': failed,
             'group_id': group_id,
+        }))
+
+    @bp.route('/api/move_production', methods=['POST'])
+    @serialized_with_rebuilds
+    def move_production():
+        """Productie van één product van de ene maand naar de andere leggen.
+
+            {"material": "P1", "from_period": "2026-09", "to_period": "2026-08",
+             "quantity": 120.0}          # zonder quantity: alles wat er in de bronmaand staat
+
+        Het zijn twee gewone bewerkingen van het productieplan (lijn 06): de
+        bronmaand min de hoeveelheid, de doelmaand plus de hoeveelheid. Beide
+        liggen daarna vast; de rest van de horizon rekent de motor opnieuw
+        door, zoals bij elke bewerking van lijn 06. Daarom ook dezelfde regels:
+        een vaste hoeveelheid wordt naar boven afgerond op de batch, en de
+        twee cellen zijn samen één stap voor Ongedaan maken.
+
+        De latere maand wordt eerst bewerkt, dan de eerdere. Een bewerking
+        ligt vast doordat ze van de waarde vóór de bewerking afwijkt; de
+        eerdere maand eerst bewerken laat de motor de latere al bijsturen, en
+        dan zou die tweede bewerking "niets veranderen" en niet vastliggen.
+        Een latere maand bewerken verandert een eerdere niet.
+
+        Er wordt niets geweigerd om de voorraad of de bezetting: het antwoord
+        zegt in welke maanden de voorraad van dit product tekortschiet
+        (``move.stock_flags``) en de planner beslist. Mislukt een van de twee
+        bewerkingen, dan blijft er niets van de verplaatsing staan.
+
+        Eén geval wordt wel geweigerd. Had een van de twee maanden al een
+        handmatige bewerking en komt ze door de verplaatsing precies op haar
+        oorspronkelijke waarde uit, dan geldt dat als 'terug naar het
+        origineel': de maand ligt niet meer vast en de motor rekent haar
+        opnieuw uit. Komt daar iets anders uit dan gevraagd, dan zou er meer
+        of minder verschuiven dan de planner intikte; dan wordt alles
+        teruggezet en zegt de melding waarom.
+        """
+        sess, current_engine = get_active()
+        if current_engine is None:
+            return jsonify({'error': 'No calculations run'}), 400
+        body = request.get_json(silent=True) or {}
+        refused = _other_instance(sess, body.get('session_id'))
+        if refused is not None:
+            return refused
+        material = str(body.get('material') or '').strip()
+        source, target = body.get('from_period'), body.get('to_period')
+        periods = list(current_engine.data.periods)
+
+        def nl(value):                  # getal in een melding: decimale komma
+            return f'{value:g}'.replace('.', ',')
+
+        if not material:
+            return jsonify({'error': 'Geef het product dat verplaatst wordt.'}), 400
+        if source not in periods or target not in periods:
+            return jsonify({'error': 'De bron- en de doelmaand moeten in de planningshorizon liggen.'}), 400
+        if source == target:
+            return jsonify({'error': 'De bron- en de doelmaand zijn dezelfde maand.'}), 400
+        line = LineType.PRODUCTION_PLAN.value
+
+        def plan_row():
+            return next((r for r in current_engine.results.get(line, [])
+                         if str(r.material_number) == material), None)
+
+        row = plan_row()
+        if row is None:
+            return jsonify({'error': f'{material} heeft geen productieplan: er valt niets te verplaatsen.'}), 400
+        aux = row.aux_column
+        source_before = float(row.get_value(source) or 0.0)
+        target_before = float(row.get_value(target) or 0.0)
+        if source_before <= 0:
+            return jsonify({'error': f'In {source} staat geen productie van {material}.'}), 400
+        raw_quantity = body.get('quantity')
+        if raw_quantity is None:
+            quantity = source_before
+        else:
+            quantity = _finite_number(raw_quantity)
+            if quantity is None or isinstance(raw_quantity, bool):
+                return jsonify({'error': 'De hoeveelheid moet een getal zijn.'}), 400
+            if quantity <= 0:
+                return jsonify({'error': 'De hoeveelheid moet groter dan nul zijn.'}), 400
+            if quantity > source_before + 1e-9:
+                return jsonify({'error': f'In {source} staat {nl(source_before)}: meer dan dat kan niet verplaatst worden.'}), 400
+
+        # Wat de bewerkingsroute zal bewaren: ze rondt een vaste hoeveelheid
+        # naar boven af op de batch (nul blijft nul).
+        from modules.inventory_engine import ceiling_multiple
+        multiple = current_engine.data.get_production_ceiling(material)
+
+        def stored(value):
+            if value <= 1e-9:
+                return 0.0
+            return ceiling_multiple(value, multiple) if multiple and multiple > 0 else value
+
+        new_source = stored(source_before - quantity)
+        new_target = stored(target_before + quantity)
+        if abs(new_source - source_before) < 1e-9:
+            return jsonify({'error': f'{nl(quantity)} is minder dan één batch ({nl(multiple)}): '
+                                     f'na afronding blijft {source} gelijk en verandert er niets.'}), 400
+
+        snapshot = snapshot_engine_state(current_engine, SHIFT_HOURS_LOOKUP_FALLBACK)
+        saved_edit_state = _session_edit_state(sess)
+        # De latere maand eerst (zie de docstring).
+        steps = sorted(((source, new_source), (target, new_target)),
+                       key=lambda step: periods.index(step[0]), reverse=True)
+        group_id = uuid.uuid4().hex
+        entries = []
+
+        def _roll_back():
+            restore_engine_state(current_engine, snapshot)
+            _restore_session_edit_state(sess, saved_edit_state)
+
+        try:
+            for period, value in steps:
+                resp = apply_volume_change(
+                    sess, current_engine, line, material, period, value,
+                    aux_column=aux, push_undo=False, defer_recalc=True)
+                payload = resp.get_json(silent=True) if hasattr(resp, 'get_json') else None
+                if _response_status(resp) >= 400 or not (isinstance(payload, dict) and payload.get('success')):
+                    _roll_back()
+                    detail = (payload or {}).get('error', 'de bewerking is geweigerd')
+                    return jsonify({'error': f'Verplaatsen mislukt in {period}: {detail}. Er is niets gewijzigd.'}), 400
+                meta = payload.get('edit_meta', {})
+                entries.append({
+                    'line_type': line, 'material_number': material,
+                    'aux_column': str(aux or ''), 'period': period,
+                    'old_value': meta.get('old_value', 0.0),
+                    'new_value': meta.get('new_value', value),
+                    'group_id': group_id,
+                })
+            _recalculate_after_batch(current_engine, sess)
+            # Staat er in het plan wat er gevraagd is? Alleen een maand die niet
+            # meer vastligt kan afwijken (zie de docstring).
+            row = plan_row()
+            actual = {period: float(row.get_value(period) or 0.0) if row is not None else 0.0
+                      for period, _value in steps}
+            wrong = [period for period, value in steps if abs(actual[period] - value) > 1e-6]
+            if wrong:
+                _roll_back()
+                period = wrong[0]
+                intended = dict(steps)[period]
+                return jsonify({'error': (
+                    f'Verplaatsen lukt niet met deze hoeveelheid: {period} had al een handmatige '
+                    f'bewerking en komt nu precies op haar oorspronkelijke waarde ({nl(intended)}) uit. '
+                    f'Dan ligt die maand niet meer vast en rekent het programma haar opnieuw uit '
+                    f'({nl(actual[period])}). Er is niets gewijzigd: kies een andere hoeveelheid, of '
+                    f'zet die cel eerst terug in Planning.')}), 400
+        except Exception:
+            _roll_back()
+            raise
+        sess.setdefault('redo_stack', []).clear()
+        undo_stack = sess.setdefault('undo_stack', [])
+        undo_stack.extend(entries)
+        trim_stack_group_aware(undo_stack)
+        save_sessions_to_disk()
+
+        row = plan_row()
+        source_after = float(row.get_value(source) or 0.0) if row is not None else 0.0
+        target_after = float(row.get_value(target) or 0.0) if row is not None else 0.0
+        fixed = set((getattr(row, 'manual_edits', None) or {}).keys()) if row is not None else set()
+        return jsonify(_engine_state_response(current_engine, {
+            'group_id': group_id,
+            'move': {
+                'material': material,
+                'material_name': getattr(row, 'material_name', '') if row is not None else '',
+                'from_period': source, 'to_period': target,
+                'quantity': quantity,
+                'batch': multiple,
+                'source_before': source_before, 'source_after': source_after,
+                'target_before': target_before, 'target_after': target_after,
+                # Een maand die na de bewerking niet vastligt, rekent de motor
+                # zelf uit (bijvoorbeeld als ze terugviel op haar oude waarde).
+                'source_fixed': source in fixed, 'target_fixed': target in fixed,
+                'stock_flags': stock_flags(current_engine, [material]).get(material, {}),
+            },
         }))
 
     @bp.route('/api/edits/export')

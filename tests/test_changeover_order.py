@@ -135,14 +135,15 @@ def test_the_board_shows_how_far_the_sequence_is_from_the_ideal_one():
     transitions = {'MA': {'PA': {'PB': 0.5}, 'PC': {'PA': 6.0}}}
     default, out = _board(transitions)
     assert default['ideal']['is_ideal'] and default['ideal']['proven']
-    assert default['ideal']['sequence'] == ['PA', 'PB', 'PC']
+    periods = out['periods']
+    # Het ideaal staat er per maand: elke maand is een eigen vraagstuk.
+    assert default['ideal']['months'] == {p: ['PA', 'PB', 'PC'] for p in periods}
     assert default['ideal']['extra_hours'] == 0.0 and default['ideal']['extra_cost'] == 0.0
     assert out['totals']['horizon']['extra_hours'] == 0.0
-    periods = out['periods']
 
     moved, out2 = _board(transitions, {'changeover_sequences': {'MA': ['PC', 'PA', 'PB']}})
     ideal = moved['ideal']
-    assert not ideal['is_ideal'] and ideal['sequence'] == ['PA', 'PB', 'PC']
+    assert not ideal['is_ideal'] and ideal['months'][PERIOD] == ['PA', 'PB', 'PC']
     assert moved['per_period'][PERIOD]['vs_ideal_hours'] == 4.0           # 6,5 u tegen 2,5 u
     assert ideal['extra_hours'] == pytest.approx(4.0 * len(periods))
     assert ideal['extra_cost'] == pytest.approx(400.0 * len(periods))
@@ -152,10 +153,15 @@ def test_the_board_shows_how_far_the_sequence_is_from_the_ideal_one():
             == pytest.approx(ideal['extra_hours']))
     assert out2['totals']['horizon']['extra_hours'] == ideal['extra_hours']
     assert out2['totals']['horizon']['extra_cost'] == ideal['extra_cost']
-    # De ideale volgorde toepassen geeft precies het ideaal.
-    applied, _ = _board(transitions, {'changeover_sequences': {'MA': ideal['sequence']}})
+    # De ideale volgorde toepassen geeft precies het ideaal: per maand, zoals
+    # de knop op het bord het doet (de basisvolgorde blijft staan), en ook als
+    # basisvolgorde wanneer elke maand dezelfde producten draait.
+    applied, _ = _board(transitions, {'changeover_sequences': {'MA': ['PC', 'PA', 'PB']},
+                                      'changeover_month_sequences': {'MA': ideal['months']}})
     assert applied['ideal']['is_ideal'] and applied['total'] == default['total']
-    assert set(ideal) == {'sequence', 'proven', 'is_ideal', 'changeover_hours', 'cost',
+    as_base, _ = _board(transitions, {'changeover_sequences': {'MA': ideal['months'][PERIOD]}})
+    assert as_base['ideal']['is_ideal'] and as_base['total'] == default['total']
+    assert set(ideal) == {'months', 'proven', 'is_ideal', 'changeover_hours', 'cost',
                           'extra_hours', 'extra_cost'}
 
 
@@ -178,7 +184,8 @@ def test_the_ideal_does_not_move_when_the_planner_drags():
     for sequence in (['PA', 'PB', 'PC'], ['PB', 'PA', 'PC'], ['PC', 'PB', 'PA'], ['PC', 'PA', 'PB']):
         machine, _ = _board(transitions, {'changeover_sequences': {'MA': sequence}})
         ideal = machine['ideal']
-        seen.add((tuple(ideal['sequence']), ideal['changeover_hours'], ideal['cost']))
+        seen.add((tuple(sorted((p, tuple(order)) for p, order in ideal['months'].items())),
+                  ideal['changeover_hours'], ideal['cost']))
         assert machine['total']['changeover_hours'] >= ideal['changeover_hours']
         assert ideal['extra_hours'] >= 0
     assert len(seen) == 1
@@ -192,3 +199,60 @@ def test_a_manual_count_weighs_in_the_ideal_too():
     cel = machine['per_period'][PERIOD]
     assert cel['changeover_hours'] == 13.0                                  # 4 x (6 + 0,5) / 2
     assert cel['vs_ideal_hours'] == 8.0                                     # ideaal: 4 x (0,5 + 2) / 2 = 5
+
+
+def test_the_ideal_is_the_best_order_of_each_month_on_its_own():
+    """Maanden staan op zichzelf: het ideaal van de machine is de som van het
+    beste van elke maand, uitgeschreven over alle volgordes."""
+    transitions = {'MA': {'PA': {'PB': 0.5}, 'PC': {'PA': 6.0}, 'PB': {'PA': 3.0, 'PC': 0.25}}}
+
+    def hours(source, target):
+        return transitions['MA'].get(source, {}).get(target, 2.0)
+
+    products = ['PA', 'PB', 'PC']
+    cheapest = min(sum(hours(a, b) for a, b in zip(order, order[1:]))
+                   for order in itertools.permutations(products))
+    machine, out = _board(transitions, {'changeover_sequences': {'MA': ['PC', 'PA', 'PB']}})
+    periods = out['periods']
+    ideal = machine['ideal']
+    assert ideal['proven'] and ideal['changeover_hours'] == pytest.approx(cheapest * len(periods))
+    for period in periods:
+        order = ideal['months'][period]
+        assert sum(hours(a, b) for a, b in zip(order, order[1:])) == pytest.approx(cheapest)
+        assert machine['per_period'][period]['vs_ideal_hours'] == pytest.approx(6.5 - cheapest)
+
+
+def test_a_month_with_its_own_order_changes_only_that_months_gap():
+    transitions = {'MA': {'PA': {'PB': 0.5}, 'PC': {'PA': 6.0}}}
+    default, out = _board(transitions)
+    periods = out['periods']
+    worse = {'changeover_month_sequences': {'MA': {PERIOD: ['PC', 'PA', 'PB']}}}
+    machine, out2 = _board(transitions, worse)
+    assert machine['per_period'][PERIOD]['vs_ideal_hours'] == 4.0            # 6,5 u tegen 2,5 u
+    assert all(machine['per_period'][p]['vs_ideal_hours'] == 0.0 for p in periods if p != PERIOD)
+    assert machine['ideal']['extra_hours'] == 4.0 and not machine['ideal']['is_ideal']
+    assert machine['ideal']['months'] == default['ideal']['months']          # slepen verandert het ideaal niet
+    assert out2['totals']['horizon']['extra_hours'] == 4.0
+    # Het ideaal van alleen die maand toepassen brengt de machine op het ideaal.
+    fixed, _ = _board(transitions, {'changeover_month_sequences': {'MA': {PERIOD: machine['ideal']['months'][PERIOD]}}})
+    assert fixed['ideal']['is_ideal'] and fixed['total'] == default['total']
+
+
+def test_the_cache_drops_the_oldest_answer_not_all_of_them():
+    """Een bord vraagt per machine en per maand een volgorde. Raakt de cache
+    vol, dan mag niet alles weg: dan zoekt elk volgend bord alles opnieuw."""
+    def hours(source, target):
+        return 0.5 if (source, target) == ('A', 'B') else 2.0
+
+    changeover_order._cache.clear()
+    size = changeover_order._CACHE_SIZE
+    try:
+        changeover_order._CACHE_SIZE = 3
+        for extra in ('C', 'D', 'E', 'F'):
+            changeover_order.best_order(['A', 'B', extra], [(1.0, ('A', 'B', extra))], hours)
+        assert len(changeover_order._cache) == 3
+        kept = {key[0][2] for key in changeover_order._cache}
+        assert kept == {'D', 'E', 'F'}                       # alleen de oudste is weg
+    finally:
+        changeover_order._CACHE_SIZE = size
+        changeover_order._cache.clear()

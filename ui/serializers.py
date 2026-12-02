@@ -32,6 +32,52 @@ def boat_receipts_payload(engine) -> dict:
     return {'boat_receipts': out}
 
 
+def stock_flags(engine, materials=None) -> dict:
+    """Per product de maanden waarin de voorraad tekortschiet.
+
+    ``{materiaal: {maand: {'level': 'tekort' | 'onder_doel', 'stock': x, 'target': y}}}``
+    'tekort' is een voorraad onder nul, 'onder_doel' een voorraad onder de
+    doelvoorraad (lijn 05): dezelfde twee grenzen als de tellers bij
+    scenario's (``ui/scenario_kpis.py``). Maanden zonder tekort staan er niet
+    in. ``materials`` beperkt het antwoord tot die producten.
+    """
+    data = getattr(engine, 'data', None)
+    periods = list(getattr(data, 'periods', None) or [])
+    results = getattr(engine, 'results', None) or {}
+    wanted = None if materials is None else {str(m) for m in materials}
+
+    def number(value):
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if value == value and value not in (float('inf'), float('-inf')) else None
+
+    targets = {str(row.material_number): (row.values or {})
+               for row in results.get(LineType.MIN_TARGET_STOCK.value, [])}
+    flags: dict = {}
+    for row in results.get(LineType.INVENTORY.value, []):
+        material = str(row.material_number)
+        if wanted is not None and material not in wanted:
+            continue
+        target = targets.get(material)
+        for period in periods:
+            stock = number((row.values or {}).get(period))
+            if stock is None:
+                continue
+            minimum = number(target.get(period)) if target is not None else None
+            if stock < 0:
+                level = 'tekort'
+            elif minimum is not None and stock < minimum - 1e-9:
+                level = 'onder_doel'
+            else:
+                continue
+            flags.setdefault(material, {})[period] = {
+                'level': level, 'stock': round(stock, 2) + 0.0,
+                'target': round(minimum, 2) + 0.0 if minimum is not None else None}
+    return flags
+
+
 def uom_suspects_payload(engine) -> dict:
     """UoM-guard state for the frontend confirmation dialog.
 

@@ -161,3 +161,33 @@ def test_boat_receipts_payload_lists_only_planned_boat_months():
 
     assert boat_receipts_payload(engine) == {"boat_receipts": {"RAW-1": {"2026-09": 4000.0}}}
     assert boat_receipts_payload(SimpleNamespace(data=None, results=None)) == {"boat_receipts": {}}
+
+
+def test_stock_flags_mark_negative_and_below_target_months_only():
+    """De vlaggen op het machine-inzetbord: rood onder nul, amber onder de
+    doelvoorraad, niets erboven, en nooit een fout op een onleesbare waarde."""
+    from ui.serializers import stock_flags
+
+    def row(material, values):
+        return SimpleNamespace(material_number=material, values=values)
+
+    periods = ["2026-08", "2026-09", "2026-10", "2026-11"]
+    engine = SimpleNamespace(
+        data=SimpleNamespace(periods=periods),
+        results={
+            LineType.INVENTORY.value: [
+                row("P1", {"2026-08": -159.0, "2026-09": 47.9, "2026-10": 48.0, "2026-11": None}),
+                row("P2", {"2026-08": 0.0, "2026-09": float("nan"), "2026-10": "tekst"}),
+                row("P3", {"2026-08": -1.0}),
+            ],
+            LineType.MIN_TARGET_STOCK.value: [row("P1", dict.fromkeys(periods, 48.0))],
+        },
+    )
+    assert stock_flags(engine) == {
+        "P1": {"2026-08": {"level": "tekort", "stock": -159.0, "target": 48.0},
+               "2026-09": {"level": "onder_doel", "stock": 47.9, "target": 48.0}},
+        # Zonder doelvoorraad kan een product alleen onder nul komen.
+        "P3": {"2026-08": {"level": "tekort", "stock": -1.0, "target": None}},
+    }
+    assert stock_flags(engine, ["P3", "ONBEKEND"]) == {"P3": {"2026-08": {"level": "tekort", "stock": -1.0, "target": None}}}
+    assert stock_flags(SimpleNamespace(data=None, results=None)) == {}
